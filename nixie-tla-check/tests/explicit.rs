@@ -283,3 +283,39 @@ AlwaysUp == ENABLED Up
         Some("3")
     );
 }
+
+#[test]
+fn per_process_fairness_under_a_condition_is_decided_per_instance() {
+    let src = r"
+---- MODULE Both ----
+EXTENDS Integers
+VARIABLE c
+Procs == {1, 2}
+Inc(p) == c[p] = 0 /\ c' = [c EXCEPT ![p] = 1]
+Init == c = [p \in Procs |-> 0]
+Next == \E p \in Procs : Inc(p)
+Branches == Init /\ [][Next]_c /\ \A p \in Procs : IF p = 1 THEN WF_c(Inc(p)) ELSE SF_c(Inc(p))
+OnlyOne == Init /\ [][Next]_c /\ \A p \in Procs : p = 1 => WF_c(Inc(p))
+Done == <>(c[1] = 1 /\ c[2] = 1)
+====
+";
+    let (v, _) = run(
+        src,
+        "SPECIFICATION Branches\nPROPERTY Done\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        matches!(&v, Verdict::NoError { proved } if proved.len() == 1),
+        "both processes are fair, one weakly, one strongly: {v:?}"
+    );
+    let (v, _) = run(
+        src,
+        "SPECIFICATION OnlyOne\nPROPERTY Done\nCHECK_DEADLOCK FALSE\n",
+    );
+    let Verdict::Property {
+        trace, cycle_at, ..
+    } = v
+    else {
+        panic!("process 2 is not fair, so it may never move: {v:?}");
+    };
+    assert_eq!(trace.states[cycle_at]["c"].to_string(), "<<1, 0>>");
+}

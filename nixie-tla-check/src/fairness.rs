@@ -114,7 +114,12 @@ pub struct Instance {
 
 /// A stack entry of [`decompose`]: the clause (or part of one) still to
 /// read, in its module, under the quantifiers scoped above it.
-type Pending<'a> = (&'a Module, &'a Expr, Vec<(&'a Pattern, &'a Expr)>);
+type Pending<'a> = (
+    &'a Module,
+    &'a Expr,
+    Vec<(&'a Pattern, &'a Expr)>,
+    Vec<(&'a Expr, bool)>,
+);
 
 /// One `WF`/`SF` node of a clause, with the quantifiers above it.
 struct Raw<'a> {
@@ -122,6 +127,9 @@ struct Raw<'a> {
     subscript: &'a Expr,
     action: &'a Expr,
     binders: Vec<(&'a Pattern, &'a Expr)>,
+    /// The conditions the node sits under (`IF c THEN … ELSE …`, `c =>
+    /// …`), each with the polarity it must have: decided per instance.
+    conditions: Vec<(&'a Expr, bool)>,
     home: &'a Module,
 }
 
@@ -129,11 +137,28 @@ struct Raw<'a> {
 /// scope it. `\A p \in P : WF_v(A(p)) /\ SF_w(B(p))` is two.
 fn decompose<'a>(clause: &FairnessClause<'a>) -> Result<Vec<Raw<'a>>, String> {
     let mut out = Vec::new();
-    let mut stack: Vec<Pending<'a>> = vec![(clause.home, clause.expr, Vec::new())];
-    while let Some((home, e, binders)) = stack.pop() {
+    let mut stack: Vec<Pending<'a>> = vec![(clause.home, clause.expr, Vec::new(), Vec::new())];
+    while let Some((home, e, binders, conditions)) = stack.pop() {
         match &e.kind {
             ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } => {
-                stack.push((home, inner, binders));
+                stack.push((home, inner, binders, conditions));
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let mut yes = conditions.clone();
+                yes.push((cond, true));
+                let mut no = conditions;
+                no.push((cond, false));
+                stack.push((home, else_branch, binders.clone(), no));
+                stack.push((home, then_branch, binders, yes));
+            }
+            ExprKind::Infix { op, lhs, rhs, .. } if op == "=>" => {
+                let mut c = conditions;
+                c.push((lhs, true));
+                stack.push((home, rhs, binders, c));
             }
             ExprKind::Quant {
                 kind: QuantKind::Forall,
@@ -146,19 +171,19 @@ fn decompose<'a>(clause: &FairnessClause<'a>) -> Result<Vec<Raw<'a>>, String> {
                         scoped.push((p, &b.domain));
                     }
                 }
-                stack.push((home, body, scoped));
+                stack.push((home, body, scoped, conditions));
             }
             ExprKind::Junction {
                 kind: Junct::And,
                 items,
             } => {
                 for item in items.iter().rev() {
-                    stack.push((home, item, binders.clone()));
+                    stack.push((home, item, binders.clone(), conditions.clone()));
                 }
             }
             ExprKind::Infix { op, lhs, rhs, .. } if op == "/\\" => {
-                stack.push((home, rhs, binders.clone()));
-                stack.push((home, lhs, binders));
+                stack.push((home, rhs, binders.clone(), conditions.clone()));
+                stack.push((home, lhs, binders, conditions));
             }
             ExprKind::Fairness {
                 kind,
@@ -173,6 +198,7 @@ fn decompose<'a>(clause: &FairnessClause<'a>) -> Result<Vec<Raw<'a>>, String> {
                 subscript: subscript.as_ref(),
                 action: body.as_ref(),
                 binders,
+                conditions,
                 home,
             }),
             ExprKind::UnboundedQuant {
@@ -284,10 +310,53 @@ pub fn lower<'a>(
                         low.bind_constant(&id.name, Rc::clone(part));
                     }
                 }
+                // The conditions the node sits under, decided for this
+                // instance: from its bound values and the constants alone.
+                // One that reads the state is refused – a fairness conjunct
+                // of the specification is a formula of the behaviour's
+                // first state, and a guard read per state would assume it
+                // elsewhere.
+                let mut applies = Ok(true);
+                for (cond, polarity) in &raw.conditions {
+                    let decided = low
+                        .lower_expr_in(root, raw.home, cond)
+                        .map_err(|e| format!("`{}`: {e}", clause.rendered))
+                        .and_then(|c| {
+                            eval.eval(&c).map_err(|e| {
+                                format!(
+                                    "`{}`: a condition of the fairness clause must be decided \
+                                     by its bound values and the constants ({e})",
+                                    clause.rendered
+                                )
+                            })
+                        });
+                    match decided {
+                        Ok(Value::Bool(b)) if b == *polarity => {}
+                        Ok(Value::Bool(_)) => {
+                            applies = Ok(false);
+                            break;
+                        }
+                        Ok(other) => {
+                            applies = Err(format!(
+                                "`{}`: a condition of the fairness clause is {}, not a boolean",
+                                clause.rendered,
+                                other.kind()
+                            ));
+                            break;
+                        }
+                        Err(e) => {
+                            applies = Err(e);
+                            break;
+                        }
+                    }
+                }
                 let action = low.lower_expr_in(root, raw.home, raw.action);
                 // Withdraw the bindings before anything else is lowered.
                 for (name, _) in &bindings {
                     low.unbind_constant(name.as_str());
+                }
+                if !applies? {
+                    continue;
                 }
                 let action = action.map_err(|e| format!("`{}`: {e}", clause.rendered))?;
                 let step = Kera::And(vec![Rc::clone(&action), changed(&subscript)]).rc();

@@ -940,6 +940,20 @@ fn fairness_only(quant: &Expr) -> Option<bool> {
                 seen += 1;
                 all_weak &= *kind == FairnessKind::Weak;
             }
+            // Per-process conditional fairness – `IF p \in Leaders THEN
+            // WF_v(A(p)) ELSE WF_v(B(p))`, `c => WF_v(A(p))` – where the
+            // condition is decided per instance, from the bound values and
+            // the constants (the fairness lowering refuses one that reads
+            // the state).
+            ExprKind::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                stack.push(then_branch);
+                stack.push(else_branch);
+            }
+            ExprKind::Infix { op, rhs, .. } if op == "=>" => stack.push(rhs),
             _ => return None,
         }
     }
