@@ -631,6 +631,16 @@ impl Evaluator {
                         return Err(EvalErrorKind::Unassigned(n.to_string()));
                     }
                 }
+                // A `LET` binding declared outside a `'` and read under one is
+                // its definition read in the successor (`LET s == f(x) IN s'`
+                // is `f(x')`), never the value forced and kept for an
+                // unprimed read. One declared under the `'` is forced there,
+                // and what it keeps is already the successor's.
+                if self.primed
+                    && let Some(entry) = self.lets.get(n).filter(|e| !e.primed).cloned()
+                {
+                    return self.go(&entry.value, env);
+                }
                 if let Some(v) = env.get(n) {
                     return Ok(v.clone());
                 }
@@ -1475,6 +1485,12 @@ impl Evaluator {
                 .is_some_and(|vars| vars.contains(n))
             {
                 return Err(EvalErrorKind::Unassigned(n.to_string()));
+            }
+            // A `LET` binding declared outside a `'`, read primed: its
+            // definition in the successor, which the general path
+            // evaluates; what the environment keeps is its unprimed value.
+            if self.lets.get(n).is_some_and(|e| !e.primed) {
+                return Ok(None);
             }
         }
         match env.get(n) {

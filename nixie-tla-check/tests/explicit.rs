@@ -502,3 +502,31 @@ InitAgrees == z = x + 1 \/ z = 10 * x
     // (0, 1), (1, 2), then (0, 0) and (1, 10).
     assert_eq!(st.states, 4);
 }
+
+/// `LET s == … IN … s'`: a binding read under a `'` is its definition read
+/// in the successor. The guard `s # {}` forces `s` first, and the value it
+/// keeps is the current state's; `s'` must not read it.
+const PRIMED: &str = r"
+---- MODULE Primed ----
+EXTENDS Integers
+VARIABLES x, y
+Init == x = {1} /\ y = {2}
+Next == \E i \in {1, 2, 3} : LET s == {e + 1 : e \in x}
+                             IN  /\ i \notin x
+                                 /\ s # {}
+                                 /\ x' = x \cup {i}
+                                 /\ y' = s'
+Spec == Init /\ [][Next]_<<x, y>>
+Follows == y = {e + 1 : e \in x}
+====
+";
+
+#[test]
+fn a_primed_let_binding_reads_the_successor() {
+    let (v, st) = run(
+        PRIMED,
+        "SPECIFICATION Spec\nINVARIANT Follows\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 4, "{{1}}, {{1,2}}, {{1,3}}, {{1,2,3}}");
+}
