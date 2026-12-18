@@ -182,12 +182,30 @@ impl States {
 
     /// State `i` with the constants: an evaluation environment.
     pub(crate) fn env(&self, consts: &Constants, i: usize) -> State {
+        self.env_of_vars(consts, i, None)
+    }
+
+    /// State `i` with the constants, only the variables in `only` when it
+    /// is given: the environment of a formula that reads no others.
+    pub(crate) fn env_of_vars(
+        &self,
+        consts: &Constants,
+        i: usize,
+        only: Option<&HashSet<String>>,
+    ) -> State {
+        let wanted = |k: &String| only.is_none_or(|o| o.contains(k));
         let mut env = consts.clone();
         match self {
-            Self::Nodes(v) => env.extend(v[i].iter().map(|(k, x)| (k.clone(), x.clone()))),
+            Self::Nodes(v) => env.extend(
+                v[i].iter()
+                    .filter(|(k, _)| wanted(k))
+                    .map(|(k, x)| (k.clone(), x.clone())),
+            ),
             Self::Collapsed(c) => {
                 for ((name, &ix), table) in c.vars.iter().zip(c.rows[i].iter()).zip(&c.tables) {
-                    env.insert(name.clone(), Value::clone(&table[ix as usize]));
+                    if wanted(name) {
+                        env.insert(name.clone(), Value::clone(&table[ix as usize]));
+                    }
                 }
             }
         }
@@ -214,6 +232,8 @@ impl States {
 pub(crate) struct Envs<'g> {
     graph: &'g Graph,
     consts: &'g Constants,
+    /// The variables to build, when not all of them.
+    only: Option<HashSet<String>>,
     kept: Vec<(usize, Rc<State>)>,
 }
 
@@ -222,15 +242,71 @@ impl<'g> Envs<'g> {
         Self {
             graph,
             consts,
+            only: None,
             kept: Vec::with_capacity(4),
         }
+    }
+
+    /// Environments of only the variables `prop`'s state formulas read: a
+    /// copy of a state is most of a product's time, and a property usually
+    /// reads few of the variables. A formula that calls a recursive
+    /// operator or asks `ENABLED` may read any, and gets them all.
+    fn for_property(graph: &'g Graph, consts: &'g Constants, prop: &Temporal) -> Self {
+        let mut env = Self::new(graph, consts);
+        let mut names: HashSet<String> = HashSet::new();
+        let mut seen: HashSet<*const Kera> = HashSet::new();
+        let mut temporal = vec![prop];
+        let mut all = false;
+        while let Some(t) = temporal.pop() {
+            match t {
+                Temporal::Node(k) => {
+                    let mut stack = vec![k];
+                    while let Some(k) = stack.pop() {
+                        if !seen.insert(Rc::as_ptr(k)) {
+                            continue;
+                        }
+                        match k.as_ref() {
+                            Kera::Var(n) => {
+                                names.insert(n.0.clone());
+                            }
+                            Kera::RecCall { .. } | Kera::Enabled(_) => all = true,
+                            _ => {}
+                        }
+                        stack.extend(k.as_ref().children());
+                    }
+                }
+                Temporal::Always(x) | Temporal::Eventually(x) | Temporal::Not(x) => {
+                    temporal.push(x);
+                }
+                Temporal::And(a, b)
+                | Temporal::Or(a, b)
+                | Temporal::Implies(a, b)
+                | Temporal::Equiv(a, b) => {
+                    temporal.push(a);
+                    temporal.push(b);
+                }
+                Temporal::Ite(c, a, b) => {
+                    temporal.push(c);
+                    temporal.push(a);
+                    temporal.push(b);
+                }
+            }
+        }
+        if !all {
+            env.only = Some(names);
+        }
+        env
     }
 
     pub(crate) fn get(&mut self, i: usize) -> Rc<State> {
         if let Some((_, e)) = self.kept.iter().find(|(j, _)| *j == i) {
             return Rc::clone(e);
         }
-        let e = Rc::new(self.graph.states.env(self.consts, i));
+        let e = Rc::new(
+            self.graph
+                .states
+                .env_of_vars(self.consts, i, self.only.as_ref()),
+        );
         if self.kept.len() >= 4 {
             self.kept.remove(0);
         }
@@ -1379,7 +1455,7 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
     let nb = 1u32 << m;
     let leaf_evals = Cell::new(0u64);
     let walks = Cell::new(0u64);
-    let mut envs = Envs::new(graph, consts);
+    let mut envs = Envs::for_property(graph, consts, prop);
     let mut ev = nixie_tla::Evaluator::new();
     let mut leaf_memo: HashMap<(*const Kera, usize), bool> = HashMap::new();
     let mut trie = ObsNode::root();
