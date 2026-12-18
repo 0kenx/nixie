@@ -246,3 +246,52 @@ NeverFlipped == <>[](flag[1])
         Outcome::Violation { step: 1 }
     );
 }
+
+/// `\A v \in S : T` around a temporal `T`, over a set the constants decide,
+/// is the conjunction of its instances (`\E`, the disjunction), as TLC
+/// reads it; `F ~> G` is `[](F => <>G)`. Both were refused by name.
+#[test]
+fn a_quantified_temporal_formula_expands_and_leads_to_is_its_definition() {
+    let src = format!(
+        r#"
+---- MODULE Expand ----
+{SWAP}
+EachVisited == \A v \in {{0, 1}} : []<>(x = v)
+SomeAvoided == \E v \in {{0, 1}} : [](x # v)
+NoneAvoided == \A v \in {{0, 1}} : <>(x = v)
+Leads == (x = 0) ~> (x = 1)
+NeverTwo == (x = 0) ~> (x = 2)
+====
+"#
+    );
+    assert_eq!(lasso(&src, "EachVisited", 6), Outcome::NoViolationWithin(6));
+    assert_eq!(lasso(&src, "NoneAvoided", 6), Outcome::NoViolationWithin(6));
+    assert_eq!(lasso(&src, "Leads", 6), Outcome::NoViolationWithin(6));
+    assert!(
+        matches!(lasso(&src, "SomeAvoided", 6), Outcome::Violation { .. }),
+        "x takes both values, so neither is avoided"
+    );
+    assert!(
+        matches!(lasso(&src, "NeverTwo", 6), Outcome::Violation { .. }),
+        "x is never 2"
+    );
+}
+
+/// A quantifier over a set that depends on the state cannot be expanded:
+/// it would range over a different set in each state. Refused by name.
+#[test]
+fn a_temporal_quantifier_over_a_state_dependent_set_is_refused() {
+    let src = format!(
+        r#"
+---- MODULE StateSet ----
+{SWAP}
+Moving == \A v \in {{x}} : <>(y = v)
+====
+"#
+    );
+    let why = refusal(&src, "Moving");
+    assert!(
+        why.contains("quantifier around a temporal formula"),
+        "{why}"
+    );
+}

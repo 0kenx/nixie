@@ -414,6 +414,48 @@ pub enum Kera {
     },
 }
 
+/// The kernel literal of a value: a term that evaluates to it.
+///
+/// `None` for a function that is neither a tuple nor a record – a literal
+/// for it would need a definition over its domain, which no caller needs
+/// yet – and for anything containing one.
+#[must_use]
+pub fn value_literal(v: &crate::Value) -> Option<KeraRef> {
+    use crate::Value;
+    Some(match v {
+        Value::Bool(b) => Kera::Bool(*b).rc(),
+        Value::Int(i) => Kera::Int(i.to_string()).rc(),
+        Value::Str(s) => Kera::Str(s.clone()).rc(),
+        Value::Set(xs) => {
+            let mut out = Vec::with_capacity(xs.len());
+            for x in xs {
+                out.push(value_literal(x)?);
+            }
+            Kera::SetEnum(out).rc()
+        }
+        Value::Tuple(xs) => {
+            let mut out = Vec::with_capacity(xs.len());
+            for x in xs {
+                out.push(value_literal(x)?);
+            }
+            Kera::Tuple(out).rc()
+        }
+        Value::Record(fs) => {
+            let mut out = Vec::with_capacity(fs.len());
+            for (k, x) in fs {
+                out.push((k.clone(), value_literal(x)?));
+            }
+            Kera::Record(out).rc()
+        }
+        Value::Variant(tag, x) => Kera::Variant {
+            tag: tag.clone(),
+            value: value_literal(x)?,
+        }
+        .rc(),
+        Value::Fun(_) => return None,
+    })
+}
+
 /// A recursive operator's definition, lowered once: the body with the
 /// parameters free, and every call in it (to itself or to another recursive
 /// operator) a [`Kera::RecCall`].
