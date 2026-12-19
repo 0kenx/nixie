@@ -5,8 +5,10 @@ use nixie_tla_check::bmc::SpecRoles;
 use nixie_tla_check::explicit::{self, Options, Stats, Verdict};
 use nixie_tla_syntax::{BehaviorSpec, LoadedSpec};
 
-/// Lower `src` under `cfg` for the explicit engine.
-fn prepare(src: &str, cfg: &str) -> explicit::Spec {
+/// Lower `src` under `cfg` for the explicit engine, and run `body` on what
+/// it lowered: the terms borrow what they were lowered from, so both are
+/// kept in one frame.
+fn with_spec<R>(src: &str, cfg: &str, body: impl FnOnce(&explicit::Spec<'_>) -> R) -> R {
     let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(src).expect("parses"));
     let module = spec.root_module().expect("a root module");
     let config = nixie_tla_syntax::parse_config(cfg).expect("config parses");
@@ -32,7 +34,7 @@ fn prepare(src: &str, cfg: &str) -> explicit::Spec {
         constraints: &[],
         subscript: None,
     };
-    explicit::Spec::prepare(
+    let prepared = explicit::Spec::prepare(
         &spec,
         module,
         &roles,
@@ -41,7 +43,8 @@ fn prepare(src: &str, cfg: &str) -> explicit::Spec {
         &form.fairness,
         &config,
     )
-    .unwrap_or_else(|e| panic!("prepares: {e}"))
+    .unwrap_or_else(|e| panic!("prepares: {e}"));
+    body(&prepared)
 }
 
 /// The options of a run: the configuration's deadlock setting, and whether
@@ -56,7 +59,7 @@ fn options(cfg: &str, reduce: bool, audit: bool) -> Options {
     }
 }
 
-fn check(spec: &explicit::Spec, opts: &Options) -> (Verdict, Stats) {
+fn check(spec: &explicit::Spec<'_>, opts: &Options) -> (Verdict, Stats) {
     let mut stats = Stats::default();
     (explicit::check(spec, opts, &mut stats), stats)
 }
@@ -83,18 +86,19 @@ struct Runs {
 }
 
 fn agree(src: &str, cfg: &str) -> Runs {
-    let spec = prepare(src, cfg);
-    let whole = check(&spec, &options(cfg, false, false));
-    let reduced = check(&spec, &options(cfg, true, false));
-    let audited = check(&spec, &options(cfg, true, true));
-    assert_eq!(kind(&whole.0), kind(&reduced.0), "reduced: {:?}", reduced.0);
-    assert_eq!(kind(&whole.0), kind(&audited.0), "audited: {:?}", audited.0);
-    assert_eq!(reduced.1.states, audited.1.states);
-    Runs {
-        whole,
-        reduced,
-        audited,
-    }
+    with_spec(src, cfg, |spec| {
+        let whole = check(spec, &options(cfg, false, false));
+        let reduced = check(spec, &options(cfg, true, false));
+        let audited = check(spec, &options(cfg, true, true));
+        assert_eq!(kind(&whole.0), kind(&reduced.0), "reduced: {:?}", reduced.0);
+        assert_eq!(kind(&whole.0), kind(&audited.0), "audited: {:?}", audited.0);
+        assert_eq!(reduced.1.states, audited.1.states);
+        Runs {
+            whole,
+            reduced,
+            audited,
+        }
+    })
 }
 
 /// Two processes with nothing in common: `x` toggles, `z` counts to 2, and
@@ -371,12 +375,13 @@ Spec == Init /\ [][Next]_<<active, pc>>
 P1Dropped == pc[p1] <= 1
 ====
 "#;
-    let spec = prepare(src, "SPECIFICATION Spec\nINVARIANT P1Dropped\n");
-    let (whole, _) = check(&spec, &options("", false, false));
-    let (reduced, reduced_stats) = check(&spec, &options("", true, true));
-    assert!(matches!(whole, Verdict::Invariant { .. }), "{whole:?}");
-    assert_eq!(kind(&reduced), kind(&whole), "{reduced:?}");
-    assert!(reduced_stats.states > 0);
+    with_spec(src, "SPECIFICATION Spec\nINVARIANT P1Dropped\n", |spec| {
+        let (whole, _) = check(spec, &options("", false, false));
+        let (reduced, reduced_stats) = check(spec, &options("", true, true));
+        assert!(matches!(whole, Verdict::Invariant { .. }), "{whole:?}");
+        assert_eq!(kind(&reduced), kind(&whole), "{reduced:?}");
+        assert!(reduced_stats.states > 0);
+    });
 }
 
 #[test]
@@ -426,42 +431,45 @@ ABad == a # 2
 fn an_invariant_is_evaluated_once_per_projection_of_the_state() {
     // `AOK` reads `a` alone: its truth on the sixteen states takes four
     // evaluations, one per value of `a`, and the other twelve are kept.
-    let spec = prepare(GRID, "SPECIFICATION Spec\nINVARIANT AOK\n");
-    let (v, stats) = check(&spec, &options("", false, false));
-    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
-    assert_eq!(stats.states, 16);
-    assert_eq!(stats.invariant_evaluations, 4, "{stats:?}");
-    assert_eq!(stats.invariant_memo_hits, 12, "{stats:?}");
+    with_spec(GRID, "SPECIFICATION Spec\nINVARIANT AOK\n", |spec| {
+        let (v, stats) = check(spec, &options("", false, false));
+        assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+        assert_eq!(stats.states, 16);
+        assert_eq!(stats.invariant_evaluations, 4, "{stats:?}");
+        assert_eq!(stats.invariant_memo_hits, 12, "{stats:?}");
+    });
 }
 
 #[test]
 fn an_invariant_reading_every_variable_keeps_nothing() {
-    let spec = prepare(GRID, "SPECIFICATION Spec\nINVARIANT ABOK\n");
-    let (v, stats) = check(&spec, &options("", false, false));
-    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
-    assert_eq!(stats.invariant_evaluations, 16, "{stats:?}");
-    assert_eq!(stats.invariant_memo_hits, 0, "{stats:?}");
+    with_spec(GRID, "SPECIFICATION Spec\nINVARIANT ABOK\n", |spec| {
+        let (v, stats) = check(spec, &options("", false, false));
+        assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+        assert_eq!(stats.invariant_evaluations, 16, "{stats:?}");
+        assert_eq!(stats.invariant_memo_hits, 0, "{stats:?}");
+    });
 }
 
 #[test]
 fn a_violation_is_found_at_the_first_state_of_its_projection() {
-    let spec = prepare(GRID, "SPECIFICATION Spec\nINVARIANT ABad\n");
-    let (v, stats) = check(&spec, &options("", false, false));
-    match v {
-        Verdict::Invariant { name, trace } => {
-            assert_eq!(name, "ABad");
-            let last = trace.states.last().expect("a last state");
-            assert_eq!(
-                last[&nixie_tla::Name::from("a")],
-                nixie_tla::Value::Int(2),
-                "{trace}"
-            );
+    with_spec(GRID, "SPECIFICATION Spec\nINVARIANT ABad\n", |spec| {
+        let (v, stats) = check(spec, &options("", false, false));
+        match v {
+            Verdict::Invariant { name, trace } => {
+                assert_eq!(name, "ABad");
+                let last = trace.states.last().expect("a last state");
+                assert_eq!(
+                    last[&nixie_tla::Name::from("a")],
+                    nixie_tla::Value::Int(2),
+                    "{trace}"
+                );
+            }
+            other => panic!("{other:?}"),
         }
-        other => panic!("{other:?}"),
-    }
-    // `(0, 0)`, `(1, 0)` and `(2, 0)` were evaluated; `(0, 1)` was a hit.
-    assert_eq!(stats.invariant_evaluations, 3, "{stats:?}");
-    assert_eq!(stats.invariant_memo_hits, 1, "{stats:?}");
+        // `(0, 0)`, `(1, 0)` and `(2, 0)` were evaluated; `(0, 1)` was a hit.
+        assert_eq!(stats.invariant_evaluations, 3, "{stats:?}");
+        assert_eq!(stats.invariant_memo_hits, 1, "{stats:?}");
+    });
 }
 
 #[test]
@@ -478,12 +486,13 @@ Spec == Init /\ [][Next]_<<a, b>>
 Can == ENABLED (a' = a + 1 /\ b' = b)
 ====
 "#;
-    let spec = prepare(src, "SPECIFICATION Spec\nINVARIANT Can\n");
-    let (v, stats) = check(&spec, &options("", false, false));
-    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
-    assert_eq!(stats.states, 16, "{stats:?}");
-    // `a` alone decides it: four projections, four evaluations.
-    assert_eq!(stats.invariant_evaluations, 4, "{stats:?}");
+    with_spec(src, "SPECIFICATION Spec\nINVARIANT Can\n", |spec| {
+        let (v, stats) = check(spec, &options("", false, false));
+        assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+        assert_eq!(stats.states, 16, "{stats:?}");
+        // `a` alone decides it: four projections, four evaluations.
+        assert_eq!(stats.invariant_evaluations, 4, "{stats:?}");
+    });
 }
 
 /// Two leaves without a binder, so each is a group of its own: `P` counts

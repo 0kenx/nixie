@@ -147,9 +147,9 @@ pub(crate) struct Collapsed {
     /// The variables, in row order.
     pub(crate) vars: Vec<nixie_tla::Name>,
     /// Per variable: its distinct values.
-    pub(crate) tables: Vec<Vec<Rc<Value>>>,
+    pub(crate) tables: Vec<Vec<Arc<Value>>>,
     /// Per state: the index of each variable's value in its table.
-    pub(crate) rows: Vec<Rc<[u32]>>,
+    pub(crate) rows: Vec<Arc<[u32]>>,
 }
 
 impl Default for States {

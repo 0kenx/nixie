@@ -152,10 +152,10 @@ pub enum Outcome {
 /// stderr – which phase a slow check spends its time in, which is what
 /// issue #45 asked of a depth-0 check. Wall-clock, so it moves with the
 /// machine's load: a pointer for a profile, never a measurement.
-struct Times(Option<nixie_time::Instant>);
+pub(crate) struct Times(Option<nixie_time::Instant>);
 
 impl Times {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         Self(
             std::env::var_os("NIXIE_TLA_TIMES")
                 .is_some()
@@ -164,7 +164,7 @@ impl Times {
     }
 
     /// Print the time since the last lap, and restart the clock.
-    fn lap(&mut self, what: &str) {
+    pub(crate) fn lap(&mut self, what: &str) {
         if let Some(t) = self.0 {
             eprintln!("[nixie-tla time] {what}: {:?}", t.elapsed());
             self.0 = Some(nixie_time::Instant::now());

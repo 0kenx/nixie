@@ -1,0 +1,1562 @@
+//! The breadth-first search, a layer at a time, on one thread or several.
+//!
+//! # Why layers
+//!
+//! A layer of the search – the states at one depth – is a frontier of
+//! states that are expanded independently of one another, and on a machine
+//! with many cores that is the whole of the run: the work is to split. What
+//! is not independent is the bookkeeping: which state was seen, what index
+//! it was given, which state it was first reached from. So a layer is
+//! expanded on several threads and **merged** when they are all done.
+//!
+//! Each thread lowers the specification for itself (its terms carry memo
+//! tables of their own), keeps its own enumerator and evaluators, and reads
+//! the search's tables of states and values without a lock: nothing writes
+//! them while a layer runs. A successor whose row the index holds is known
+//! at once; one it does not hold is a **candidate**, its values in the
+//! thread's own tables until the merge.
+//!
+//! # The merge is the search
+//!
+//! The merge takes every thread's candidates in order of *(frontier
+//! position, successor position)*, which is the order the one-threaded
+//! search would have reached them in, and gives each its index, its parent
+//! and its place in the next frontier as that search would have. The
+//! states, the depth, the generated count, the edges and the trace a
+//! violation prints are therefore those of the one-threaded search, on
+//! every number of threads (`measurement.md` §2 asks no less).
+//!
+//! A thread that finds a violation or an error publishes the position of
+//! the state it was expanding: the states before it are still expanded in
+//! full – a lower one may hold a violation of its own – and the ones after
+//! it are left, as the one-threaded search would have left them. At the
+//! merge the least such event is the one reported.
+//!
+//! # What stays on one thread
+//!
+//! A layer of fewer than [`SMALL_LAYER`] states is expanded by the calling
+//! thread without waking the others: a frontier of a dozen states costs
+//! less than their wake-up. The ample-set reduction (the parent module's
+//! `--reduce`) runs on one thread, as its replay reads the whole graph.
+
+use super::successors::{Gen, Mode};
+use super::{Explored, Options, Spec, Stats, Table, Verdict, enabled, holds, stuttered};
+use crate::bmc::prove::Facts;
+use crate::fairness::Instance;
+use crate::trace::{State, Trace};
+use nixie_tla::memo::Ident;
+use nixie_tla::{Evaluator, Value};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
+
+/// The fewest states a layer must hold for the search to wake its other
+/// threads.
+pub(super) const SMALL_LAYER: usize = 32;
+
+/// An index into a thread's own table, as it stands in a row.
+const LOCAL: u32 = 1 << 31;
+
+/// The invariants' evaluations, by the projection of a state onto what
+/// each reads: the search's table, read by every thread during a layer.
+type Memo = Vec<nixie_tla::Map<Vec<u32>, bool>>;
+
+/// One variable's values a thread found in a layer and has not yet handed
+/// to the search's table.
+#[derive(Default)]
+struct LocalTable {
+    values: Vec<Value>,
+    index: nixie_tla::Map<Value, u32>,
+}
+
+/// A successor whose row the search's index does not hold: offered at the
+/// end of the layer.
+struct Candidate {
+    row: Vec<u32>,
+    f: u32,
+    k: u32,
+}
+
+/// Where an edge leads: a state the search holds, or a candidate of the
+/// thread that found it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Target {
+    Known(u32),
+    Pending(u32),
+}
+
+/// Why a thread stopped expanding a state: what the one-threaded search
+/// would have returned there.
+enum Event {
+    /// A state invariant fails in the candidate at this key.
+    Invariant { f: u32, k: u32, invariant: usize },
+    /// A property's `[]P` fails in the candidate, under no fairness.
+    Stutter { f: u32, k: u32, property: usize },
+    /// A property's `[A]_v` fails on the step to `target`, under no fairness.
+    StepProperty {
+        f: u32,
+        k: u32,
+        property: usize,
+        target: Target,
+    },
+    /// An action invariant fails on the step.
+    ActionInvariant {
+        f: u32,
+        k: u32,
+        name: String,
+        a: State,
+    },
+    /// The state has no successor.
+    Deadlock { f: u32 },
+    /// The search cannot continue.
+    Error { f: u32, k: u32, why: String },
+}
+
+impl Event {
+    /// Where it was found: the state of the layer and the successor.
+    fn key(&self) -> (u32, u32) {
+        match self {
+            Self::Invariant { f, k, .. }
+            | Self::Stutter { f, k, .. }
+            | Self::StepProperty { f, k, .. }
+            | Self::ActionInvariant { f, k, .. }
+            | Self::Error { f, k, .. } => (*f, *k),
+            Self::Deadlock { f } => (*f, 0),
+        }
+    }
+
+    /// Whether the state found at the event's own key is kept, as the
+    /// one-threaded search had it in its tables when it stopped.
+    fn keeps_its_state(&self) -> bool {
+        matches!(
+            self,
+            Self::Invariant { .. } | Self::Stutter { .. } | Self::StepProperty { .. }
+        )
+    }
+}
+
+/// What one thread hands back from a layer.
+struct Handback {
+    local: Vec<LocalTable>,
+    /// Per invariant: this thread's evaluations of the layer, ahead of the
+    /// search's table, which holds the layers before.
+    memo: Memo,
+    /// The rows offered this layer, each by its candidate.
+    offered: nixie_tla::Map<Box<[u32]>, u32>,
+    cands: Vec<Candidate>,
+    /// Per candidate: the index the merge gave it.
+    final_id: Vec<u32>,
+    /// Per expanded state: how many successors it generated, as far as the
+    /// thread took it.
+    gens: Vec<(u32, u32)>,
+    /// Per expanded state, in the order of its successors: where each edge
+    /// leads. Kept only when the graph is.
+    edges: Vec<(u32, Vec<Target>)>,
+    /// Per expanded state, when the graph is wanted under fairness: its
+    /// fairness facts.
+    facts: Vec<(u32, StateFacts)>,
+    fair_errors: Vec<FairError>,
+    events: Vec<Event>,
+    failed: Vec<bool>,
+}
+
+impl Handback {
+    fn new(vars: usize, invariants: usize, properties: usize) -> Self {
+        Self {
+            local: (0..vars).map(|_| LocalTable::default()).collect(),
+            memo: (0..invariants).map(|_| nixie_tla::Map::default()).collect(),
+            offered: nixie_tla::Map::default(),
+            cands: Vec::new(),
+            final_id: Vec::new(),
+            gens: Vec::new(),
+            edges: Vec::new(),
+            facts: Vec::new(),
+            fair_errors: Vec::new(),
+            events: Vec::new(),
+            failed: vec![false; properties],
+        }
+    }
+}
+
+/// What became of an assignment offered to a thread.
+enum Admission {
+    /// Its edge leads to `target`.
+    Edge(Target),
+    /// Outside a `CONSTRAINT`: not a state of the model.
+    Excluded,
+    /// An event was recorded; the state's expansion ends here.
+    Stopped,
+}
+
+/// One layer of the search, as every thread takes it.
+struct Layer<'a> {
+    /// The states to expand; empty for the layer of the initial states.
+    frontier: Arc<[u32]>,
+    /// The initial states, for their layer.
+    inits: Option<&'a [State]>,
+    /// Which layer this is: each thread takes a layer once, by it.
+    epoch: u64,
+    /// The states the threads take in turn.
+    next: AtomicUsize,
+    /// The first state an event was found in, once one was: the states from
+    /// there on are left to the merge.
+    stop_at: AtomicUsize,
+    /// The states one thread takes at a time.
+    chunk: usize,
+    /// The depth of the layer's states, for a message.
+    depth: usize,
+    check_deadlock: bool,
+    /// Whether the edges are kept, for the graph.
+    want_out: bool,
+    /// Whether a fairness clause restricts the behaviours.
+    fair: bool,
+    /// Whether each thread reads the fairness facts of the states it
+    /// expands, for the graph: the graph is wanted, under fairness, of a
+    /// handful of instances.
+    facts: bool,
+    /// Per property: its safety conjuncts failed, so the graph decides it.
+    failed: Vec<AtomicBool>,
+}
+
+impl Layer<'_> {
+    /// How many states the layer holds.
+    fn len(&self) -> usize {
+        self.inits.map_or(self.frontier.len(), <[State]>::len)
+    }
+
+    /// The state at `f`, as the one-threaded search names a parent: `u32::MAX`
+    /// for an initial one.
+    fn parent(&self, f: u32) -> u32 {
+        self.frontier.get(f as usize).copied().unwrap_or(u32::MAX)
+    }
+
+    /// Publish an event found in state `f`: the states from `f` on are left.
+    fn stop_at(&self, f: u32) {
+        self.stop_at.fetch_min(f as usize, Ordering::Relaxed);
+    }
+}
+
+/// A state's fairness facts, as the thread that expanded it read them: what
+/// the graph's search needs of every state and every edge, read while the
+/// state's environment and its successors' were in hand rather than in a
+/// pass of one thread over the finished graph.
+///
+/// Nothing is read on the stuttering step the graph gives every state: a
+/// clause's step is `<A>_v`, `A` with `v` changed, and a step that changes
+/// nothing is never one, so the fact is false and stays as it was zeroed.
+///
+/// An instance is a bit: a specification has a handful of fairness clauses,
+/// and more than [`MAX_INSTANCES`] leaves the facts to the pass.
+#[derive(Clone, Default)]
+pub(super) struct StateFacts {
+    /// Per instance: whether its assumption holds in the state.
+    pub assumed: u64,
+    /// Per instance: whether its step is enabled in the state.
+    pub enabled: u64,
+    /// Per edge out of the state, in the order recorded, per instance:
+    /// whether the step is taken on it. Read only where the instance is
+    /// enabled in the state.
+    taken: Vec<bool>,
+}
+
+/// The most fairness instances whose facts are read in the search.
+const MAX_INSTANCES: usize = 64;
+
+/// A fairness fact that could not be read. Reported as the pass over the
+/// graph would have reported it – the least state first, and in a state in
+/// the pass's own order – once the search has found every state and no
+/// violation.
+struct FairError {
+    s: u32,
+    /// 0: the state's own facts, before its edges'; 1: an edge's.
+    phase: u8,
+    /// Which edge, for an edge's.
+    edge: u32,
+    instance: usize,
+    why: String,
+}
+
+/// What a thread reads during a layer: nothing writes it meanwhile.
+struct Read<'a> {
+    ex: &'a Explored,
+    memo: &'a Memo,
+    layer: &'a Layer<'a>,
+}
+
+/// One thread of the search: its terms, its enumerator and its two
+/// evaluators, kept from layer to layer.
+struct Thread<'s> {
+    spec: &'s Spec<'s>,
+    succ: Gen,
+    ev: Evaluator,
+    ev_step: Evaluator,
+    /// For the fairness facts, at the evaluator's default limits: the pass
+    /// over the graph they replace read them with a fresh evaluator each
+    /// time, and a term too deep for one is too deep for the other.
+    ev_fair: Evaluator,
+}
+
+impl<'s> Thread<'s> {
+    fn new(spec: &'s Spec) -> Self {
+        // Two evaluators, each keeping recursive calls' values for one
+        // state: `ev` for a new state's invariants, `ev_step` for the steps
+        // out of the state being expanded. One would mix the two states'
+        // values.
+        let mut ev = Evaluator::new().with_max_depth(100_000);
+        ev.set_call_memo(true);
+        let mut ev_step = Evaluator::new().with_max_depth(100_000);
+        ev_step.set_call_memo(true);
+        Self {
+            spec,
+            succ: Gen::new(Rc::clone(&spec.var_set)),
+            ev,
+            ev_step,
+            ev_fair: Evaluator::new(),
+        }
+    }
+
+    /// Expand the states of the layer this thread takes in turn, until it
+    /// has taken them all or a stop leaves the rest.
+    fn run(&mut self, read: &Read<'_>, hb: &mut Handback) {
+        let layer = read.layer;
+        let n = layer.len();
+        loop {
+            let start = layer.next.fetch_add(layer.chunk, Ordering::Relaxed);
+            if start >= n || start >= layer.stop_at.load(Ordering::Relaxed) {
+                return;
+            }
+            let end = (start + layer.chunk).min(n);
+            for f in start..end {
+                if f >= layer.stop_at.load(Ordering::Relaxed) {
+                    return;
+                }
+                if self.expand(u32::try_from(f).unwrap_or(u32::MAX), read, hb) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// State `f` of the layer: whether an event ended it.
+    fn expand(&mut self, f: u32, read: &Read<'_>, hb: &mut Handback) -> bool {
+        let spec = self.spec;
+        let vars = &spec.vars;
+        let layer = read.layer;
+        if let Some(inits) = layer.inits {
+            // The layer of the initial states: one candidate each.
+            let stopped = match self.admit(&inits[f as usize], f, 0, read, hb) {
+                Ok(Admission::Stopped) => true,
+                Ok(_) => false,
+                Err(why) => {
+                    hb.events.push(Event::Error { f, k: 0, why });
+                    true
+                }
+            };
+            hb.gens.push((f, 1));
+            return stopped;
+        }
+        let s = layer.parent(f);
+        let mut env = read.ex.env(vars, s);
+        // The state's fairness facts, read before `Next` is walked: per
+        // instance, whether it is assumed and enabled here, and the
+        // state's environment under its bindings, for its edges.
+        let (mut facts, scoped) = if layer.facts {
+            let mut facts = StateFacts::default();
+            let scoped = self.assumed_and_enabled(s, &env, &mut facts, &mut hb.fair_errors);
+            (Some(facts), scoped)
+        } else {
+            (None, None)
+        };
+        let mut scoped = scoped;
+        let mut succs: Vec<State> = Vec::new();
+        if let Err(st) = self
+            .succ
+            .enumerate(Mode::Action, &spec.next, &mut env, &mut |a, _| {
+                succs.push(a.clone());
+                true
+            })
+        {
+            hb.events.push(Event::Error {
+                f,
+                k: 0,
+                why: format!("`Next`, from a state at depth {}: {}", layer.depth, st.0),
+            });
+            hb.gens.push((f, 0));
+            return true;
+        }
+        if succs.is_empty() && layer.check_deadlock {
+            hb.events.push(Event::Deadlock { f });
+            hb.gens.push((f, 0));
+            return true;
+        }
+        let mut edges = layer.want_out.then(Vec::new);
+        let mut seen: nixie_tla::Set<(bool, u32)> = nixie_tla::Set::default();
+        let mut generated = 0u32;
+        let mut stopped = false;
+        self.ev_step.forget_calls();
+        for (k, a) in succs.iter_mut().enumerate() {
+            let k = u32::try_from(k).unwrap_or(u32::MAX);
+            generated += 1;
+            // The action constraints and invariants read state `s`.
+            let mut keep = true;
+            for c in &spec.action_constraints {
+                match holds(
+                    &mut self.ev_step,
+                    c,
+                    &mut env,
+                    Some(a),
+                    &spec.var_set,
+                    "an ACTION_CONSTRAINT",
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        keep = false;
+                        break;
+                    }
+                    Err(why) => {
+                        hb.events.push(Event::Error { f, k, why });
+                        stopped = true;
+                        break;
+                    }
+                }
+            }
+            if stopped {
+                break;
+            }
+            if !keep {
+                continue;
+            }
+            for (name, inv) in &spec.action_invariants {
+                match holds(
+                    &mut self.ev_step,
+                    inv,
+                    &mut env,
+                    Some(a),
+                    &spec.var_set,
+                    &format!("`{name}`"),
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        hb.events.push(Event::ActionInvariant {
+                            f,
+                            k,
+                            name: name.clone(),
+                            a: a.clone(),
+                        });
+                        stopped = true;
+                        break;
+                    }
+                    Err(why) => {
+                        hb.events.push(Event::Error { f, k, why });
+                        stopped = true;
+                        break;
+                    }
+                }
+            }
+            if stopped {
+                break;
+            }
+            let target = match self.admit(a, f, k, read, hb) {
+                Ok(Admission::Edge(t)) => t,
+                Ok(Admission::Excluded) => continue,
+                Ok(Admission::Stopped) => {
+                    stopped = true;
+                    break;
+                }
+                Err(why) => {
+                    hb.events.push(Event::Error { f, k, why });
+                    stopped = true;
+                    break;
+                }
+            };
+            // The properties' `[A]_v` on this step: an edge of the graph,
+            // its target in the model.
+            for (kk, ((name, _), sp)) in spec.properties.iter().zip(&spec.split).enumerate() {
+                if hb.failed[kk] || layer.failed[kk].load(Ordering::Relaxed) {
+                    continue;
+                }
+                for p in &sp.steps {
+                    match holds(
+                        &mut self.ev_step,
+                        p,
+                        &mut env,
+                        Some(a),
+                        &spec.var_set,
+                        &format!("`{name}`"),
+                    ) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            if layer.fair {
+                                hb.failed[kk] = true;
+                                layer.failed[kk].store(true, Ordering::Relaxed);
+                                break;
+                            }
+                            hb.events.push(Event::StepProperty {
+                                f,
+                                k,
+                                property: kk,
+                                target,
+                            });
+                            stopped = true;
+                            break;
+                        }
+                        Err(why) => {
+                            hb.events.push(Event::Error { f, k, why });
+                            stopped = true;
+                            break;
+                        }
+                    }
+                }
+                if stopped {
+                    break;
+                }
+            }
+            if stopped {
+                break;
+            }
+            if let Some(edges) = edges.as_mut()
+                && seen.insert((
+                    matches!(target, Target::Known(_)),
+                    match target {
+                        Target::Known(t) | Target::Pending(t) => t,
+                    },
+                ))
+            {
+                let j = u32::try_from(edges.len()).unwrap_or(u32::MAX);
+                if let (Some(facts), Some(scoped)) = (facts.as_mut(), scoped.as_mut()) {
+                    for (i, inst) in spec.fairness.iter().enumerate() {
+                        if facts.enabled >> i & 1 == 0 {
+                            facts.taken.push(false);
+                            continue;
+                        }
+                        match self.taken(inst, &mut scoped[i], a) {
+                            Ok(b) => facts.taken.push(b),
+                            Err(why) => {
+                                facts.taken.push(false);
+                                hb.fair_errors.push(FairError {
+                                    s,
+                                    phase: 1,
+                                    edge: j,
+                                    instance: i,
+                                    why,
+                                });
+                            }
+                        }
+                    }
+                }
+                edges.push(target);
+            }
+        }
+        hb.gens.push((f, generated));
+        if let Some(facts) = facts {
+            hb.facts.push((s, facts));
+        }
+        if let Some(edges) = edges {
+            hb.edges.push((f, edges));
+        }
+        if stopped {
+            layer.stop_at(f);
+        }
+        stopped
+    }
+
+    /// The state's own fairness facts: per instance, whether its assumption
+    /// holds and its step is enabled. Also the state's environment under
+    /// each instance's bindings, for its edges; `None` once a fact could
+    /// not be read.
+    fn assumed_and_enabled(
+        &mut self,
+        s: u32,
+        env: &State,
+        facts: &mut StateFacts,
+        errors: &mut Vec<FairError>,
+    ) -> Option<Vec<State>> {
+        let spec = self.spec;
+        let mut scoped = Vec::with_capacity(spec.fairness.len());
+        for (i, inst) in spec.fairness.iter().enumerate() {
+            let mut under = env.clone();
+            for (name, value) in &inst.bindings {
+                under.insert(name.clone(), value.clone());
+            }
+            let mut holds = true;
+            for g in &inst.guards {
+                match self.ev_fair.eval_in(g, &mut under, None, &spec.var_set) {
+                    Ok(Value::Bool(b)) => holds &= b,
+                    Ok(v) => {
+                        errors.push(FairError {
+                            s,
+                            phase: 0,
+                            edge: 0,
+                            instance: i,
+                            why: format!(
+                                "`{}`: its domain membership evaluated to {v}, not a Boolean",
+                                inst.rendered
+                            ),
+                        });
+                        return None;
+                    }
+                    Err(e) => {
+                        errors.push(FairError {
+                            s,
+                            phase: 0,
+                            edge: 0,
+                            instance: i,
+                            why: format!(
+                                "`{}`: its domain membership could not be evaluated: {e}",
+                                inst.rendered
+                            ),
+                        });
+                        return None;
+                    }
+                }
+            }
+            if holds {
+                facts.assumed |= 1 << i;
+            }
+            scoped.push(under);
+            if !holds {
+                continue;
+            }
+            match enabled(&mut self.succ, inst, env) {
+                Ok(true) => facts.enabled |= 1 << i,
+                Ok(false) => {}
+                Err(why) => {
+                    errors.push(FairError {
+                        s,
+                        phase: 0,
+                        edge: 0,
+                        instance: i,
+                        why,
+                    });
+                    return None;
+                }
+            }
+        }
+        Some(scoped)
+    }
+
+    /// Whether the instance's step is taken on the step from its scoped
+    /// state to `next`, as a cycle step of the graph's search reads it.
+    fn taken(
+        &mut self,
+        inst: &Instance,
+        scoped: &mut State,
+        next: &mut State,
+    ) -> Result<bool, String> {
+        match self
+            .ev_fair
+            .eval_in(&inst.step, scoped, Some(next), &self.spec.var_set)
+        {
+            Ok(Value::Bool(b)) => Ok(b),
+            Ok(v) => Err(format!(
+                "`{}`: its action evaluates to {v} on a cycle step, not a Boolean",
+                inst.rendered
+            )),
+            Err(e) => Err(format!(
+                "`{}`: its action could not be evaluated on a cycle step: {e}",
+                inst.rendered
+            )),
+        }
+    }
+
+    /// The `k`-th successor of state `f` of the layer (an initial state,
+    /// when the layer is the initial states' own).
+    fn admit(
+        &mut self,
+        a: &State,
+        f: u32,
+        k: u32,
+        read: &Read<'_>,
+        hb: &mut Handback,
+    ) -> Result<Admission, String> {
+        let row = self.row(read.ex, hb, a)?;
+        // A row over a thread's own table is new; one over the search's
+        // tables is looked up.
+        let known = row
+            .iter()
+            .all(|&x| x & LOCAL == 0)
+            .then(|| read.ex.index.get(&*row).map(|&t| Target::Known(t)))
+            .flatten();
+        let target = match known {
+            Some(t) => t,
+            None => match hb.offered.get(&row[..]) {
+                Some(&c) => Target::Pending(c),
+                None => return self.fresh(a, f, k, row, read, hb),
+            },
+        };
+        Ok(Admission::Edge(target))
+    }
+
+    /// The row of a complete assignment: each variable's value by its index
+    /// in the search's table or, when the table does not hold it yet, in
+    /// the thread's own.
+    fn row(&mut self, ex: &Explored, hb: &mut Handback, a: &State) -> Result<Vec<u32>, String> {
+        let vars = &self.spec.vars;
+        let mut row = Vec::with_capacity(vars.len());
+        for (v, (table, local)) in vars.iter().zip(ex.tables.iter().zip(&mut hb.local)) {
+            let Some(x) = a.get(v) else {
+                return Err(format!(
+                    "internal: `{v}` missing from a complete assignment"
+                ));
+            };
+            // Found by identity first: a successor's unchanged variable is
+            // the very value the table holds.
+            let ident = Ident::of(x);
+            let id = if let Some(id) = ident
+                && let Some(&i) = table.by_ident.get(&id)
+            {
+                i
+            } else if let Some(&i) = table.index.get(x) {
+                i
+            } else if let Some(&i) = local.index.get(x) {
+                LOCAL | i
+            } else {
+                let i = u32::try_from(local.values.len()).map_err(|_| {
+                    "more than 2^31 values of one variable were found in one layer".to_string()
+                })?;
+                local.values.push(x.clone());
+                local.index.insert(x.clone(), i);
+                LOCAL | i
+            };
+            row.push(id);
+        }
+        Ok(row)
+    }
+
+    /// A state no thread has seen: constrained, checked, and offered.
+    fn fresh(
+        &mut self,
+        a: &State,
+        f: u32,
+        k: u32,
+        row: Vec<u32>,
+        read: &Read<'_>,
+        hb: &mut Handback,
+    ) -> Result<Admission, String> {
+        let spec = self.spec;
+        let vars = &spec.vars;
+        let mut env: State = vars
+            .iter()
+            .filter_map(|v| a.get(v).map(|x| (v.clone(), x.clone())))
+            .collect();
+        self.ev.forget_calls();
+        for c in &spec.state_constraints {
+            if !holds(
+                &mut self.ev,
+                c,
+                &mut env,
+                None,
+                &spec.var_set,
+                "a CONSTRAINT",
+            )? {
+                return Ok(Admission::Excluded);
+            }
+        }
+        // Offered before its invariants are read: a step property that
+        // fails on the edge to it names it.
+        let c = u32::try_from(hb.cands.len())
+            .map_err(|_| "more than 2^32 states were offered in one layer".to_string())?;
+        hb.offered.insert(row.clone().into_boxed_slice(), c);
+        hb.cands.push(Candidate {
+            row: row.clone(),
+            f,
+            k,
+        });
+        for (kk, (name, inv)) in spec.invariants.iter().enumerate() {
+            // The projection of the state onto what the invariant reads, as
+            // the indices of the row. A read set the analysis could not
+            // name keeps nothing.
+            let key = spec.invariant_reads[kk]
+                .as_ref()
+                .map(|pos| pos.iter().map(|&p| row[p]).collect::<Vec<u32>>());
+            let kept = key.as_deref().and_then(|key| {
+                hb.memo[kk]
+                    .get(key)
+                    .copied()
+                    .or_else(|| read.memo[kk].get(key).copied())
+            });
+            let truth = match kept {
+                Some(t) => t,
+                None => {
+                    let t = holds(
+                        &mut self.ev,
+                        inv,
+                        &mut env,
+                        None,
+                        &spec.var_set,
+                        &format!("`{name}`"),
+                    )?;
+                    if let Some(key) = &key {
+                        hb.memo[kk].insert(key.clone(), t);
+                    }
+                    t
+                }
+            };
+            if !truth {
+                hb.events.push(Event::Invariant {
+                    f,
+                    k,
+                    invariant: kk,
+                });
+                return Ok(Admission::Stopped);
+            }
+        }
+        for (kk, ((name, _), sp)) in spec.properties.iter().zip(&spec.split).enumerate() {
+            if hb.failed[kk] || read.layer.failed[kk].load(Ordering::Relaxed) {
+                continue;
+            }
+            for p in &sp.states {
+                if !holds(
+                    &mut self.ev,
+                    p,
+                    &mut env,
+                    None,
+                    &spec.var_set,
+                    &format!("`{name}`"),
+                )? {
+                    if read.layer.fair {
+                        hb.failed[kk] = true;
+                        read.layer.failed[kk].store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    hb.events.push(Event::Stutter { f, k, property: kk });
+                    return Ok(Admission::Stopped);
+                }
+            }
+        }
+        Ok(Admission::Edge(Target::Pending(c)))
+    }
+}
+
+/// What a layer ended in.
+enum Merged {
+    /// Its states were found: the next frontier, in the order the
+    /// one-threaded search would have reached them.
+    Layer(Vec<u32>),
+    /// The search ends here.
+    Stop(Verdict),
+}
+
+/// An event, with the thread that found it.
+type Found = (usize, (u32, u32), bool);
+
+/// Take what the threads handed back, as the one-threaded search would
+/// have found it.
+#[allow(clippy::too_many_lines)]
+fn merge(
+    main: &mut Thread<'_>,
+    opts: &Options,
+    stats: &mut Stats,
+    ex: &mut Explored,
+    memo: &mut Memo,
+    failed: &mut [bool],
+    facts: &mut Vec<StateFacts>,
+    fair_errors: &mut Vec<FairError>,
+    layer: &Layer<'_>,
+    mut hands: Vec<Handback>,
+) -> Result<Merged, String> {
+    let spec = main.spec;
+    let vars = &spec.vars;
+    // ======== the event, and what it lets the layer keep ========
+    let stop: Option<Found> = hands
+        .iter()
+        .enumerate()
+        .flat_map(|(w, hb)| hb.events.iter().map(move |e| (w, e)))
+        .min_by_key(|(_, e)| e.key())
+        .map(|(w, e)| (w, e.key(), e.keeps_its_state()));
+    let (stop_f, stop_k, keeps) = stop
+        .as_ref()
+        .map_or((u32::MAX, u32::MAX, true), |(_, key, k)| (key.0, key.1, *k));
+    let within =
+        |f: u32, k: u32| (f, k) < (stop_f, stop_k) || (keeps && (f, k) == (stop_f, stop_k));
+    // ======== the new values, into the search's tables ========
+    // Per thread, per variable: its own index, then the search's.
+    let mut remaps: Vec<Vec<Vec<u32>>> = Vec::with_capacity(hands.len());
+    for hb in &hands {
+        let mut per_var = Vec::with_capacity(hb.local.len());
+        for local in &hb.local {
+            per_var.push(vec![0; local.values.len()]);
+        }
+        remaps.push(per_var);
+    }
+    for (w, hb) in hands.iter().enumerate() {
+        for (v, (local, table)) in hb.local.iter().zip(ex.tables.iter_mut()).enumerate() {
+            for (i, value) in local.values.iter().enumerate() {
+                remaps[w][v][i] = table.intern(value)?;
+            }
+        }
+    }
+    // ======== the rows over the search's tables, in the search's order ========
+    let mut order: Vec<(u32, u32, u32, u32)> = Vec::new();
+    for (w, hb) in hands.iter_mut().enumerate() {
+        let w = u32::try_from(w).map_err(|_| "more than 2^32 threads".to_string())?;
+        for (i, c) in hb.cands.iter_mut().enumerate() {
+            for (x, remap) in c.row.iter_mut().zip(&remaps[w as usize]) {
+                if *x & LOCAL != 0 {
+                    *x = remap[(*x & !LOCAL) as usize];
+                }
+            }
+            let i = u32::try_from(i)
+                .map_err(|_| "more than 2^32 states were offered in one layer".to_string())?;
+            hb.final_id.push(u32::MAX);
+            order.push((c.f, c.k, w, i));
+        }
+    }
+    order.sort_unstable();
+    // ======== the states, in order ========
+    let mut deeper: Vec<u32> = Vec::new();
+    let mut event_state: Option<u32> = None;
+    let mut evaluations = 0usize;
+    let mut kept = 0usize;
+    for &(f, k, w, i) in &order {
+        if !within(f, k) {
+            break;
+        }
+        let row: Arc<[u32]> = hands[w as usize].cands[i as usize].row.clone().into();
+        let id = match ex.index.get(&*row) {
+            Some(&t) => t,
+            None => {
+                if ex.rows.len() >= opts.max_states {
+                    // What was found before the budget ends the search.
+                    stats.states = ex.rows.len();
+                    return Err(format!(
+                        "the state space exceeds the budget of {} distinct states",
+                        opts.max_states
+                    ));
+                }
+                let id = u32::try_from(ex.rows.len())
+                    .map_err(|_| "more than 2^32 states".to_string())?;
+                ex.index.insert(Arc::clone(&row), id);
+                ex.rows.push(Arc::clone(&row));
+                ex.parent.push(layer.parent(f));
+                ex.whole.push(false);
+                if let Some(out) = ex.out.as_mut() {
+                    out.push(Vec::new());
+                }
+                if layer.inits.is_some() {
+                    ex.initial.push(id);
+                }
+                deeper.push(id);
+                // The invariants' evaluations, as the one-threaded search
+                // counted them: by the projections of the states it found,
+                // in its order. A state that fails one ends the count there.
+                for (kk, _) in spec.invariants.iter().enumerate() {
+                    let Some(pos) = &spec.invariant_reads[kk] else {
+                        // Nothing to keep it by: read on every fresh state.
+                        evaluations += 1;
+                        continue;
+                    };
+                    let key: Vec<u32> = pos.iter().map(|&p| row[p]).collect();
+                    if memo[kk].contains_key(&key) {
+                        kept += 1;
+                        continue;
+                    }
+                    evaluations += 1;
+                    let fails = stop.as_ref().is_some_and(|(w, key2, _)| {
+                        *key2 == (f, k)
+                            && matches!(
+                                hands[*w].events.iter().find(|e| e.key() == (f, k)),
+                                Some(Event::Invariant { invariant, .. }) if *invariant == kk
+                            )
+                    });
+                    if fails {
+                        memo[kk].insert(key, false);
+                        break;
+                    }
+                    memo[kk].insert(key, true);
+                }
+                id
+            }
+        };
+        hands[w as usize].final_id[i as usize] = id;
+        if stop.is_some() && keeps && (f, k) == (stop_f, stop_k) {
+            event_state = Some(id);
+        }
+    }
+    // ======== the edges ========
+    if let Some(out) = ex.out.as_mut() {
+        for hb in &hands {
+            for (f, edges) in &hb.edges {
+                if *f > stop_f {
+                    continue;
+                }
+                let s = layer.parent(*f);
+                if s == u32::MAX {
+                    continue;
+                }
+                out[s as usize] = edges
+                    .iter()
+                    .map(|t| match *t {
+                        Target::Known(t) => t,
+                        Target::Pending(c) => hb.final_id[c as usize],
+                    })
+                    .collect();
+            }
+        }
+    }
+    // ======== the fairness facts, each by its state ========
+    if layer.want_out {
+        facts.resize(ex.rows.len(), StateFacts::default());
+        for hb in &mut hands {
+            for (s, f) in hb.facts.drain(..) {
+                facts[s as usize] = f;
+            }
+        }
+    }
+    // ======== the counters ========
+    // The states up to the event's own were taken as the one-threaded
+    // search took them; the rest, by whichever thread got them, are not
+    // counted.
+    let mut generated = 0usize;
+    for hb in &hands {
+        for &(f, g) in &hb.gens {
+            if f <= stop_f {
+                generated += g as usize;
+            }
+        }
+    }
+    stats.generated += generated;
+    stats.invariant_evaluations += evaluations;
+    stats.invariant_memo_hits += kept;
+    for hb in &mut hands {
+        fair_errors.append(&mut hb.fair_errors);
+    }
+    for (k, seen) in failed.iter_mut().enumerate() {
+        *seen |= hands.iter().any(|hb| hb.failed[k]);
+    }
+    // ======== the event ========
+    if let Some((w, key, _)) = &stop {
+        stats.states = ex.rows.len();
+        let w = *w;
+        let event = hands[w]
+            .events
+            .iter()
+            .find(|e| e.key() == *key)
+            .ok_or_else(|| "internal: an event was published and lost".to_string())?;
+        let s = layer.parent(key.0);
+        let verdict = match event {
+            Event::Invariant { invariant, .. } => Verdict::Invariant {
+                name: spec.invariants[*invariant].0.clone(),
+                trace: Trace {
+                    states: ex.path(vars, event_state.unwrap_or(s)),
+                },
+            },
+            Event::Stutter { property, .. } => {
+                let (name, prop) = &spec.properties[*property];
+                let states = ex.path(vars, event_state.unwrap_or(s));
+                stuttered(spec, name, prop, states, &mut main.succ)?
+            }
+            Event::StepProperty {
+                property, target, ..
+            } => {
+                let (name, prop) = &spec.properties[*property];
+                let t = match *target {
+                    Target::Known(t) => t,
+                    Target::Pending(c) => hands[w].final_id[c as usize],
+                };
+                let mut states = ex.path(vars, s);
+                states.push(ex.env(vars, t));
+                stuttered(spec, name, prop, states, &mut main.succ)?
+            }
+            Event::ActionInvariant { name, a, .. } => {
+                let mut states = ex.path(vars, s);
+                states.push(a.clone());
+                Verdict::ActionInvariant {
+                    name: name.clone(),
+                    trace: Trace { states },
+                }
+            }
+            Event::Deadlock { .. } => Verdict::Deadlock {
+                trace: Trace {
+                    states: ex.path(vars, s),
+                },
+            },
+            Event::Error { why, .. } => return Err(why.clone()),
+        };
+        return Ok(Merged::Stop(verdict));
+    }
+    if layer.inits.is_some() {
+        if !deeper.is_empty() {
+            stats.depth = 1;
+        }
+    } else if !deeper.is_empty() {
+        stats.depth += 1;
+    }
+    Ok(Merged::Layer(deeper))
+}
+
+/// What a thread needs to lower the specification for itself.
+pub(super) struct Setup<'a> {
+    /// The loaded modules.
+    pub spec: &'a nixie_tla_syntax::LoadedSpec,
+    /// The root module.
+    pub root: &'a nixie_tla_syntax::Module,
+    /// The roles the configuration names.
+    pub roles: &'a crate::bmc::SpecRoles<'a>,
+    /// The state invariants' names.
+    pub invariants: &'a [String],
+    /// The temporal properties' names.
+    pub properties: &'a [String],
+    /// The specification's fairness clauses.
+    pub fairness: &'a [nixie_tla_syntax::FairnessClause<'a>],
+    /// The configuration.
+    pub config: &'a nixie_tla_syntax::TlcConfig,
+}
+
+/// What the threads wait for.
+enum Job<'a> {
+    Idle,
+    Layer(Arc<Layer<'a>>),
+    Quit,
+}
+
+/// The threads of the search, woken per layer.
+struct Pool<'a> {
+    job: Mutex<Job<'a>>,
+    go: Condvar,
+    /// The threads still in the layer.
+    active: Mutex<usize>,
+    done: Condvar,
+    /// Per thread: what it handed back from the layer.
+    out: Vec<Mutex<Option<Handback>>>,
+    /// Why a thread could not run.
+    stuck: Mutex<Option<String>>,
+}
+
+/// Quits the pool when dropped, whichever way the layer goes.
+struct QuitOnDrop<'p, 'a> {
+    pool: &'p Pool<'a>,
+}
+
+impl Drop for QuitOnDrop<'_, '_> {
+    fn drop(&mut self) {
+        let mut job = self.pool.job.lock().unwrap_or_else(|e| e.into_inner());
+        *job = Job::Quit;
+        self.pool.go.notify_all();
+    }
+}
+
+/// Counted in the pool's active threads until dropped, a panic included.
+struct Active<'p, 'a> {
+    pool: &'p Pool<'a>,
+}
+
+impl Drop for Active<'_, '_> {
+    fn drop(&mut self) {
+        let mut active = self.pool.active.lock().unwrap_or_else(|e| e.into_inner());
+        *active = active.saturating_sub(1);
+        self.pool.done.notify_all();
+    }
+}
+
+/// `ENABLED A`, wherever it is evaluated: one successor of `A` from the
+/// state, by the same enumeration `Next` gets.
+pub(super) fn enabled_oracle(spec: &Spec<'_>) -> nixie_tla::eval::EnabledOracle {
+    let vars = Rc::clone(&spec.var_set);
+    Rc::new(move |a, env| {
+        let mut succ = Gen::new(Rc::clone(&vars));
+        let mut env = env.clone();
+        let mut found = false;
+        succ.enumerate(Mode::Action, a, &mut env, &mut |_, _| {
+            found = true;
+            false
+        })
+        .map_err(|s| format!("`ENABLED`: {}", s.0))?;
+        Ok(found)
+    })
+}
+
+/// One thread of the pool, from its waking to `Quit`: it lowers the
+/// specification for itself, then takes states of each layer in turn.
+fn pool_thread<'a>(
+    w: usize,
+    pool: &Pool<'a>,
+    ex: &RwLock<Explored>,
+    memo: &RwLock<Memo>,
+    setup: &Setup<'_>,
+) {
+    // A thread that could not lower the specification says so and stays:
+    // it takes part in every layer's count and hands nothing back, and the
+    // calling thread reads why as soon as the layer is done.
+    let spec = Spec::prepare(
+        setup.spec,
+        setup.root,
+        setup.roles,
+        setup.invariants,
+        setup.properties,
+        setup.fairness,
+        setup.config,
+    )
+    .inspect_err(|e| {
+        let mut stuck = pool.stuck.lock().unwrap_or_else(|e| e.into_inner());
+        *stuck = Some(format!(
+            "a search thread could not lower the specification: {e}"
+        ));
+    })
+    .ok();
+    // The scopes the calling thread enters in `check`: each thread has its
+    // own, a thread-local being what an evaluator reads.
+    let _recursive = spec
+        .as_ref()
+        .map(|s| nixie_tla::RecursiveScope::enter(Rc::clone(&s.recursive)));
+    let _enabled = spec
+        .as_ref()
+        .map(|s| nixie_tla::EnabledScope::enter(enabled_oracle(s)));
+    let mut thread = spec.as_ref().map(Thread::new);
+    // The last layer this thread took. A layer it has already taken is
+    // still published until the calling thread has collected it: left alone.
+    let mut taken = 0u64;
+    loop {
+        let layer = {
+            let mut job = pool.job.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                match &*job {
+                    Job::Quit => return,
+                    Job::Idle => {
+                        job = pool.go.wait(job).unwrap_or_else(|e| e.into_inner());
+                    }
+                    Job::Layer(l) => {
+                        if l.epoch <= taken {
+                            job = pool.go.wait(job).unwrap_or_else(|e| e.into_inner());
+                            continue;
+                        }
+                        taken = l.epoch;
+                        break Arc::clone(l);
+                    }
+                }
+            }
+        };
+        let _active = Active { pool };
+        if let Some(thread) = thread.as_mut() {
+            let mut hb = Handback::new(
+                thread.spec.vars.len(),
+                thread.spec.invariants.len(),
+                thread.spec.properties.len(),
+            );
+            {
+                let ex = ex.read().unwrap_or_else(|e| e.into_inner());
+                let memo = memo.read().unwrap_or_else(|e| e.into_inner());
+                let read = Read {
+                    ex: &ex,
+                    memo: &memo,
+                    layer: &layer,
+                };
+                thread.run(&read, &mut hb);
+            }
+            *pool.out[w].lock().unwrap_or_else(|e| e.into_inner()) = Some(hb);
+        }
+    }
+}
+
+/// Run one layer: on the calling thread alone when it is small, else on
+/// every thread. The calling thread is one of them.
+fn layer_of<'a>(
+    main: &mut Thread<'_>,
+    opts: &Options,
+    stats: &mut Stats,
+    ex: &RwLock<Explored>,
+    memo: &RwLock<Memo>,
+    failed: &mut [bool],
+    facts: &mut Vec<StateFacts>,
+    fair_errors: &mut Vec<FairError>,
+    layer: Arc<Layer<'a>>,
+    pool: Option<&Pool<'a>>,
+) -> Result<Merged, String> {
+    let handback = || {
+        Handback::new(
+            main.spec.vars.len(),
+            main.spec.invariants.len(),
+            main.spec.properties.len(),
+        )
+    };
+    let mut hands = Vec::new();
+    let parallel = pool.is_some() && layer.len() >= opts.small_layer;
+    stats.shared_layers += usize::from(parallel);
+    if let (Some(pool), true) = (pool, parallel) {
+        {
+            let mut active = pool.active.lock().unwrap_or_else(|e| e.into_inner());
+            *active = opts.workers - 1;
+        }
+        {
+            let mut job = pool.job.lock().unwrap_or_else(|e| e.into_inner());
+            *job = Job::Layer(Arc::clone(&layer));
+        }
+        pool.go.notify_all();
+    }
+    let mut mine = handback();
+    {
+        let ex = ex.read().unwrap_or_else(|e| e.into_inner());
+        let memo = memo.read().unwrap_or_else(|e| e.into_inner());
+        let read = Read {
+            ex: &ex,
+            memo: &memo,
+            layer: &layer,
+        };
+        main.run(&read, &mut mine);
+    }
+    hands.push(mine);
+    if let (Some(pool), true) = (pool, parallel) {
+        {
+            let mut active = pool.active.lock().unwrap_or_else(|e| e.into_inner());
+            while *active > 0 {
+                active = pool.done.wait(active).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+        {
+            let mut job = pool.job.lock().unwrap_or_else(|e| e.into_inner());
+            *job = Job::Idle;
+        }
+        if let Some(why) = pool.stuck.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            return Err(why);
+        }
+        for slot in &pool.out {
+            hands.push(
+                slot.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                    .ok_or_else(|| "a search thread did not come back from a layer".to_string())?,
+            );
+        }
+    }
+    let mut ex = ex.write().unwrap_or_else(|e| e.into_inner());
+    let mut memo = memo.write().unwrap_or_else(|e| e.into_inner());
+    merge(
+        main,
+        opts,
+        stats,
+        &mut ex,
+        &mut memo,
+        failed,
+        facts,
+        fair_errors,
+        &layer,
+        hands,
+    )
+}
+
+/// How the search ended.
+pub(super) enum End {
+    /// Every state was found: the search's record, per property whether its
+    /// safety conjuncts failed, and the graph's fairness facts where the
+    /// threads read them (`None`: the pass over the graph reads them).
+    Done((Explored, Vec<bool>, Option<Vec<Facts>>)),
+    /// A violation.
+    Verdict(Verdict),
+}
+
+/// How many states a thread takes at a time: enough of them that the
+/// taking is not the work, few enough that the layer stays balanced.
+fn chunk(n: usize, workers: usize) -> usize {
+    (n / (workers * 16)).clamp(1, 256)
+}
+
+/// The breadth-first search, on `opts.workers` threads.
+pub(super) fn run(
+    spec: &Spec,
+    opts: &Options,
+    stats: &mut Stats,
+    inits: &[State],
+    want_graph: bool,
+    setup: &Setup<'_>,
+) -> Result<End, String> {
+    let vars = &spec.vars;
+    let ex = RwLock::new(Explored {
+        tables: vars.iter().map(|_| Table::default()).collect(),
+        rows: Vec::new(),
+        index: nixie_tla::Map::default(),
+        parent: Vec::new(),
+        whole: Vec::new(),
+        initial: Vec::new(),
+        out: want_graph.then(Vec::new),
+    });
+    let memo = RwLock::new(
+        spec.invariants
+            .iter()
+            .map(|_| nixie_tla::Map::default())
+            .collect::<Memo>(),
+    );
+    let mut failed = vec![false; spec.properties.len()];
+    let mut facts: Vec<StateFacts> = Vec::new();
+    let mut fair_errors: Vec<FairError> = Vec::new();
+    let mut main = Thread::new(spec);
+    // The threads, woken per layer. Their state outlives the scope they run
+    // in, as what they borrow must.
+    let pool = Pool {
+        job: Mutex::new(Job::Idle),
+        go: Condvar::new(),
+        active: Mutex::new(0),
+        done: Condvar::new(),
+        out: (0..opts.workers.saturating_sub(1))
+            .map(|_| Mutex::new(None))
+            .collect(),
+        stuck: Mutex::new(None),
+    };
+    let threads = (opts.workers > 1).then_some(&pool);
+    let stopped = std::thread::scope(|scope| -> Result<Option<Verdict>, String> {
+        // Whichever way the layers end, the threads are told to go before
+        // the scope joins them: the guard lives as long as the scope.
+        let _quit = threads.map(|p| QuitOnDrop { pool: p });
+        if let Some(p) = threads {
+            let (ex, memo) = (&ex, &memo);
+            for w in 0..opts.workers - 1 {
+                scope.spawn(move || pool_thread(w, p, ex, memo, setup));
+            }
+        }
+        let mut frontier: Arc<[u32]> = Arc::from(Vec::new());
+        match layers(
+            &mut main,
+            opts,
+            stats,
+            &ex,
+            &memo,
+            &mut failed,
+            &mut facts,
+            &mut fair_errors,
+            inits,
+            want_graph,
+            threads,
+            &mut frontier,
+        )? {
+            Merged::Layer(_) => Ok(None),
+            Merged::Stop(v) => Ok(Some(v)),
+        }
+    })?;
+    let ex = ex.into_inner().unwrap_or_else(|e| e.into_inner());
+    drop(memo);
+    if let Some(v) = stopped {
+        return Ok(End::Verdict(v));
+    }
+    stats.states = ex.rows.len();
+    // A fairness fact that could not be read is the pass's own refusal,
+    // reported as the pass would have: the least state, and in it the first.
+    if let Some(e) = fair_errors
+        .iter()
+        .min_by_key(|e| (e.s, e.phase, e.edge, e.instance))
+    {
+        return Err(e.why.clone());
+    }
+    let facts = if !want_graph {
+        None
+    } else if spec.fairness.is_empty() {
+        Some(Vec::new())
+    } else if spec.fairness.len() > MAX_INSTANCES {
+        None
+    } else {
+        Some(graph_facts(spec, &ex, &facts))
+    };
+    Ok(End::Done((ex, failed, facts)))
+}
+
+/// The graph's fairness facts from what the threads read, each edge by the
+/// id `to_graph` gives it: a state's successors in the order recorded, then
+/// its stuttering step, where no successor is the state itself.
+fn graph_facts(spec: &Spec<'_>, ex: &Explored, facts: &[StateFacts]) -> Vec<Facts> {
+    let n = ex.rows.len();
+    let out = ex.out.as_deref().unwrap_or(&[]);
+    let instances = spec.fairness.len();
+    let edges: usize = out
+        .iter()
+        .enumerate()
+        .map(|(s, ts)| ts.len() + usize::from(!ts.contains(&(s as u32))))
+        .sum();
+    let mut per: Vec<Facts> = spec
+        .fairness
+        .iter()
+        .map(|i| Facts {
+            kind: i.kind,
+            assumed: vec![false; n],
+            enabled: vec![false; n],
+            taken: vec![false; edges],
+        })
+        .collect();
+    let mut base = 0usize;
+    for (s, ts) in out.iter().enumerate() {
+        let f = &facts[s];
+        for (i, p) in per.iter_mut().enumerate() {
+            p.assumed[s] = f.assumed >> i & 1 == 1;
+            p.enabled[s] = f.enabled >> i & 1 == 1;
+        }
+        let itself = ts.contains(&(s as u32));
+        for (j, _t) in ts.iter().enumerate() {
+            for (i, p) in per.iter_mut().enumerate() {
+                if p.enabled[s] {
+                    p.taken[base + j] = f.taken[j * instances + i];
+                }
+            }
+        }
+        // The stuttering step's edge, where no successor is the state.
+        base += ts.len() + usize::from(!itself);
+    }
+    per
+}
+
+/// The layers, from the initial states on, until a layer ends the search
+/// or the frontier is empty.
+#[allow(clippy::too_many_arguments)]
+fn layers<'a>(
+    main: &mut Thread<'_>,
+    opts: &Options,
+    stats: &mut Stats,
+    ex: &RwLock<Explored>,
+    memo: &RwLock<Memo>,
+    failed: &mut [bool],
+    facts: &mut Vec<StateFacts>,
+    fair_errors: &mut Vec<FairError>,
+    inits: &'a [State],
+    want_graph: bool,
+    pool: Option<&Pool<'a>>,
+    frontier: &mut Arc<[u32]>,
+) -> Result<Merged, String> {
+    let mut inits_layer = true;
+    let mut epochs = 0u64;
+    loop {
+        let n = if inits_layer {
+            inits.len()
+        } else {
+            frontier.len()
+        };
+        epochs += 1;
+        let layer = Arc::new(Layer {
+            epoch: epochs,
+            frontier: Arc::clone(frontier),
+            inits: inits_layer.then_some(inits),
+            next: AtomicUsize::new(0),
+            stop_at: AtomicUsize::new(usize::MAX),
+            chunk: chunk(n, opts.workers),
+            depth: stats.depth,
+            check_deadlock: opts.check_deadlock,
+            want_out: want_graph,
+            fair: !main.spec.fairness.is_empty(),
+            facts: want_graph
+                && !main.spec.fairness.is_empty()
+                && main.spec.fairness.len() <= MAX_INSTANCES,
+            failed: main
+                .spec
+                .properties
+                .iter()
+                .map(|_| AtomicBool::new(false))
+                .collect(),
+        });
+        match layer_of(
+            main,
+            opts,
+            stats,
+            ex,
+            memo,
+            failed,
+            facts,
+            fair_errors,
+            layer,
+            pool,
+        )? {
+            Merged::Layer(deeper) => {
+                *frontier = Arc::from(deeper);
+                if frontier.is_empty() {
+                    return Ok(Merged::Layer(Vec::new()));
+                }
+                inits_layer = false;
+            }
+            Merged::Stop(v) => return Ok(Merged::Stop(v)),
+        }
+    }
+}

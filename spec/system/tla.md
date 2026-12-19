@@ -371,6 +371,36 @@ rather than slipping through a catch-all.
     verdict, a budget, the last state – pays nothing. An invariant proved
     only with the others as hypotheses is said to be. The proof rests on
     the bounded checker's encoder, as its own unbounded results do.
+18. **The threads of the search** (`--workers=N`, with `--engine=explicit`):
+    a layer of the breadth-first search – the states at one depth – is a
+    frontier of states expanded independently of one another, so it is
+    given to N threads, the calling thread among them, and **merged** once
+    they are all done; a layer of fewer than 32 states is the calling
+    thread's own, a wake-up costing more than its expansion. Each thread
+    lowers the specification for itself (its terms carry memo tables),
+    keeps its own enumerator and evaluators, and reads the search's tables
+    without a lock, nothing writing them meanwhile: a successor whose row
+    the index holds is known at once, and any other is a candidate, its
+    values in the thread's own tables until the merge. The merge takes the
+    candidates in order of frontier position, then successor position –
+    the order the one-threaded search would have reached them in – and
+    gives each its index, its parent and its place in the next frontier as
+    that search would have. The states found, the depth, the states
+    generated, the edges and the trace a violation prints SHALL therefore be
+    those of the one-threaded search on every N, and the invariants'
+    evaluations and hits are counted as that search counted them. A
+    violation or an error found in a layer is the least by that order: a
+    thread that finds one publishes its state's position, the states before
+    it are still expanded in full and the ones after it are left. The
+    fairness facts the graph's search reads (14) are read by the threads as
+    they expand the states – assumed and enabled per state, taken per edge,
+    and nothing on a stuttering step, a clause's step being `<A>_v`; a fact
+    that cannot be read is reported once the search is complete, as a pass
+    over the graph would have reported it. The reduction (15) runs on one
+    thread whatever N is. The default is one thread.
+    `NIXIE_TLA_DEBUG_FACTS=1` reads the facts by a pass over the finished
+    graph as well and refuses (`Unknown`) where the two differ.
+>>>>>>> 8ff1b950 (feat(tla-check), perf(tla-check), test(tla-check), spec: the explicit search on several threads, a layer merged as one thread would have found it)
 
 ## 5. The encoding
 
