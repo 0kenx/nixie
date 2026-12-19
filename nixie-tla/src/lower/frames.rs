@@ -1724,14 +1724,19 @@ impl<'a> Lowerer<'a> {
             }
             // A recursive operator, called rather than inlined
             // (`with_recursive_calls`): a module-level definition of
-            // first-order parameters, reached outside any instance, whose
-            // body is lowered once with its parameters free.
+            // first-order parameters, reached outside any instance, or
+            // under a module read in its own scope (where the root's
+            // definition means what it means at the root: a checks module's
+            // recursive rule, put in place of a model's by `name <- with`
+            // and met from the model's own `Next`), whose body is lowered
+            // once with its parameters free. Under a substitution it is
+            // inlined: the body would have to mean something else.
             Some(def)
                 if self.recursive_calls
                     && def.params.len() == args.len()
                     && self.recursive_names.contains(&id.name)
                     && env.is_none()
-                    && self.ctx.is_empty()
+                    && self.ctx.last().is_none_or(|c| c.identity)
                     && def.cacheable
                     && def.params.iter().all(|(_, arity)| *arity == 0) =>
             {

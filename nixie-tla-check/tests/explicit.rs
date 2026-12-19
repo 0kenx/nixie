@@ -745,3 +745,48 @@ fn a_recursive_operator_is_called_through_an_extending_module_too() {
     );
     assert_eq!((st.states, st.generated), (2, 2), "the mutated rule's");
 }
+
+/// The checks module's rule is recursive itself, and in place of a rule
+/// the model's own `Next` calls. The model is lowered under its own scope,
+/// and there the root's recursive operator was met on the ordinary path,
+/// which kept a call only outside any instance: inlined, it expanded into
+/// itself until the depth limit.
+///
+/// TLC 2.19: the model and its checks both deadlock at the top (5 states
+/// generated, 5 distinct); with `Rule <- Mut_Rule`, `Invariant Inv is
+/// violated`.
+#[test]
+fn a_recursive_rule_of_the_checks_is_called_from_the_model_s_own_next() {
+    const RULE: &str = r"
+---- MODULE S ----
+EXTENDS Naturals
+VARIABLES x, h
+Rule(n) == n
+Init == x = 0 /\ h = 0
+Next == x < 4 /\ x' = x + 1 /\ h' = Rule(x')
+Inv == h = x
+Spec == Init /\ [][Next]_<<x, h>>
+====
+";
+    const CHECKS: &str = r"
+---- MODULE SChecks ----
+EXTENDS S
+RECURSIVE Mut_Up(_)
+Mut_Up(n) == IF n <= 0 THEN 0 ELSE 2 + Mut_Up(n - 2)
+Mut_Rule(n) == Mut_Up(n)
+====
+";
+    let checks = loaded(&[("S", RULE), ("SChecks", CHECKS)], "SChecks");
+    let (v, st) = run_loaded(&checks, "SPECIFICATION Spec\nINVARIANTS Inv\n");
+    assert!(matches!(v, Verdict::Deadlock { .. }), "{v:?}");
+    assert_eq!((st.states, st.generated), (5, 5), "TLC's counts");
+    let (v, st) = run_loaded(
+        &checks,
+        "CONSTANTS\n    Rule <- Mut_Rule\nSPECIFICATION Spec\nINVARIANTS Inv\n",
+    );
+    assert!(
+        matches!(&v, Verdict::Invariant { name, .. } if name == "Inv"),
+        "{v:?}"
+    );
+    assert_eq!((st.states, st.generated), (2, 2), "the mutated rule's");
+}
