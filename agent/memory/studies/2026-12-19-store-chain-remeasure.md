@@ -406,3 +406,30 @@ in the tableau: quadratic on `growing`. The first version was fast because
 it skipped that work, and wrong because of it. **Next:** the same correction
 locally, the one column snapped and only its rows updated; then the model
 builder's read of a column-only bound, with the TLA test as the regression.
+
+### 9.3. Once per check instead of once per assertion: no gain, same failure
+
+The normalisation of §9.2's correction 3 moved from the write to the LP
+solve's success branch in `ArithSolver::check`, once per check
+(`outputs/s148/column_bound_v3.patch`, default off). The regression test
+and the Horn twins hold. Instructions, pinned:
+
+| script | off | on |
+|---|---:|---:|
+| `growing0_500` | 5.58 G | 6.41 G |
+| `growing_500` | 8.27 G | 6.82 G |
+| `growing0_1000` | 21.93 G | 30.51 G |
+| `growing_1000` | 32.88 G | 32.31 G |
+
+and the `nixie-tla-check` sequence test still fails.
+
+Two conclusions for whoever picks this up. (1) The first version's speed
+was the skipped work and nothing else: every correct variant built so far
+costs about `main` on `growing` and more on the control, so the win #148
+predicts from "no row, no pivot" is not reached by a column bound alone
+with this simplex; the assignment normalisation is the price, and it wants
+a local form (the one column, only its rows) or a reason to need none.
+(2) The TLA model is not an unsnapped column: it is wrong after a
+normalisation that precedes every read, so it is in how a datatype's
+selector term gets its value. Start from the model builder, not the
+simplex. Nothing of this is on a branch.
