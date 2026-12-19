@@ -669,7 +669,7 @@ impl<'s, 'f> Walk<'s, 'f> {
             | ExprKind::UnboundedQuant {
                 kind: QuantKind::Forall,
                 ..
-            } => match fairness_only(e) {
+            } => match fairness_only(self.spec, module, self.level_of, e) {
                 Some(weak) => {
                     parts.fairness.push(FairnessClause {
                         weak,
@@ -683,6 +683,31 @@ impl<'s, 'f> Walk<'s, 'f> {
                 }
                 None => Err(BehaviorFormError::Unsupported(other())),
             },
+            // Fairness behind a constant, written as a disjunction –
+            // `~On \/ (WF … /\ SF …)`, `Flaky \/ WF_v(A)`: `~c => F`, with
+            // the condition decided per instance as the other shapes' are
+            // (`fairness_only`). The left side is a formula of the
+            // constants; one with a fairness operator in it is a
+            // disjunction of fairness conditions, which no instance stands
+            // for, and is refused as anything else is.
+            ExprKind::Infix { op, lhs, rhs, .. }
+                if op == "\\/" && constant_formula(self.spec, module, self.level_of, lhs) =>
+            {
+                match fairness_only(self.spec, module, self.level_of, rhs) {
+                    Some(weak) => {
+                        parts.fairness.push(FairnessClause {
+                            weak,
+                            quantified: false,
+                            rendered: brief(e),
+                            span: e.span,
+                            expr: e,
+                            home: module,
+                        });
+                        Ok(())
+                    }
+                    None => Err(BehaviorFormError::Unsupported(other())),
+                }
+            }
             // A bare name. At state level it is an initial predicate. Above
             // that it abbreviates a temporal conjunct (`Safety == [][Next]_v`,
             // `Fairness == \A p \in P : WF_vars(A(p))`), which TLC descends
@@ -900,15 +925,61 @@ fn syntactic_level<'s>(
     level
 }
 
-/// Whether a universal quantifier's body is nothing but fairness – `\A p
-/// \in P : WF_vars(A(p))`, or a conjunction of such – and whether every
-/// fairness operator in it is weak.
+/// Whether `e` is a formula of the constants alone: at constant level by
+/// its operators, and naming no state variable declared where it is
+/// written or in a module that one extends, and nothing primed. The
+/// levels do not tell a variable's name from a constant's (`syntactic_level`
+/// reads a name it cannot place as no level at all), so `x > 0` would pass
+/// for one without the look at the declarations.
+fn constant_formula<'s>(
+    spec: &LoadedSpec,
+    module: &'s Module,
+    level_of: &dyn Fn(&'s Module, &str) -> Option<Level>,
+    e: &Expr,
+) -> bool {
+    if syntactic_level(e, module, level_of) != Level::Constant {
+        return false;
+    }
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        match &cur.kind {
+            ExprKind::Postfix { op, .. } if op == "'" => return false,
+            ExprKind::Name(q) if !q.is_qualified() => {
+                if let Some(id) = q.base()
+                    && visible_definition(spec, module, &id.name).is_none()
+                    && extends_closure(spec, module)
+                        .iter()
+                        .chain(core::iter::once(&module))
+                        .any(|m| m.variables().iter().any(|v| v.name == id.name))
+                {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+        stack.extend(cur.subexprs());
+    }
+    true
+}
+
+/// Whether a formula is nothing but fairness – `\A p \in P :
+/// WF_vars(A(p))`, a conjunction of such, fairness behind a condition (`IF
+/// c THEN …`, `c => …`) or behind a constant written as a disjunction
+/// (`~c \/ …`, which is `c => …`) – and whether every fairness operator
+/// in it is weak.
 ///
 /// Quantified fairness is the per-process idiom (`Spec == Init /\
 /// [][Next]_vars /\ \A self \in Node : WF_vars(node(self))`) and TLC
 /// treats it exactly as a fairness conjunct. Flattened iteratively; `None`
-/// as soon as one conjunct is anything else.
-fn fairness_only(quant: &Expr) -> Option<bool> {
+/// as soon as one conjunct is anything else. A disjunction's left side is
+/// a condition only where it is a formula of the constants: one with a
+/// fairness operator in it is a disjunction of fairness conditions.
+fn fairness_only<'s>(
+    spec: &LoadedSpec,
+    module: &'s Module,
+    level_of: &dyn Fn(&'s Module, &str) -> Option<Level>,
+    quant: &Expr,
+) -> Option<bool> {
     let mut all_weak = true;
     let mut stack = vec![quant];
     let mut seen = 0usize;
@@ -954,6 +1025,11 @@ fn fairness_only(quant: &Expr) -> Option<bool> {
                 stack.push(else_branch);
             }
             ExprKind::Infix { op, rhs, .. } if op == "=>" => stack.push(rhs),
+            ExprKind::Infix { op, lhs, rhs, .. }
+                if op == "\\/" && constant_formula(spec, module, level_of, lhs) =>
+            {
+                stack.push(rhs)
+            }
             _ => return None,
         }
     }

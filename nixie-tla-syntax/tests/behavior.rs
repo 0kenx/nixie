@@ -745,3 +745,50 @@ fn what_a_true_guard_leaves_is_classified_like_any_conjunct() {
     let f = form_under(&spec, "SpecT", &[("Fair", false)]).expect("decomposes");
     assert_eq!(named(&f), ("Init", "Next"));
 }
+
+#[test]
+fn fairness_behind_a_constant_written_as_a_disjunction_is_reported() {
+    // `~Flaky \/ (WF … /\ SF …)` and `Flaky \/ WF …` are `Flaky => …` and
+    // `~Flaky => …`: a fairness conjunct whose condition the lowering
+    // decides per instance, from the constants – as `Fair => SF_x(Next)`
+    // is. The configuration's constants need not fold it.
+    let spec = single(
+        r#"
+------------------------------ MODULE Behind -------------------------------------------
+VARIABLE x
+CONSTANTS Flaky, Parts
+Init == x = 0
+Next == x' = x + 1
+On(part) == part \in Parts
+Spec   == Init /\ [][Next]_x /\ (~Flaky \/ (WF_x(Next) /\ SF_x(Next)))
+Plain  == Init /\ [][Next]_x /\ (Flaky \/ WF_x(Next))
+Part   == Init /\ [][Next]_x /\ (~On("a") \/ \A i \in {1, 2} : WF_x(Next))
+Two    == Init /\ [][Next]_x /\ (WF_x(Next) \/ SF_x(Next))
+State  == Init /\ [][Next]_x /\ (x > 0 \/ WF_x(Next))
+========================================================================================
+"#,
+    );
+    for (name, weak, quantified, rendered) in [
+        ("Spec", false, false, "~Flaky"),
+        ("Plain", true, false, "Flaky"),
+        ("Part", true, false, "~On"),
+    ] {
+        let f = form(&spec, name).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(named(&f), ("Init", "Next"), "{name}");
+        assert_eq!(f.fairness.len(), 1, "{name}");
+        let c = &f.fairness[0];
+        assert_eq!((c.weak, c.quantified), (weak, quantified), "{name}");
+        assert!(c.rendered.contains(rendered), "{name}: {}", c.rendered);
+    }
+    // A disjunction of two fairness conditions is no instance's, and a
+    // left side that reads the state is not a constant's: refused by name,
+    // as they were.
+    for name in ["Two", "State"] {
+        match form(&spec, name) {
+            Err(BehaviorFormError::Unsupported(UnsupportedClause::Other { rendered, .. })) => {
+                assert!(rendered.contains("WF_x"), "{name}: {rendered}");
+            }
+            other => panic!("expected {name} refused, got {other:?}"),
+        }
+    }
+}

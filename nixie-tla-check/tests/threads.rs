@@ -532,3 +532,54 @@ fn the_fairness_facts_the_threads_read_are_the_pass_s_own() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Fairness behind a constant, written as a disjunction: `~Flaky \/ WF`,
+/// `~On("b") \/ SF` – `Flaky => …` – the condition decided from the
+/// constants, as `Fair => WF_v(A)` is.
+const GUARDED_FAIRNESS: &str = r#"
+---- MODULE Guard ----
+EXTENDS Naturals
+CONSTANTS Flaky, Parts
+VARIABLE x
+Init == x = 0
+Step == x < 3 /\ x' = x + 1
+Next == Step \/ (x >= 3 /\ x' = 0)
+On(part) == part \in Parts
+Spec == Init /\ [][Next]_x /\ (~Flaky \/ WF_x(Step)) /\ (~On("b") \/ SF_x(Step))
+TypeOK == x \in 0..3
+Reaches == [](x = 0 ~> x = 3)
+====
+"#;
+
+/// The guarded fairness, on every thread count, as TLC 2.19 decided it:
+/// the property holds wherever either clause applies (TLC: 5 states
+/// generated, 4 distinct states found, no error) and is violated by
+/// stuttering where neither does (TLC: temporal properties violated).
+#[test]
+fn fairness_behind_a_constant_is_decided_from_the_constants_on_every_thread_count() {
+    for (constants, holds) in [
+        ("Flaky = FALSE\nParts = {\"b\"}\n", true),
+        ("Flaky = TRUE\nParts = {}\n", true),
+        ("Flaky = TRUE\nParts = {\"b\"}\n", true),
+        ("Flaky = FALSE\nParts = {}\n", false),
+    ] {
+        let cfg: &'static str = Box::leak(
+            format!("CONSTANTS\n    {constants}SPECIFICATION Spec\nINVARIANTS TypeOK\nPROPERTIES Reaches\n")
+                .into_boxed_str(),
+        );
+        let reports: Vec<String> = THREADS
+            .iter()
+            .map(|&w| report(&run(GUARDED_FAIRNESS, cfg, w)))
+            .collect();
+        for (w, r) in THREADS.iter().zip(&reports) {
+            assert_eq!(r, &reports[0], "{w} thread(s), {constants:?}");
+        }
+        let first = &reports[0];
+        assert!(first.contains("; states 4 generated 5 depth 4"), "{first}");
+        if holds {
+            assert!(first.starts_with("NoError [\"Reaches\"]"), "{first}");
+        } else {
+            assert!(first.starts_with("Property Reaches"), "{first}");
+        }
+    }
+}

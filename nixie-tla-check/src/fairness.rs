@@ -160,6 +160,13 @@ fn decompose<'a>(clause: &FairnessClause<'a>) -> Result<Vec<Raw<'a>>, String> {
                 c.push((lhs, true));
                 stack.push((home, rhs, binders, c));
             }
+            // `c \/ F` is `~c => F`: fairness behind a constant, written
+            // as a disjunction (`~On \/ (WF … /\ SF …)`).
+            ExprKind::Infix { op, lhs, rhs, .. } if op == "\\/" => {
+                let mut c = conditions;
+                c.push((lhs, false));
+                stack.push((home, rhs, binders, c));
+            }
             ExprKind::Quant {
                 kind: QuantKind::Forall,
                 bounds,
