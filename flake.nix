@@ -91,7 +91,7 @@
       rustCommonArgs = {
         inherit src;
         pname = "nixie-workspace";
-        version = "0.3.2";
+        version = "0.4.0";
         strictDeps = true;
         cargoBuildCommand = "cargo build --release";
         cargoCheckCommand = "cargo check --release";
@@ -129,19 +129,19 @@
         workspace-fmt = craneLib.cargoFmt {
           inherit src;
           pname = "nixie";
-          version = "0.3.2";
+          version = "0.4.0";
         };
 
         workspace-audit = craneLib.cargoAudit {
           inherit src advisory-db;
           pname = "nixie";
-          version = "0.3.2";
+          version = "0.4.0";
         };
 
         workspace-deny = craneLib.cargoDeny {
           inherit src;
           pname = "nixie";
-          version = "0.3.2";
+          version = "0.4.0";
         };
       };
     in {
