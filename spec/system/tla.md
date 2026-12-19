@@ -66,7 +66,13 @@ rather than slipping through a catch-all.
    TLC's are, rather than inlined at every use. `ENABLED A` is likewise a kernel node,
    `Kera::Enabled`, for a consumer that answers it by enumerating `A`'s
    successors (`Lowerer::with_enabled`). The SMT encoder declines both by
-   name.
+   name. The call is kept through a module that extends the operator's own
+   as well: a definition of an extended module is lowered in that module's
+   scope (`Lowerer::lower_extended`), an instance with no substitution,
+   and there a recursive operator is called as at the root, its body
+   lowered once under the scope of the module that defines it. Under an
+   instance's substitution (`WITH`) it is inlined, as the body would have
+   to mean something else.
 5. A temporal property's structure (`Temporal`) is read as TLC reads it:
    `F ~> G` is `[](F => <>G)`, and a bounded quantifier around a temporal
    formula, over a set the constants decide, is the conjunction
@@ -77,7 +83,23 @@ rather than slipping through a catch-all.
    classified (`safety_form_under`): the conjunct a true guard leaves, or
    nothing. Inside a quantified fairness clause a condition on the bound
    values (`IF p \in Leaders THEN WF_v(A(p)) ELSE WF_v(B(p))`) is decided
-   per instance; one that reads the state is refused.
+   per instance; one that reads the state is refused. A guard written as a
+   disjunction with a formula of the constants – `~On \/ (WF … /\ SF …)`,
+   `Flaky \/ WF_v(A)` – is the same clause (`c \/ F` is `~c => F`), its
+   condition decided per instance; a left side with a fairness operator in
+   it, or one that reads the state, is refused by name.
+7. A configuration's `CONSTANT name <- with` replaces a definition
+   wherever it is read, as TLC's does: at the root, and in the table of
+   the module that defines the name as the root resolves it, so that the
+   model's own `Next` calls the replacement (`Lowerer::replace_definition`).
+   A model's checks are written that way – `<Model>Checks.tla` extends the
+   model and a `.mutant.cfg` puts a rule written wrongly in place of the
+   rule – and a rebinding of the root's name space alone had the model
+   checking itself unmutated. The inlining depth limit is 1,024 and the
+   step budget a million (`lower.rs`): the guards against a definition
+   that inlines itself, which reach both in a fraction of a second, and
+   room for a model's definitions, which nest past a hundred and lower
+   past a hundred thousand steps.
 
 ## 4. Bounded model checking
 
