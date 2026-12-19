@@ -347,3 +347,62 @@ journal), or a crossing has to be answered with a conflict at the write
 rather than left pending for a probe that runs only after some atoms. The
 two-assertion goal is the regression test; `horn_route.rs` is the wider
 one. Only then the rest of #148's acceptance.
+
+### 9.2. The cause found, two corrections, and where the slice stands
+
+**The cause.** `Simplex::set_lower_value` and `set_upper_value` are not
+monotone: a weaker bound replaces a stronger one. The "weaken-lo" tripwire
+in front of them only logs. Two readings of mine in §9.1 were wrong: it
+does not refuse the write, and its `return` belongs to the statement after
+it. On the row path that is harmless, since every atom keeps its own slack
+pinned at 0; on a shared column `x ≥ 11` is undone by the next `x ≥ 0`.
+
+Reduced at the solver's own API, knob on, before the fix:
+`x ≥ 11, x ≥ 0, x ≤ 0` and `x ≥ 11, x ≥ 0, x = 0` answer `Sat`.
+
+**Three corrections, built as the second version**
+(`outputs/s148/column_bound_v2.patch`, default off):
+
+1. under the knob a weaker bound is refused (`Simplex::monotone_bounds`).
+   Sound by assertion order: a weaker bound asserted after a stronger one
+   sits at the same or a higher level and is popped first; a stronger one
+   replaces it and the trail restores the old.
+2. a crossing on a column that sits in no row is replanted at the
+   consumers: `check()` and the probe sweep stale crossings and re-derive
+   only rows, so a term with no row was never looked at. The set of bounded
+   columns is cumulative, because the crossing can arise from another
+   path's write, and is cleared on reset (a column remembered across a
+   reset panicked the bound arrays).
+3. after a write the assignment is normalised, so a non-basic column takes
+   its bound's value and a model reads a value within it.
+
+**With the knob genuinely on** (declared default flipped):
+`a_column_bound_never_weakens_a_stronger_one` (four orders, each with and
+without the probe), the four ground goals of §9.1, the Horn twins, and the
+suite: 10,716 of 10,717.
+
+**Two things keep it off `main`.**
+
+- `nixie-tla-check` `sequences::a_sequence_variable_holds_every_length_it_is_given`
+  fails: the checker read a counterexample back and its own replay refused
+  it ("`Init` is FALSE"): a model that does not satisfy the formula, caught
+  downstream. The BMC query it dumps (`NIXIE_TLA_DUMP_QUERY`) answers
+  `unknown` in the CLI in both arms, so it does not reproduce in process.
+  The shape is a datatype with an `Int` field read through a selector whose
+  atoms bound the selector term's column. Unconfirmed hypothesis: the model
+  builder asks arithmetic for a term's pinned value through its rows and
+  misses a column-only bound when it builds the datatype value.
+- The gain is gone (instructions, pinned to the P-cores):
+
+| script | off | first version | second version |
+|---|---:|---:|---:|
+| `growing0_500` | 5.58 G | 5.04 G | 8.55 G |
+| `growing_500` | 8.27 G | 5.45 G | 8.96 G |
+| `growing0_1000` | 21.93 G | 19.76 G | 47.56 G |
+| `growing_1000` | 32.88 G | 21.56 G | 49.36 G |
+
+Correction 3 runs the full normalisation after every such assertion, linear
+in the tableau: quadratic on `growing`. The first version was fast because
+it skipped that work, and wrong because of it. **Next:** the same correction
+locally, the one column snapped and only its rows updated; then the model
+builder's read of a column-only bound, with the TLA test as the regression.
