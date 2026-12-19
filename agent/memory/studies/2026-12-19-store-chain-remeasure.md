@@ -319,3 +319,31 @@ splitter and the goal view share the solver between rounds) did not help.
 Not landed. Next: what the spacer's queries see differently, with the
 Horn tests as the regression; then the rest of #148's acceptance (a rows
 counter, `vhard7`, the LIA probe cells).
+
+### 9.1. The cause, reduced to two assertions
+
+With the knob on the CLI answers `unknown` on
+`(set-logic QF_LIA) (declare-const x Int) (assert (= x 0)) (assert (>= x 11))`,
+and likewise on the three-atom form, the strict `(> x 10)`, and the Horn
+body with a predicate. Not a wrong `sat`: the published-model check refuses
+the model. A push/pop sequence is fine.
+
+The trace of the two-assertion goal (`RUST_LOG=debug`): the equality pins
+the column itself, lower and upper 0 under one reason. `x ≥ 11` then
+crosses it and the crossing is planted. Then `x ≥ 0`, the equality's own
+lower-bound atom, arrives: the tripwire fires ("weaken-lo 0 over live
+11"), and the next write puts the lower bound back to 0 under that atom's
+reason. The column has lost `x ≥ 11`, the model reads `x = 0`, and the net
+refuses.
+
+On the row path this cannot happen: every atom keeps its own slack, and
+re-assertion and pops go through the atom memo and the row journal, which
+the column path bypasses. A bound written straight onto a shared column
+does not survive the order in which the search re-asserts atoms.
+
+**For the next attempt.** The column path has to keep the row path's
+re-assertion and pop discipline (the `atom_slack` memo and the `atom_rows`
+journal), or a crossing has to be answered with a conflict at the write
+rather than left pending for a probe that runs only after some atoms. The
+two-assertion goal is the regression test; `horn_route.rs` is the wider
+one. Only then the rest of #148's acceptance.
