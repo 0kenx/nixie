@@ -42,29 +42,48 @@ use std::rc::Rc;
 /// is by address – a pointer compare, as TLC's `UniqueString`, where a
 /// string-keyed environment compared the text at every read and allocated
 /// it at every binding. Ordered by the text, so maps keyed by
-/// names iterate as they did. The interner is per thread, as terms are.
+/// names iterate as they did.
+///
+/// The interner is the process's, not a thread's: the explicit-state
+/// search expands a layer on several threads and shares what it finds, so a
+/// name interned on one thread is read on another, and two equal names on
+/// two threads must be one allocation for equality by address to hold. The
+/// set is sharded by the text's hash, so threads naming different strings
+/// rarely meet on a lock, and an interned name is found in one lookup.
 #[derive(Clone)]
-pub struct Name(std::rc::Rc<str>);
+pub struct Name(std::sync::Arc<str>);
 
-std::thread_local! {
-    static NAMES: std::cell::RefCell<
-        std::collections::HashSet<std::rc::Rc<str>, crate::eval::BuildHasher>,
-    > = std::cell::RefCell::new(std::collections::HashSet::default());
+/// One shard of the interner.
+type NameSet = std::collections::HashSet<std::sync::Arc<str>, crate::eval::BuildHasher>;
+
+/// The interner's shards.
+const NAME_SHARDS: usize = 64;
+
+static NAMES: std::sync::LazyLock<[std::sync::Mutex<NameSet>; NAME_SHARDS]> =
+    std::sync::LazyLock::new(|| std::array::from_fn(|_| std::sync::Mutex::new(NameSet::default())));
+
+/// The shard a text belongs to.
+fn name_shard(s: &str) -> usize {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = crate::eval::BuildHasher::default().build_hasher();
+    h.write(s.as_bytes());
+    (h.finish() as usize) % NAME_SHARDS
 }
 
 impl Name {
     /// The name spelled `s`: the one allocation every equal name shares.
     #[must_use]
     pub fn new(s: &str) -> Self {
-        NAMES.with(|t| {
-            let mut t = t.borrow_mut();
-            if let Some(n) = t.get(s) {
-                return Self(std::rc::Rc::clone(n));
-            }
-            let n: std::rc::Rc<str> = std::rc::Rc::from(s);
-            t.insert(std::rc::Rc::clone(&n));
-            Self(n)
-        })
+        // A thread that panicked while naming left no half-done entry.
+        let mut t = NAMES[name_shard(s)]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = t.get(s) {
+            return Self(std::sync::Arc::clone(n));
+        }
+        let n: std::sync::Arc<str> = std::sync::Arc::from(s);
+        t.insert(std::sync::Arc::clone(&n));
+        Self(n)
     }
 
     /// Borrow the name text.
@@ -77,7 +96,7 @@ impl Name {
     /// name's identity.
     #[must_use]
     pub fn addr(&self) -> usize {
-        std::rc::Rc::as_ptr(&self.0).cast::<u8>() as usize
+        std::sync::Arc::as_ptr(&self.0).cast::<u8>() as usize
     }
 }
 
@@ -101,7 +120,7 @@ impl From<&String> for Name {
 
 impl PartialEq for Name {
     fn eq(&self, other: &Self) -> bool {
-        std::rc::Rc::ptr_eq(&self.0, &other.0)
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -124,7 +143,7 @@ impl PartialOrd for Name {
 
 impl Ord for Name {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        if std::rc::Rc::ptr_eq(&self.0, &other.0) {
+        if std::sync::Arc::ptr_eq(&self.0, &other.0) {
             std::cmp::Ordering::Equal
         } else {
             self.0.cmp(&other.0)
@@ -141,6 +160,28 @@ impl fmt::Debug for Name {
 impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::Name;
+
+    /// Equality is by address, so one allocation per text on every thread
+    /// is what a value shared between two of them rests on: with an
+    /// interner per thread, the two names below are equal in text and
+    /// unequal as values, and a set holding one does not hold the other.
+    #[test]
+    fn a_name_is_one_allocation_on_every_thread() {
+        let here = Name::new("shared");
+        let there = std::thread::spawn(|| Name::new("shared"))
+            .join()
+            .expect("the other thread returns");
+        assert_eq!(here, there);
+        assert_eq!(here.addr(), there.addr());
+        let mut set = crate::value::Members::new();
+        assert!(set.insert(crate::Value::Str(here)));
+        assert!(!set.insert(crate::Value::Str(there)));
     }
 }
 

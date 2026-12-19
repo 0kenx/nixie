@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::kera::Name;
 
@@ -38,12 +38,13 @@ use crate::kera::Name;
 /// order across kinds is arbitrary but total and stable, which is all such a
 /// set needs. It is **not** the TLA+ `<` relation and must not be used as one.
 ///
-/// A string and the containers are **shared** (`Rc`): a copy of a value is a
-/// reference count, and a container is copied only when it is changed
-/// (`Rc::make_mut`). The explicit-state engine reads whole variables – a
+/// A string and the containers are **shared** (`Arc`): a copy of a value is
+/// a reference count, and a container is copied only when it is changed
+/// (`Arc::make_mut`). The explicit-state engine reads whole variables – a
 /// function of records, a set of sets – at every step, and with owned
-/// containers each read copied all of it. The order is the contents', as
-/// before (`Rc` compares what it points to).
+/// containers each read copied all of it. The count is atomic because a
+/// value crosses a thread: the explicit-state search's workers hand a
+/// successor's values to the table that keeps them (`nixie-tla-check`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Value {
     /// `TRUE` / `FALSE`.
@@ -59,30 +60,30 @@ pub enum Value {
     /// `StringValue` over a `UniqueString`. Ordered by the text.
     Str(Name),
     /// A set: its members sorted, in one array ([`Members`]).
-    Set(Rc<Members>),
+    Set(Arc<Members>),
     /// A tuple, which in TLA+ is a function on `1..n`.
-    Tuple(Rc<Vec<Value>>),
+    Tuple(Arc<Vec<Value>>),
     /// A record, which is a function on a set of field-name strings.
-    Record(Rc<Fields>),
+    Record(Arc<Fields>),
     /// A variant value (issue #17): a tag and the payload it wraps. Ordered
     /// by tag then payload, so set membership and the evaluator's
     /// deterministic `CHOOSE` see one order.
     Variant(String, Box<Value>),
     /// A finite function: its pairs sorted by key, in one array
     /// ([`Pairs`]).
-    Fun(Rc<Pairs>),
+    Fun(Arc<Pairs>),
 }
 
 impl Value {
     /// The set of values, built from an iterator.
     pub fn set<I: IntoIterator<Item = Value>>(items: I) -> Self {
-        Self::Set(Rc::new(items.into_iter().collect()))
+        Self::Set(Arc::new(items.into_iter().collect()))
     }
 
     /// The set of these members, already sorted and distinct.
     #[must_use]
     pub fn set_of_members(m: Members) -> Self {
-        Self::Set(Rc::new(m))
+        Self::Set(Arc::new(m))
     }
 
     /// A string value.
@@ -93,13 +94,13 @@ impl Value {
     /// A tuple value.
     #[must_use]
     pub fn tuple(xs: Vec<Value>) -> Self {
-        Self::Tuple(Rc::new(xs))
+        Self::Tuple(Arc::new(xs))
     }
 
     /// A record value.
     #[must_use]
     pub fn record(fs: Fields) -> Self {
-        Self::Record(Rc::new(fs))
+        Self::Record(Arc::new(fs))
     }
 
     /// The `(key, value)` entries of any **function-shaped** value – `Fun`,
@@ -152,10 +153,10 @@ impl Value {
         for k in map.keys() {
             match k {
                 Self::Int(i) if *i == want => want += 1,
-                _ => return Self::Fun(Rc::new(Pairs(map.into_iter().collect()))),
+                _ => return Self::Fun(Arc::new(Pairs(map.into_iter().collect()))),
             }
         }
-        Self::Tuple(Rc::new(map.into_values().collect()))
+        Self::Tuple(Arc::new(map.into_values().collect()))
     }
 
     /// Whether this is `TRUE`.
@@ -271,6 +272,17 @@ impl Ord for Value {
         }
     }
 }
+// A value crosses a thread: the explicit-state search's threads hand a
+// successor's values to the table that keeps them. A `Rc` in here, or a
+// name interned per thread, would fail here at compile time.
+const _: () = {
+    const fn shared<T: Send + Sync>() {}
+    shared::<Value>();
+    shared::<Members>();
+    shared::<Pairs>();
+    shared::<Fields>();
+    shared::<Name>();
+};
 
 impl fmt::Display for Value {
     /// Print as TLC does, so that a differential comparison can be textual.

@@ -62,10 +62,10 @@ impl Ident {
             Value::Bool(b) => Self::Bool(*b),
             Value::Int(i) => Self::Int(*i),
             Value::Str(n) => Self::At(n.addr()),
-            Value::Set(s) => Self::At(Rc::as_ptr(s).cast::<u8>() as usize),
-            Value::Tuple(t) => Self::At(Rc::as_ptr(t).cast::<u8>() as usize),
-            Value::Record(r) => Self::At(Rc::as_ptr(r).cast::<u8>() as usize),
-            Value::Fun(f) => Self::At(Rc::as_ptr(f).cast::<u8>() as usize),
+            Value::Set(s) => Self::At(std::sync::Arc::as_ptr(s).cast::<u8>() as usize),
+            Value::Tuple(t) => Self::At(std::sync::Arc::as_ptr(t).cast::<u8>() as usize),
+            Value::Record(r) => Self::At(std::sync::Arc::as_ptr(r).cast::<u8>() as usize),
+            Value::Fun(f) => Self::At(std::sync::Arc::as_ptr(f).cast::<u8>() as usize),
             Value::Variant(..) => return None,
         })
     }

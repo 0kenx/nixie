@@ -31,7 +31,7 @@
 use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp};
 use crate::value::Value;
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// The hasher of the evaluator's maps and sets: foldhash, with a fixed
 /// seed. SipHash was a sixth of an explicit-state run; Fx, cheaper still,
@@ -1160,7 +1160,7 @@ impl Evaluator {
                 let items: Vec<Value> = match over {
                     FoldOver::Set => self.set_of(collection, env)?.iter().cloned().collect(),
                     FoldOver::SeqLeft => match self.go(collection, env)? {
-                        Value::Tuple(items) => Rc::unwrap_or_clone(items),
+                        Value::Tuple(items) => Arc::unwrap_or_clone(items),
                         other => {
                             return Err(EvalErrorKind::Type {
                                 expected: "a sequence".into(),
@@ -1620,7 +1620,11 @@ impl Evaluator {
         }
     }
 
-    fn set_of(&mut self, t: &KeraRef, env: &mut Env) -> Result<Rc<crate::value::Members>> {
+    fn set_of(
+        &mut self,
+        t: &KeraRef,
+        env: &mut Env,
+    ) -> Result<std::sync::Arc<crate::value::Members>> {
         match self.go(t, env)? {
             Value::Set(s) => Ok(s),
             other => Err(EvalErrorKind::Type {
@@ -2182,7 +2186,7 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
             if !m.contains_key(&at) {
                 return Err(EvalErrorKind::OutOfDomain(format!("{at}")));
             }
-            Rc::make_mut(&mut m).insert(at, to);
+            Arc::make_mut(&mut m).insert(at, to);
             Ok(Value::Fun(m))
         }
         Value::Tuple(mut xs) => {
@@ -2196,7 +2200,7 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
                 .ok()
                 .filter(|i| *i >= 1 && *i <= xs.len())
                 .ok_or_else(|| EvalErrorKind::OutOfDomain(format!("{i}")))?;
-            Rc::make_mut(&mut xs)[idx - 1] = to;
+            Arc::make_mut(&mut xs)[idx - 1] = to;
             Ok(Value::Tuple(xs))
         }
         Value::Record(mut fs) => {
@@ -2209,7 +2213,7 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
             if !fs.contains_key(&k) {
                 return Err(EvalErrorKind::OutOfDomain(k.to_string()));
             }
-            Rc::make_mut(&mut fs).insert(k, to);
+            Arc::make_mut(&mut fs).insert(k, to);
             Ok(Value::Record(fs))
         }
         other => Err(EvalErrorKind::Type {
