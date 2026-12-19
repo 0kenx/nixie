@@ -581,6 +581,13 @@ impl TheoryManager<'_> {
                         DlPrimaryResult::Consistent => true,
                         DlPrimaryResult::NotApplicable => false,
                     };
+                    // EXPERIMENT A (#246): under `dl_any_endpoint` the graph is
+                    // not exact (a node is a term; congruent terms stay apart,
+                    // so a cycle can be missed), and its verdict must not
+                    // suppress the simplex's own crossed-bound probe.
+                    let dl_exact = dl_exact
+                        && !(self.round.knobs.dl_any_endpoint
+                            && self.round.logic == Some("QF_AUFLIA"));
                     // A one-variable atom just bounded its term: the
                     // term's `(= x c)` atoms are decided here, and a
                     // witness's order atoms (a crossed bound on a witness
