@@ -320,6 +320,32 @@ rather than slipping through a catch-all.
     name is evaluated on every fresh state. The run says how many
     evaluations were made and how many kept.
 
+17. **The solver's 1-induction, asked once the search shows itself long**
+    (`--induct`, with `--engine=explicit`; not implied by `--reduce`, since
+    an invariant's evaluations cost less than its proof once the evaluator
+    is fast): when the search has found 50,000 states and still
+    goes on, each state invariant is asked of the solver alone and then all
+    together – whether one transition out of any state that satisfies it
+    and the constraints ends in one that does not. The base case is not
+    asked of the solver: the search has enumerated the initial states and
+    found them sound, by the evaluation it checks with. The query is the
+    bounded checker's own inductive step at `k = 1`, under a budget of
+    4,000 conflicts and five seconds, and asked only where that step is
+    eligible. An `Unsat` is a proof that the invariant holds of every
+    reachable state – the search walks the states reachable under the same
+    `Init`, `Next` and constraints – and from the next state on the search
+    does not check it: what it read stops keeping an action visible to the
+    reduction, and a reduction that could not apply before is replayed
+    from the first state, as a cycle condition replays it. A refutation, a
+    query the budget ends, an encoding the solver declines or cannot take
+    leave every invariant where it was, and the verdict is the search's
+    own; after a query the budget ends no other is asked, the step being
+    the same `Next` for all of them. The search is asked once a run,
+    whatever the replays, and a search that ends before the gate – a
+    verdict, a budget, the last state – pays nothing. An invariant proved
+    only with the others as hypotheses is said to be. The proof rests on
+    the bounded checker's encoder, as its own unbounded results do.
+
 ## 5. The encoding
 
 1. Sets, functions, sequences, tuples, records, the standard operators and

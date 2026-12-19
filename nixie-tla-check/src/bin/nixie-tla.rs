@@ -157,6 +157,14 @@ struct Args {
     /// when their successors are all new. `audit` checks what each
     /// reduction rests on, on every state it reduces.
     reduce: Reduce,
+    /// `--induct` with `--engine=explicit`: once the search has shown
+    /// itself long – 50,000 states and still going – ask the solver the
+    /// 1-induction of the state invariants. One it proves holds of every
+    /// reachable state and leaves the search; one it does not prove stays,
+    /// and the verdict is the search's own. A search that ends before the
+    /// gate pays nothing. Not implied by `--reduce`: after the fast branch
+    /// an invariant's evaluations cost less than its proof.
+    induct: bool,
 }
 
 /// How `--reduce` expands a state.
@@ -226,6 +234,12 @@ OPTIONS:
                         actions of one process, independent of the rest, when their
                         successors are all new; `audit` checks each independence by brute
                         force (off: a step property or a temporal property turns it off)
+    --induct            with --engine=explicit: once the search has 50,000 states and still
+                        goes on, ask the solver's 1-induction of the state invariants – every
+                        step out of a state that satisfies one preserves it; one it proves
+                        holds of every reachable state and leaves the search, and the
+                        reduction may apply to what is left (each query bounded by 4,000
+                        conflicts and 5 s; a search that ends before the gate pays nothing)
     --max-states=N      the proof's budget in reachable states   [default: 10000;
                         with --engine=explicit, 50000000]
                         (exceeded = Unknown, never a proof)
@@ -329,6 +343,7 @@ fn parse_args() -> Result<Args, String> {
         max_states: 10_000,
         explicit: false,
         reduce: Reduce::None,
+        induct: false,
     };
     let mut spec: Option<PathBuf> = None;
     for arg in it {
@@ -389,6 +404,7 @@ fn parse_args() -> Result<Args, String> {
                 "no-deadlock" => a.no_deadlock = true,
                 "deadlock" => a.deadlock = true,
                 "paranoid" => a.paranoid = true,
+                "induct" => a.induct = true,
                 "no-stutter" => a.no_stutter = true,
                 "prove" => {
                     a.prove = Some(match value {
@@ -1989,16 +2005,21 @@ fn run_explicit(
             args.length
         );
     }
-    let prepared =
+    let lower = |inv: &[String]| -> Result<explicit::Spec, u8> {
         match explicit::Spec::prepare(spec, module, roles, inv, properties, fairness, config) {
-            Ok(p) => p,
+            Ok(p) => Ok(p),
             Err(e) => {
                 eprintln!("{e}");
                 println!("EXITCODE: ERROR ({})", exit_for(&e));
-                return exit_for(&e);
+                Err(exit_for(&e))
             }
-        };
-    for n in &prepared.notes {
+        }
+    };
+    let whole = match lower(inv) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    for n in &whole.notes {
         eprintln!("note: {n}");
     }
     let reduce = args.reduce != Reduce::None;
@@ -2026,9 +2047,61 @@ fn run_explicit(
             format!(", temporal propert(y/ies) {}", properties.join(", "))
         }
     );
+    // ======== the solver's 1-induction, once the search shows itself long ========
+    // `--induct` asks it: a type invariant reads what every action writes,
+    // and until the solver proves it there is nothing for a reduction to
+    // take. The gate is the search itself – one that ends before it pays
+    // nothing – and the question is bounded. An invariant the solver proves
+    // holds of every reachable state; the search stops checking it from
+    // there, and what it read stops keeping an action visible to the
+    // reduction. Not asked by `--reduce` alone: after the fast branch the
+    // evaluations it saves cost less than the proof.
+    let asks = args.induct;
+    let mut proved_named: Vec<explicit::Proved> = Vec::new();
     let started = nixie_time::Instant::now();
     let mut stats = explicit::Stats::default();
-    let verdict = explicit::check(&prepared, &opts, &mut stats);
+    let verdict = if asks {
+        let mut ask = |prepared: &explicit::Spec| -> Vec<explicit::Proved> {
+            println!("  the search goes on: asking the solver's 1-induction");
+            let then = nixie_time::Instant::now();
+            let answer = explicit::inductive(prepared, spec, module, roles, config);
+            let seconds = then.elapsed().as_secs_f64();
+            for n in &answer.notes {
+                eprintln!("note: {n}");
+            }
+            for p in &answer.proved {
+                let with = if p.with.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        ", under {}",
+                        p.with
+                            .iter()
+                            .map(|w| format!("`{w}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
+                println!(
+                    "  the solver's 1-induction: `{}` holds of every reachable state{}: every \
+                     step out of a state that satisfies it preserves it – it leaves the search",
+                    p.name, with
+                );
+            }
+            println!(
+                "  the solver's 1-induction: {} of {} invariant(s) proved in {seconds:.2} s, {} \
+                 left to the search",
+                answer.proved.len(),
+                answer.proved.len() + answer.remaining.len(),
+                answer.remaining.len()
+            );
+            proved_named.extend(answer.proved.iter().cloned());
+            answer.proved
+        };
+        explicit::check_inductively(&whole, &opts, &mut stats, &mut ask)
+    } else {
+        explicit::check(&whole, &opts, &mut stats)
+    };
     println!(
         "  {} distinct state(s) found, {} generated, depth {}, in {:.2} s",
         stats.states,
@@ -2043,9 +2116,23 @@ fn run_explicit(
             stats.invariant_evaluations, stats.invariant_memo_hits
         );
     }
+    if let Some(at) = stats.induction_at {
+        println!(
+            "  the solver's 1-induction was asked once the search had {at} state(s); {} \
+             invariant(s) were proved and left the search, and the search goes on with the \
+             rest",
+            proved_named.len()
+        );
+    }
     if reduce {
         if let Some(why) = &stats.not_reduced {
             eprintln!("note: --reduce does not apply: {why}");
+            if why.contains("invisible") && !args.induct {
+                eprintln!(
+                    "note: --induct asks the solver to prove that invariant; proved, it \
+                     leaves the search, and so does what it reads"
+                );
+            }
         } else {
             println!(
                 "  ample-set reduction: {} state(s) expanded through an ample set, {} \
@@ -2055,11 +2142,7 @@ fn run_explicit(
             );
         }
     }
-    let vars: Vec<String> = prepared
-        .variables()
-        .iter()
-        .map(ToString::to_string)
-        .collect();
+    let vars: Vec<String> = whole.variables().iter().map(ToString::to_string).collect();
     let source = args.spec.display().to_string();
     let write = |trace: &nixie_tla_check::trace::Trace, violated: Vec<String>, loop_start| {
         let Some(dir) = args.out_dir.as_ref().or(args.run_dir.as_ref()) else {
@@ -2088,7 +2171,11 @@ fn run_explicit(
         }
     };
     match verdict {
-        Verdict::NoError { proved } => {
+        Verdict::NoError {
+            proved: property_proved,
+        } => {
+            let mut proved: Vec<String> = property_proved;
+            proved.extend(proved_named.iter().map(|p| p.name.clone()));
             if proved.is_empty() {
                 if reduce && stats.not_reduced.is_none() {
                     println!(

@@ -66,6 +66,8 @@ use crate::trace::{State, Trace};
 use actions::{Action, Actions};
 use nixie_tla::{Evaluator, Kera, KeraRef, Lowerer, Name, Temporal, Value};
 use nixie_tla_syntax::{LoadedSpec, Module, TlcConfig, UnitKind};
+use std::cell::RefCell;
+
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
 use std::rc::Rc;
@@ -222,6 +224,9 @@ pub struct Stats {
     pub leaves: usize,
     /// Why a reduction that was asked for did not apply, when it did not.
     pub not_reduced: Option<String>,
+    /// How many states the search had found when it asked the solver's
+    /// 1-induction ([`check_inductively`]); `None` when it never did.
+    pub induction_at: Option<usize>,
 }
 
 /// The most replays the cycle condition may ask for before the search is
@@ -549,6 +554,289 @@ impl Spec {
     }
 }
 
+/// An invariant the solver proved 1-inductive ([`inductive`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proved {
+    /// The invariant.
+    pub name: String,
+    /// The other invariants it was proved with: it is 1-inductive only
+    /// under them, and each of them is proved with it.
+    pub with: Vec<String>,
+}
+
+/// Which state invariants the solver proved 1-inductive, and which are left
+/// to the search.
+#[derive(Debug, Default)]
+pub struct Inductive {
+    /// Each invariant proved.
+    pub proved: Vec<Proved>,
+    /// The invariants left to the search, in their order.
+    pub remaining: Vec<String>,
+    /// What the solver said of each invariant left, and why nothing was
+    /// asked when nothing was.
+    pub notes: Vec<String>,
+}
+
+/// Ask the solver's 1-induction of the state invariants of `prepared`, the
+/// specification as the search lowers it ([`crate::bmc::Bmc::induction_step_of`]):
+/// no transition out of a state that satisfies the invariant and the
+/// constraints ends in one that violates it.
+///
+/// The base case is not asked of the solver. `Init`'s states are a
+/// handful, and the search enumerates and checks them; so they are
+/// enumerated and evaluated here, as the search will, and an invariant
+/// that fails in one is not asked. The solver's base query was the dearer
+/// of the two on the corpus: the one that ran out of its budget on
+/// ChangRoberts.
+///
+/// Each invariant left is asked alone first; then all of them together,
+/// since one may be inductive only under another. An `Unsat` is a proof
+/// that the invariant holds of every reachable state – the search walks
+/// states reachable under the same `Init`, `Next` and constraints, and has
+/// found the initial ones sound – and it leaves the search. A refutation,
+/// an encoding the solver declines or cannot take or a budget that ends
+/// leave it there. After a query the budget ends, no other is asked: the
+/// step is the same `Next` for every invariant, and what the solver could
+/// not decide in one it will not decide in the next. The proof rests on
+/// the bounded checker's encoder, as its own unbounded results do.
+///
+/// # Errors
+///
+/// Not returned: everything that goes wrong is a note, and the invariant
+/// stays with the search.
+pub fn inductive(
+    prepared: &Spec,
+    spec: &LoadedSpec,
+    root: &Module,
+    roles: &SpecRoles<'_>,
+    config: &TlcConfig,
+) -> Inductive {
+    let names = prepared.state_invariant_names();
+    let mut out = Inductive {
+        remaining: names.clone(),
+        ..Inductive::default()
+    };
+    if names.is_empty() {
+        out.notes
+            .push("there is no state invariant to ask of".to_string());
+        return out;
+    }
+    // ======== the base case, by evaluation ========
+    let base = scoped(prepared, || {
+        let mut succ = Gen::new(Rc::clone(&prepared.var_set));
+        let inits = initial_states(prepared, &mut succ)?;
+        let mut ev = Evaluator::new().with_max_depth(100_000);
+        ev.set_call_memo(true);
+        let mut left: Vec<(String, KeraRef)> = Vec::new();
+        for (name, term) in &prepared.invariants {
+            let mut sound = true;
+            let mut failure = Ok(());
+            'state: for a in &inits {
+                let mut env: nixie_tla::Env = a.clone();
+                ev.forget_calls();
+                for c in &prepared.state_constraints {
+                    match holds(
+                        &mut ev,
+                        c,
+                        &mut env,
+                        None,
+                        &prepared.var_set,
+                        "a CONSTRAINT",
+                    ) {
+                        Ok(true) => {}
+                        Ok(false) => continue 'state,
+                        Err(e) => {
+                            failure = Err(e);
+                            break 'state;
+                        }
+                    }
+                }
+                match holds(&mut ev, term, &mut env, None, &prepared.var_set, name) {
+                    Ok(true) => {}
+                    Ok(false) => sound = false,
+                    Err(e) => {
+                        failure = Err(e);
+                        break;
+                    }
+                }
+            }
+            if !sound {
+                out.notes.push(format!(
+                    "`{name}` fails in an initial state, which the search finds: not asked"
+                ));
+            } else if let Err(e) = failure {
+                out.notes.push(format!(
+                    "`{name}` could not be evaluated on an initial state ({e}): the search \
+                     checks it"
+                ));
+            } else {
+                left.push((name.clone(), Rc::clone(term)));
+            }
+        }
+        Ok::<_, String>(left)
+    });
+    let candidates = match base {
+        Ok(c) => c,
+        Err(e) => {
+            out.notes.push(format!(
+                "the initial states could not be enumerated ({e}): nothing is asked"
+            ));
+            return out;
+        }
+    };
+    if candidates.is_empty() {
+        out.remaining.retain(|n| {
+            !prepared.invariants.iter().any(|(m, _)| {
+                m == n
+                    && !out
+                        .notes
+                        .iter()
+                        .any(|note| note.starts_with(&format!("`{m}` fails")))
+            })
+        });
+        return out;
+    }
+    // ======== the inductive step, by the solver ========
+    let owned: Vec<&str> = candidates.iter().map(|(n, _)| n.as_str()).collect();
+    let roles = SpecRoles {
+        init: roles.init.clone(),
+        next: roles.next.clone(),
+        inv: &owned,
+        constraints: roles.constraints,
+        subscript: roles.subscript.clone(),
+    };
+    let mut tm = nixie_core::TermManager::new();
+    let mut bmc = match crate::bmc::Bmc::prepare_spec(spec, root, roles, config, &mut tm) {
+        Ok(b) => b,
+        Err(e) => {
+            out.notes
+                .push(format!("the solver could not take the specification: {e}"));
+            out.remaining = names
+                .iter()
+                .filter(|n| {
+                    !out.notes
+                        .iter()
+                        .any(|note| note.starts_with(&format!("`{n}` fails")))
+                })
+                .cloned()
+                .collect();
+            return out;
+        }
+    };
+    let invs: Vec<(String, KeraRef)> = bmc.invariants().to_vec();
+    if invs.len() != candidates.len() {
+        out.notes.push(format!(
+            "the solver took {} of the {} state invariants left",
+            invs.len(),
+            candidates.len()
+        ));
+    }
+    let mut rest: Vec<(String, KeraRef)> = Vec::new();
+    let mut over = false;
+    let mut unencodable = false;
+    for (name, term) in invs.iter().cloned() {
+        let asked = (name.clone(), term.clone());
+        let raw = bmc.induction_step_of(&[asked], &mut tm);
+        match raw.map(|a| a.answer) {
+            Ok(crate::bmc::Induction::Holds) => out.proved.push(Proved {
+                name,
+                with: Vec::new(),
+            }),
+            Ok(crate::bmc::Induction::Refuted) => {
+                out.notes.push(format!(
+                    "`{name}` is not 1-inductive: a state satisfies it from which a step \
+                     leaves it – the search checks it"
+                ));
+                rest.push((name, term));
+            }
+            Ok(crate::bmc::Induction::Undecided) => {
+                out.notes.push(format!(
+                    "`{name}`: the solver could not decide its 1-induction within the \
+                     budget – the search checks it, and no other invariant is asked"
+                ));
+                rest.push((name, term));
+                over = true;
+                break;
+            }
+            Ok(crate::bmc::Induction::Declined(why)) => {
+                out.notes.push(format!(
+                    "`{name}`: {why} – the search checks it, and no other is asked"
+                ));
+                rest.push((name, term));
+                over = true;
+                break;
+            }
+            Err(e) => {
+                out.notes.push(format!(
+                    "`{name}` could not be encoded ({e}) – the search checks it"
+                ));
+                rest.push((name, term));
+                unencodable = true;
+            }
+        }
+    }
+    let failed_base: Vec<String> = names
+        .iter()
+        .filter(|n| {
+            out.notes
+                .iter()
+                .any(|note| note.starts_with(&format!("`{n}` fails")))
+        })
+        .cloned()
+        .collect();
+    let left_names = |rest: &[(String, KeraRef)]| -> Vec<String> {
+        let mut left: Vec<String> = rest.iter().map(|(n, _)| n.clone()).collect();
+        left.extend(failed_base.iter().cloned());
+        left.sort_by(|a, b| {
+            names
+                .iter()
+                .position(|n| n == a)
+                .cmp(&names.iter().position(|n| n == b))
+        });
+        left
+    };
+    if over || unencodable {
+        out.remaining = left_names(&rest);
+        return out;
+    }
+    // Together, all of them: an invariant may be inductive only under
+    // another, and one proved alone is still a hypothesis worth having.
+    // With one invariant there is nothing new to ask.
+    if invs.len() >= 2 {
+        let all: Vec<String> = invs.iter().map(|(n, _)| n.clone()).collect();
+        match bmc.induction_step_of(&invs, &mut tm).map(|a| a.answer) {
+            Ok(crate::bmc::Induction::Holds) => {
+                for (name, _) in rest.drain(..) {
+                    let with: Vec<String> = all.iter().filter(|n| **n != name).cloned().collect();
+                    out.proved.push(Proved { name, with });
+                }
+            }
+            Ok(crate::bmc::Induction::Refuted) => {
+                if rest.len() != invs.len() {
+                    out.notes.push(format!(
+                        "and the {} left are not 1-inductive together either",
+                        rest.len()
+                    ));
+                }
+            }
+            Ok(crate::bmc::Induction::Undecided) => out.notes.push(format!(
+                "the {} left: the solver could not decide their 1-induction together \
+                 within the budget",
+                rest.len()
+            )),
+            Ok(crate::bmc::Induction::Declined(why)) => {
+                out.notes.push(format!("the {} left: {why}", rest.len()))
+            }
+            Err(e) => out.notes.push(format!(
+                "the {} left could not be encoded together ({e})",
+                rest.len()
+            )),
+        }
+    }
+    out.remaining = left_names(&rest);
+    out
+}
+
 /// Whether a term mentions `'` other than inside `ENABLED`: `ENABLED A` is
 /// a state predicate whatever `A` primes, so an invariant built of it is a
 /// state invariant.
@@ -676,10 +964,40 @@ enum Admit {
     Violation(Verdict),
 }
 
+/// Once the search has this many states and still goes on, it has shown
+/// itself long enough to be worth a bounded question to the solver
+/// ([`check_inductively`]). The states of a search cost 25 to 160 µs each
+/// on the public corpus, so this is a few seconds of search: a shorter one
+/// ends before the gate and pays nothing.
+pub const INDUCT_GATE: usize = 50_000;
+
 /// Run the check.
 #[must_use]
 pub fn check(spec: &Spec, opts: &Options, stats: &mut Stats) -> Verdict {
-    scoped(spec, || check_inner(spec, opts, stats)).unwrap_or_else(Verdict::Unknown)
+    scoped(spec, || check_inner(spec, opts, stats, None)).unwrap_or_else(Verdict::Unknown)
+}
+
+/// Run the check, and once the search has [`INDUCT_GATE`] states and still
+/// goes on, ask the solver – through `ask`, once – whether a state
+/// invariant is 1-inductive ([`inductive`]). One it proves holds of every
+/// reachable state: the search stops checking it from there, and what it
+/// read stops keeping an action visible to a reduction. A search that ends
+/// before the gate never asks, and pays nothing.
+///
+/// The question is asked with the search's state alive but paused, and the
+/// evaluator's scopes are save-and-restore guards, so `ask` may evaluate
+/// and prepare of its own.
+#[must_use]
+pub fn check_inductively(
+    spec: &Spec,
+    opts: &Options,
+    stats: &mut Stats,
+    ask: &mut dyn FnMut(&Spec) -> Vec<Proved>,
+) -> Verdict {
+    scoped(spec, || {
+        check_inner(spec, opts, stats, Some((INDUCT_GATE, ask)))
+    })
+    .unwrap_or_else(Verdict::Unknown)
 }
 
 /// The initial states, as the search enumerates them.
@@ -731,7 +1049,12 @@ fn holds(
 }
 
 #[allow(clippy::too_many_lines)]
-fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict, String> {
+fn check_inner(
+    spec: &Spec,
+    opts: &Options,
+    stats: &mut Stats,
+    mut gate: Option<(usize, &mut dyn FnMut(&Spec) -> Vec<Proved>)>,
+) -> Result<Verdict, String> {
     let vars = &spec.vars;
     let mut succ = Gen::new(Rc::clone(&spec.var_set));
     // Two evaluators, each keeping recursive calls' values for one state:
@@ -765,16 +1088,24 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
         .flatten();
     let step_property =
         !spec.action_invariants.is_empty() || spec.split.iter().any(|sp| !sp.steps.is_empty());
+    // The state invariants the solver proved 1-inductive once the search
+    // showed itself long ([`check_inductively`]): not checked from then on.
+    // Asked once per run, whatever the replays.
+    let skip: RefCell<HashSet<String>> = RefCell::new(HashSet::default());
+    let mut asked = false;
+    let predicates = |skip: &HashSet<String>| -> Vec<KeraRef> {
+        spec.invariants
+            .iter()
+            .filter(|(n, _)| !skip.contains(n))
+            .map(|(_, p)| Rc::clone(p))
+            .chain(spec.split.iter().flat_map(|sp| sp.states.iter().cloned()))
+            .collect()
+    };
     let mut built = built;
     if let Some(t) = built.as_mut() {
         // The state predicates the search checks: what an action in a
         // proper ample set may not change.
-        let predicates: Vec<KeraRef> = spec
-            .invariants
-            .iter()
-            .map(|(_, p)| Rc::clone(p))
-            .chain(spec.split.iter().flat_map(|sp| sp.states.iter().cloned()))
-            .collect();
+        let predicates = predicates(&skip.borrow());
         t.under(&predicates, &spec.var_set);
     }
     #[cfg(test)]
@@ -864,6 +1195,11 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
             out.push(Vec::new());
         }
         for (k, ((name, inv), kept)) in spec.invariants.iter().zip(memo.iter_mut()).enumerate() {
+            // One the solver proved is not checked: it holds of every
+            // reachable state.
+            if skip.borrow().contains(name) {
+                continue;
+            }
             // The projection of the state onto what the invariant reads, as
             // the interned values' indices. A read set the analysis could
             // not name keeps nothing.
@@ -984,6 +1320,41 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
         while !frontier.is_empty() {
             let mut deeper: Vec<u32> = Vec::new();
             for &s in &frontier {
+                // The gate: the search has shown itself long, and the solver
+                // is asked, once, what it can take off the search.
+                if let Some((at, ask)) = gate.as_mut()
+                    && !asked
+                    && ex.rows.len() >= *at
+                {
+                    asked = true;
+                    stats.induction_at = Some(ex.rows.len());
+                    for p in ask(spec) {
+                        skip.borrow_mut().insert(p.name);
+                    }
+                    let was_reducing = reducing;
+                    if let Some(t) = built.as_mut() {
+                        // What is left to check decides what a reduction
+                        // may change, from here on.
+                        let predicates = predicates(&skip.borrow());
+                        t.under(&predicates, &spec.var_set);
+                        if !reducing && t.reducible() && !step_property && !want_graph {
+                            reducing = true;
+                            stats.not_reduced = None;
+                        }
+                        if reducing {
+                            stats.actions = t.len();
+                            stats.leaves = t.leaves();
+                        }
+                    }
+                    // A reduction that could not apply before, and can now:
+                    // the search is replayed from the first state with it,
+                    // as the cycle condition replays it. The states so far
+                    // are the gate's, a bounded few seconds of search, and
+                    // the staircase is worth them.
+                    if reducing && !was_reducing {
+                        continue 'search;
+                    }
+                }
                 let mut env = ex.env(vars, s);
                 // A state the cycle condition forced whole is expanded whole,
                 // like one of a search that does not reduce.
