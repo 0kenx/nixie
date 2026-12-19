@@ -21,8 +21,6 @@
 //! bare model values, read as distinct atoms). Anything outside that
 //! vocabulary declines with the line – never a guess.
 
-use std::collections::HashMap;
-
 use nixie_tla::Value;
 use nixie_tla_syntax::config::{ConfigValue, parse_config};
 
@@ -213,31 +211,31 @@ fn main() {
 }
 
 /// The constant assignments of a `.cfg`, as values.
-fn read_constants(path: &str) -> Result<HashMap<String, Value>, String> {
+fn read_constants(path: &str) -> Result<nixie_tla::Env, String> {
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let cfg = parse_config(&src).map_err(|e| e.to_string())?;
-    let mut out = HashMap::new();
+    let mut out = nixie_tla::Env::default();
     for (name, value) in &cfg.assignments {
         let Some(v) = config_value(value) else {
             return Err(format!("constant {name} has an unusable assignment"));
         };
-        out.insert(name.clone(), v);
+        out.insert(nixie_tla::Name::from(name), v);
     }
     Ok(out)
 }
 
 fn config_value(v: &ConfigValue) -> Option<Value> {
     match v {
-        ConfigValue::ModelValue(s) => Some(Value::Str(format!("\u{1}atom:{s}"))),
+        ConfigValue::ModelValue(s) => Some(Value::str(format!("\u{1}atom:{s}"))),
         ConfigValue::Int(i) => i.parse::<i128>().ok().map(Value::Int),
-        ConfigValue::Str(s) => Some(Value::Str(s.clone())),
+        ConfigValue::Str(s) => Some(Value::str(s.as_str())),
         ConfigValue::Bool(b) => Some(Value::Bool(*b)),
         ConfigValue::Set(items) => {
             let mut out = std::collections::BTreeSet::new();
             for item in items {
                 out.insert(config_value(item)?);
             }
-            Some(Value::Set(out))
+            Some(Value::set(out))
         }
         ConfigValue::ModuleQualified { .. } => None,
     }
@@ -290,7 +288,7 @@ fn parse_dump(src: &str) -> Result<Vec<(DumpKind, Value)>, DumpError> {
 }
 
 /// The state map of a printed `vars` tuple, by position.
-fn state_of(value: &Value, names: &[String]) -> Result<HashMap<String, Value>, String> {
+fn state_of(value: &Value, names: &[String]) -> Result<nixie_tla::Env, String> {
     let Value::Tuple(items) = value else {
         return Err("state is not a tuple".into());
     };
@@ -303,9 +301,9 @@ fn state_of(value: &Value, names: &[String]) -> Result<HashMap<String, Value>, S
     }
     Ok(names
         .iter()
-        .cloned()
+        .map(nixie_tla::Name::from)
         .zip(items.iter().cloned())
-        .collect::<HashMap<_, _>>())
+        .collect::<nixie_tla::Env>())
 }
 
 /// `vars == <<a, b, c>>`, read from the parsed module.
@@ -398,7 +396,7 @@ impl ValueParser {
                     }
                     items.push(self.value()?);
                 }
-                Ok(Value::Tuple(items))
+                Ok(Value::tuple(items))
             }
             Some('(') => {
                 // TLC prints a function on an arbitrary domain as
@@ -421,7 +419,7 @@ impl ValueParser {
                     let v = self.value()?;
                     acc.insert(k, v);
                 }
-                Ok(Value::Fun(acc))
+                Ok(Value::fun(acc))
             }
             Some('{') => {
                 self.bump();
@@ -440,12 +438,12 @@ impl ValueParser {
                     }
                     items.insert(self.value()?);
                 }
-                Ok(Value::Set(items))
+                Ok(Value::set(items))
             }
             Some('[') => {
                 self.bump();
                 self.skip_layout();
-                let mut fields = std::collections::BTreeMap::new();
+                let mut fields = nixie_tla::Fields::new();
                 loop {
                     self.skip_layout();
                     if self.eat("]") {
@@ -464,9 +462,9 @@ impl ValueParser {
                     if !self.eat("|->") && !self.eat("=") {
                         return Err(self.err("`|->' in a record"));
                     }
-                    fields.insert(field, self.value()?);
+                    fields.insert(nixie_tla::Name::from(field), self.value()?);
                 }
-                Ok(Value::Record(fields))
+                Ok(Value::record(fields))
             }
             Some('"') => {
                 self.bump();
@@ -488,7 +486,7 @@ impl ValueParser {
                         None => return Err(self.err("end of string")),
                     }
                 }
-                Ok(Value::Str(s))
+                Ok(Value::str(s))
             }
             Some(c) if c == '-' || c.is_ascii_digit() => {
                 let mut n = String::new();
@@ -509,7 +507,7 @@ impl ValueParser {
                     "FALSE" => Ok(Value::Bool(false)),
                     // A model value: an atom, spelled with a control prefix
                     // so it can never collide with a genuine string.
-                    _ => Ok(Value::Str(format!("\u{1}atom:{word}"))),
+                    _ => Ok(Value::str(format!("\u{1}atom:{word}"))),
                 }
             }
             Some(other) => Err(self.err(&format!("`{other}'"))),

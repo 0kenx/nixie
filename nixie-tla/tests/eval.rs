@@ -5,7 +5,6 @@
 
 use nixie_tla::{EvalErrorKind, Evaluator, Lowerer, Value};
 use nixie_tla_syntax::parse_file;
-use std::collections::HashMap;
 
 fn eval(body: &str) -> String {
     let src = format!("---- MODULE M ----\nEXTENDS Integers\n{body}\n====\n");
@@ -36,10 +35,10 @@ fn lower_action(body: &str) -> nixie_tla::KeraRef {
     low.lower_named(&m, "A").expect("lowers")
 }
 
-fn state(pairs: &[(&str, Value)]) -> HashMap<String, Value> {
+fn state(pairs: &[(&str, Value)]) -> nixie_tla::Env {
     pairs
         .iter()
-        .map(|(k, v)| ((*k).to_string(), v.clone()))
+        .map(|(k, v)| (nixie_tla::Name::from(*k), v.clone()))
         .collect()
 }
 
@@ -145,8 +144,10 @@ fn functions_records_and_tuples() {
 #[test]
 fn cartesian_product_and_function_sets() {
     assert_eq!(eval("A == {1, 2} \\X {3}"), "{<<1, 3>>, <<2, 3>>}");
-    // `[S -> T]` enumerates the function space.
-    assert_eq!(eval("A == [{1} -> {7, 8}]"), "{(1 :> 7), (1 :> 8)}");
+    // `[S -> T]` enumerates the function space; a function on `1..n` is a
+    // tuple, and TLC prints it as one.
+    assert_eq!(eval("A == [{1} -> {7, 8}]"), "{<<7>>, <<8>>}");
+    assert_eq!(eval("A == [{2} -> {7}]"), "{(2 :> 7)}");
 }
 
 #[test]
@@ -755,8 +756,8 @@ fn priming_distributes_over_an_expression() {
 /// successor state even under a prime.
 #[test]
 fn a_binder_under_a_prime_is_not_a_state_variable() {
-    let f_now = Value::Tuple(vec![Value::Int(1), Value::Int(2)]);
-    let f_next = Value::Tuple(vec![Value::Int(2), Value::Int(3)]);
+    let f_now = Value::tuple(vec![Value::Int(1), Value::Int(2)]);
+    let f_next = Value::tuple(vec![Value::Int(2), Value::Int(3)]);
     assert_eq!(
         act(
             "A == \\A i \\in {1, 2} : (x[i])' = x[i] + 1",
@@ -1054,7 +1055,7 @@ fn eval_recursive(
     let mut low = Lowerer::new().with_recursive_calls();
     low.add_spec(&spec);
     let k = low.lower_named(m, "A").expect("lowers");
-    let defs: HashMap<String, nixie_tla::kera::RecDef> = low
+    let defs: nixie_tla::Map<String, nixie_tla::kera::RecDef> = low
         .recursive_definitions()
         .expect("the bodies lower")
         .into_iter()
@@ -1230,7 +1231,7 @@ A == /\ \A g \in 1..3 : Sum([i \in 1..4 |-> i * g], 1..4) = 10 * g
 ";
     let now = [
         ("src", Value::Int(0)),
-        ("made", Value::Tuple(vec![Value::Int(10), Value::Int(20)])),
+        ("made", Value::tuple(vec![Value::Int(10), Value::Int(20)])),
     ];
     assert_eq!(eval_recursive(body, &now, None).as_deref(), Ok("TRUE"));
 }

@@ -38,13 +38,16 @@ pub mod error;
 pub mod eval;
 pub mod kera;
 pub mod lower;
+pub mod memo;
 pub mod slice;
 pub mod types;
 pub mod value;
 
 pub use error::{LowerError, LowerErrorKind};
-pub use eval::{EnabledScope, EvalErrorKind, Evaluator, GroundScope, RecursiveScope};
+pub use eval::{
+    BuildHasher, EnabledScope, Env, EvalErrorKind, Evaluator, Folder, Map, RecursiveScope, Set,
+};
 pub use kera::{Kera, KeraRef, Name, Temporal};
 pub use lower::{Lowerer, ReplaceError};
 pub use types::{Inference, Ty, TyId, Type, TypeError};
-pub use value::Value;
+pub use value::{Fields, Members, Pairs, Value};

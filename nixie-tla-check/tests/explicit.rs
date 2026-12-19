@@ -85,7 +85,11 @@ fn a_violation_comes_with_a_shortest_trace() {
     };
     assert_eq!(name, "NotTwo");
     // 0 -> 2 directly: the breadth-first search finds the shortest.
-    let xs: Vec<String> = trace.states.iter().map(|s| s["x"].to_string()).collect();
+    let xs: Vec<String> = trace
+        .states
+        .iter()
+        .map(|s| s[&nixie_tla::Name::from("x")].to_string())
+        .collect();
     assert_eq!(xs, ["0", "2"]);
 }
 
@@ -97,7 +101,11 @@ fn a_state_with_no_successor_is_a_deadlock_unless_unchecked() {
         panic!("expected a deadlock, got {v:?}");
     };
     assert_eq!(
-        trace.states.last().map(|s| s["x"].to_string()).as_deref(),
+        trace
+            .states
+            .last()
+            .map(|s| s[&nixie_tla::Name::from("x")].to_string())
+            .as_deref(),
         Some("3")
     );
     let (v, _) = run(&stuck, "SPECIFICATION Spec\nCHECK_DEADLOCK FALSE\n");
@@ -165,7 +173,10 @@ fn a_response_is_proved_under_fairness_and_violated_without() {
     else {
         panic!("expected the stuttering lasso, got {v:?}");
     };
-    assert_eq!(trace.states[cycle_at]["x"].to_string(), "0");
+    assert_eq!(
+        trace.states[cycle_at][&nixie_tla::Name::from("x")].to_string(),
+        "0"
+    );
 }
 
 #[test]
@@ -178,7 +189,10 @@ fn a_fair_violating_lasso_is_found_and_verified() {
         panic!("expected a lasso, got {v:?}");
     };
     // Fair: the loop is at 2, where the step does not change `x`.
-    assert_eq!(trace.states[cycle_at]["x"].to_string(), "2");
+    assert_eq!(
+        trace.states[cycle_at][&nixie_tla::Name::from("x")].to_string(),
+        "2"
+    );
 }
 
 #[test]
@@ -279,7 +293,11 @@ AlwaysUp == ENABLED Up
     };
     assert_eq!(name, "AlwaysUp");
     assert_eq!(
-        trace.states.last().map(|s| s["x"].to_string()).as_deref(),
+        trace
+            .states
+            .last()
+            .map(|s| s[&nixie_tla::Name::from("x")].to_string())
+            .as_deref(),
         Some("3")
     );
 }
@@ -317,7 +335,10 @@ Done == <>(c[1] = 1 /\ c[2] = 1)
     else {
         panic!("process 2 is not fair, so it may never move: {v:?}");
     };
-    assert_eq!(trace.states[cycle_at]["c"].to_string(), "<<1, 0>>");
+    assert_eq!(
+        trace.states[cycle_at][&nixie_tla::Name::from("c")].to_string(),
+        "<<1, 0>>"
+    );
 }
 
 #[test]
@@ -412,7 +433,10 @@ fn a_safety_property_is_checked_on_every_step_and_state() {
     };
     assert_eq!(trace.states.len(), 4);
     assert_eq!(cycle_at, 3);
-    assert_eq!(trace.states[3]["x"].to_string(), "3");
+    assert_eq!(
+        trace.states[3][&nixie_tla::Name::from("x")].to_string(),
+        "3"
+    );
     // A state that fails `[]P`.
     let (v, _) = run(
         STEPS,
@@ -477,4 +501,112 @@ InitAgrees == z = x + 1 \/ z = 10 * x
     assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
     // (0, 1), (1, 2), then (0, 0) and (1, 10).
     assert_eq!(st.states, 4);
+}
+
+/// `LET s == … IN … s'`: a binding read under a `'` is its definition read
+/// in the successor. The guard `s # {}` forces `s` first, and the value it
+/// keeps is the current state's; `s'` must not read it. `s`'s definition is
+/// also a memoised loop-invariant subterm (it does not read `i`), and a
+/// value kept for it must not answer the primed read either.
+const PRIMED: &str = r"
+---- MODULE Primed ----
+EXTENDS Integers
+VARIABLES x, y
+Init == x = {1} /\ y = {2}
+Next == \E i \in {1, 2, 3} : LET s == {e + 1 : e \in x}
+                             IN  /\ i \notin x
+                                 /\ s # {}
+                                 /\ x' = x \cup {i}
+                                 /\ y' = s'
+Spec == Init /\ [][Next]_<<x, y>>
+Follows == y = {e + 1 : e \in x}
+====
+";
+
+#[test]
+fn a_primed_let_binding_reads_the_successor() {
+    let (v, st) = run(
+        PRIMED,
+        "SPECIFICATION Spec\nINVARIANT Follows\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 4, "{{1}}, {{1,2}}, {{1,3}}, {{1,2,3}}");
+}
+
+/// A pairwise invariant over records it builds in the loop: `Key(r1)` does
+/// not read `r2`, so the engine keeps its value per input (a memoised
+/// loop-invariant subterm). The set `made` is the same value in both
+/// states – unchanged, it is shared – and only `flip` differs: a value kept
+/// by `r1` alone would answer the second state with the first's keys and
+/// miss the collision.
+const KEYS: &str = r#"
+---- MODULE Keys ----
+VARIABLES made, flip
+Key(r) == [k |-> r.k, o |-> IF flip THEN r.a ELSE 0]
+Init == made = {[k |-> 1, a |-> 1], [k |-> 1, a |-> 2]} /\ flip = TRUE
+Next == flip' = FALSE /\ UNCHANGED made
+Spec == Init /\ [][Next]_<<made, flip>>
+Distinct == \A r1, r2 \in made : Key(r1) = Key(r2) => r1 = r2
+====
+"#;
+
+#[test]
+fn a_kept_loop_invariant_value_is_kept_per_state() {
+    let (v, _) = run(KEYS, "SPECIFICATION Spec\nINVARIANT Distinct\n");
+    let Verdict::Invariant { name, trace } = v else {
+        panic!("expected an invariant violation, got {v:?}");
+    };
+    assert_eq!(name, "Distinct");
+    assert_eq!(trace.states.len(), 2, "the second state collides");
+}
+
+/// `UNCHANGED <<rest, w>>` is `<<rest, w>>' = <<rest, w>>` over one shared
+/// node, and the unprimed side is a loop-invariant subterm of the loop over
+/// `i`: memoised there, it must stay as it was under the prime, where the
+/// successor enumeration reads the targets of the assignment by their
+/// shape.
+const NESTED_UNCHANGED: &str = r"
+---- MODULE Nested ----
+EXTENDS Integers
+VARIABLES x, y, z, w
+rest == <<y, z>>
+Init == x = 0 /\ y = 0 /\ z = 0 /\ w = 0
+Next == \E i \in {1, 2} : x' = (x + i) % 3 /\ UNCHANGED <<rest, w>>
+Spec == Init /\ [][Next]_<<x, y, z, w>>
+Ok == x \in 0..2
+====
+";
+
+#[test]
+fn a_memoised_subterm_is_not_wrapped_under_a_prime() {
+    let (v, st) = run(NESTED_UNCHANGED, "SPECIFICATION Spec\nINVARIANT Ok\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 3);
+}
+
+/// A set of functions built as a value – an action's `\E f \in [S -> T]`,
+/// or a ground `[S -> T]` evaluated ahead of time – holds its members as
+/// every function value is held: one on `1..n` is a tuple. Built as bare
+/// maps, `x' = f` made `x` a value unequal to `<<0, 1>>`, and the ground
+/// set in `Typed` did not contain the state's own tuple.
+const FUNSET: &str = r"
+---- MODULE FunSet ----
+EXTENDS Integers
+VARIABLE x
+Init == x = <<0, 0>>
+Next == \E f \in [1..2 -> {0, 1}] : x' = f
+Spec == Init /\ [][Next]_x
+IsSeq == x \in {<<0, 0>>, <<0, 1>>, <<1, 0>>, <<1, 1>>}
+Typed == x \in [1..2 -> {0, 1}]
+====
+";
+
+#[test]
+fn a_built_set_of_functions_holds_tuples_on_1_to_n() {
+    let (v, st) = run(
+        FUNSET,
+        "SPECIFICATION Spec\nINVARIANT IsSeq\nINVARIANT Typed\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 4, "TLC's count");
 }

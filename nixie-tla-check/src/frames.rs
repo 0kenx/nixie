@@ -726,6 +726,13 @@ fn members_of_sets(
     while let Some(cur) = work.pop() {
         match cur.as_ref() {
             Kera::SetEnum(xs) => out.sets.extend(xs.iter().map(Rc::clone)),
+            // A ground set folded ahead of time (the explicit engine's): its
+            // members, each as the literal it is.
+            Kera::Value(nixie_tla::Value::Set(m)) => {
+                for x in m.iter() {
+                    out.sets.push(nixie_tla::kera::value_literal(x)?);
+                }
+            }
             Kera::SetBin(op, a, b) => {
                 use nixie_tla::kera::SetOp;
                 match op {
@@ -860,6 +867,13 @@ fn elements(
     while let Some(cur) = work.pop() {
         match cur.as_ref() {
             Kera::SetEnum(xs) => out.extend(xs.iter().map(Rc::clone)),
+            // A ground set folded ahead of time (the explicit engine's): its
+            // members, each as the literal it is.
+            Kera::Value(nixie_tla::Value::Set(m)) => {
+                for x in m.iter() {
+                    out.push(nixie_tla::kera::value_literal(x)?);
+                }
+            }
             Kera::SetBin(op, a, b) => {
                 use nixie_tla::kera::SetOp;
                 match op {
@@ -941,7 +955,7 @@ fn elements(
                 let domain = Kera::SetEnum(keys.iter().map(Rc::clone).collect()).rc();
                 let mut choice = vec![0usize; keys.len()];
                 for n in 0..count {
-                    let var = nixie_tla::kera::Name(format!("@fs_{n}"));
+                    let var = nixie_tla::kera::Name::from(format!("@fs_{n}"));
                     // `ite(x = k1, v1, ite(x = k2, v2, … x))`, built from the end.
                     let mut body = Kera::Var(var.clone()).rc();
                     for (k, c) in keys.iter().zip(choice.iter()).rev() {
@@ -1087,7 +1101,7 @@ fn elements(
                 if r.len() > max_candidates {
                     return None;
                 }
-                for v in r {
+                for v in r.iter().cloned() {
                     if let nixie_tla::Value::Int(i) = v {
                         out.push(Kera::Int(i.to_string()).rc());
                     } else {
@@ -1140,7 +1154,7 @@ fn normalize_elements(elems: Vec<KeraRef>) -> Vec<KeraRef> {
 fn value_literal(v: &nixie_tla::Value) -> Option<KeraRef> {
     match v {
         nixie_tla::Value::Int(i) => Some(Kera::Int(i.to_string()).rc()),
-        nixie_tla::Value::Str(s) => Some(Kera::Str(s.clone()).rc()),
+        nixie_tla::Value::Str(s) => Some(Kera::Str(s.to_string()).rc()),
         nixie_tla::Value::Bool(b) => Some(Kera::Bool(*b).rc()),
         _ => None,
     }
@@ -1214,7 +1228,7 @@ fn dom_keys(
             // A record literal: its domain is its field names.
             Kera::Record(fields) => {
                 for (k, _) in fields {
-                    out.push(Kera::Str(k.clone()).rc());
+                    out.push(Kera::Str(k.to_string()).rc());
                 }
             }
             // A tuple literal: its domain is `1..n`.

@@ -1009,7 +1009,7 @@ impl Clauses {
         // augmented one's step 2, and an unmentioned variable is simply
         // unconstrained there (TLA+'s reading).
         for n in &state {
-            let var = Kera::Var(Name(n.clone())).rc();
+            let var = Kera::Var(Name::from(n.clone())).rc();
             bmc.encoder
                 .encode_at(&var, 0, tm)
                 .map_err(|e| Stop::Unknown(format!("`{n}` does not encode at step 0 ({e})")))?;

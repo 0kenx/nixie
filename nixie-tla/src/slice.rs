@@ -21,7 +21,7 @@
 //! use nixie_tla::slice::slice;
 //!
 //! # fn main() {
-//! let var = |n: &str| Kera::Var(Name(n.to_string())).rc();
+//! let var = |n: &str| Kera::Var(Name::from(n)).rc();
 //! let prime = |n: &str| Kera::Prime(var(n)).rc();
 //! let eq = |a: KeraRef, b: KeraRef| Kera::Eq(a, b).rc();
 //! let init = Kera::And(vec![eq(var("x"), Kera::Int("0".into()).rc()),
@@ -88,9 +88,9 @@ fn reads(root: &KeraRef, state: &HashSet<String>, out: &mut HashSet<String>) {
             continue;
         }
         if let Kera::Var(n) = t.as_ref()
-            && per_step(&n.0, state)
+            && per_step(n.as_str(), state)
         {
-            out.insert(n.0.clone());
+            out.insert(n.as_str().to_string());
         }
         stack.extend(t.as_ref().children().into_iter().cloned());
     }
@@ -110,7 +110,7 @@ fn marked(roots: &[KeraRef], relevant: &HashSet<String>) -> Mark {
             let at = Rc::as_ptr(&t);
             if visited {
                 let hit = match t.as_ref() {
-                    Kera::Var(n) => relevant.contains(&n.0),
+                    Kera::Var(n) => relevant.contains(n.as_str()),
                     _ => t
                         .as_ref()
                         .children()
@@ -320,7 +320,7 @@ mod tests {
     use crate::kera::{ArithOp, CmpOp, Name};
 
     fn var(n: &str) -> KeraRef {
-        Kera::Var(Name(n.to_string())).rc()
+        Kera::Var(Name::from(n.to_string())).rc()
     }
 
     fn prime(n: &str) -> KeraRef {
@@ -464,7 +464,7 @@ mod tests {
         let (init, _) = counters(2);
         let body = and(vec![eq(prime("x0"), var("i")), eq(prime("x1"), var("x1"))]);
         let next = Kera::Exists {
-            var: Name("i".into()),
+            var: Name::from("i"),
             set: Kera::Range(int(1), var("x1")).rc(),
             body,
         }
@@ -480,7 +480,7 @@ mod tests {
         // its range (`Limit` is a constant), saying nothing about `x0`'s next
         // value. It stays whole: it can still fail, and the disjunct with it.
         let next = Kera::Forall {
-            var: Name("i".into()),
+            var: Name::from("i"),
             set: Kera::Range(int(1), var("x0")).rc(),
             body: Kera::Cmp(CmpOp::Ge, var("Limit"), var("i")).rc(),
         }
@@ -496,7 +496,7 @@ mod tests {
         let (init, _) = counters(2);
         // `\E i \in 1..x0 : x0' = i`: what `x0` can become reads `x0`.
         let next = Kera::Exists {
-            var: Name("i".into()),
+            var: Name::from("i"),
             set: Kera::Range(int(1), var("x0")).rc(),
             body: and(vec![eq(prime("x0"), var("i")), eq(prime("x1"), var("x1"))]),
         }
@@ -505,7 +505,7 @@ mod tests {
         assert_eq!(
             s.next,
             Kera::Exists {
-                var: Name("i".into()),
+                var: Name::from("i"),
                 set: Kera::Range(int(1), var("x0")).rc(),
                 body: eq(prime("x0"), var("i")),
             }
@@ -517,7 +517,7 @@ mod tests {
     fn a_range_over_another_state_variable_takes_it_along() {
         let (init, _) = counters(2);
         let next = Kera::Exists {
-            var: Name("i".into()),
+            var: Name::from("i"),
             set: Kera::Range(int(1), var("x1")).rc(),
             body: and(vec![eq(prime("x0"), var("i")), eq(prime("x1"), var("x1"))]),
         }

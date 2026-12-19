@@ -37,14 +37,104 @@ use std::rc::Rc;
 /// Bound variables are renamed during lowering so that every binder in a KerA
 /// term is unique, which is what makes substitution capture-free without a
 /// separate freshening pass.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Name(pub String);
+///
+/// A name is **interned**: equal names share one allocation, so equality
+/// is by address – a pointer compare, as TLC's `UniqueString`, where a
+/// string-keyed environment compared the text at every read and allocated
+/// it at every binding. Ordered by the text, so maps keyed by
+/// names iterate as they did. The interner is per thread, as terms are.
+#[derive(Clone)]
+pub struct Name(std::rc::Rc<str>);
+
+std::thread_local! {
+    static NAMES: std::cell::RefCell<
+        std::collections::HashSet<std::rc::Rc<str>, crate::eval::BuildHasher>,
+    > = std::cell::RefCell::new(std::collections::HashSet::default());
+}
 
 impl Name {
+    /// The name spelled `s`: the one allocation every equal name shares.
+    #[must_use]
+    pub fn new(s: &str) -> Self {
+        NAMES.with(|t| {
+            let mut t = t.borrow_mut();
+            if let Some(n) = t.get(s) {
+                return Self(std::rc::Rc::clone(n));
+            }
+            let n: std::rc::Rc<str> = std::rc::Rc::from(s);
+            t.insert(std::rc::Rc::clone(&n));
+            Self(n)
+        })
+    }
+
     /// Borrow the name text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// The address of the one allocation every equal name shares: the
+    /// name's identity.
+    #[must_use]
+    pub fn addr(&self) -> usize {
+        std::rc::Rc::as_ptr(&self.0).cast::<u8>() as usize
+    }
+}
+
+impl From<&str> for Name {
+    fn from(s: &str) -> Self {
+        Self::new(s)
+    }
+}
+
+impl From<String> for Name {
+    fn from(s: String) -> Self {
+        Self::new(&s)
+    }
+}
+
+impl From<&String> for Name {
+    fn from(s: &String) -> Self {
+        Self::new(s)
+    }
+}
+
+impl PartialEq for Name {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Name {}
+
+/// Hashed by the text, not the address: equal either way, but an address
+/// differs from run to run, and with it the order a hash map iterates in –
+/// and a run must be reproducible.
+impl std::hash::Hash for Name {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.0.hash(h);
+    }
+}
+
+impl PartialOrd for Name {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Name {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if std::rc::Rc::ptr_eq(&self.0, &other.0) {
+            std::cmp::Ordering::Equal
+        } else {
+            self.0.cmp(&other.0)
+        }
+    }
+}
+
+impl fmt::Debug for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Name").field(&&*self.0).finish()
     }
 }
 
@@ -312,9 +402,9 @@ pub enum Kera {
     Tuple(Vec<KeraRef>),
     /// `[a |-> x, b |-> y]`. Fields are sorted by name so that two records
     /// written in different orders are structurally equal.
-    Record(Vec<(String, KeraRef)>),
+    Record(Vec<(Name, KeraRef)>),
     /// `[a : S, b : T]`, fields sorted like [`Kera::Record`].
-    RecordSet(Vec<(String, KeraRef)>),
+    RecordSet(Vec<(Name, KeraRef)>),
 
     // ======== variants (issue #17) ========
     /// `Variant("Tag", v)`: the value wrapped in a tagged union. The tag is
@@ -425,6 +515,22 @@ pub enum Kera {
         /// Where it is in scope.
         body: KeraRef,
     },
+    /// A value computed ahead of time: a ground subterm folded by
+    /// [`crate::eval::Folder`], for the explicit-state engine. Never
+    /// produced by the lowering; the SMT encoder declines it.
+    Value(crate::value::Value),
+    /// A loop-invariant subterm whose values are kept per input: placed by
+    /// [`crate::memo::plan`], for the explicit-state engine. `vars` are the
+    /// body's free names, the inputs a value is kept by. Never produced by
+    /// the lowering; the SMT encoder declines it.
+    Memo {
+        /// The body's free names, sorted.
+        vars: std::rc::Rc<[Name]>,
+        /// The subterm.
+        body: KeraRef,
+        /// Its values, per input.
+        table: std::rc::Rc<crate::memo::MemoTable>,
+    },
     /// `ENABLED A`: whether the action `A` has a successor from the current
     /// state. Produced only by a lowerer built
     /// [`with_enabled`](crate::lower::Lowerer::with_enabled), for an
@@ -444,24 +550,24 @@ pub fn value_literal(v: &crate::Value) -> Option<KeraRef> {
     Some(match v {
         Value::Bool(b) => Kera::Bool(*b).rc(),
         Value::Int(i) => Kera::Int(i.to_string()).rc(),
-        Value::Str(s) => Kera::Str(s.clone()).rc(),
+        Value::Str(s) => Kera::Str(s.to_string()).rc(),
         Value::Set(xs) => {
             let mut out = Vec::with_capacity(xs.len());
-            for x in xs {
+            for x in xs.iter() {
                 out.push(value_literal(x)?);
             }
             Kera::SetEnum(out).rc()
         }
         Value::Tuple(xs) => {
             let mut out = Vec::with_capacity(xs.len());
-            for x in xs {
+            for x in xs.iter() {
                 out.push(value_literal(x)?);
             }
             Kera::Tuple(out).rc()
         }
         Value::Record(fs) => {
             let mut out = Vec::with_capacity(fs.len());
-            for (k, x) in fs {
+            for (k, x) in fs.iter() {
                 out.push((k.clone(), value_literal(x)?));
             }
             Kera::Record(out).rc()
@@ -520,8 +626,11 @@ impl Kera {
     #[must_use]
     pub fn children(&self) -> Vec<&KeraRef> {
         match self {
-            Self::Var(_) | Self::Int(_) | Self::Str(_) | Self::Bool(_) => Vec::new(),
-            Self::Prime(a)
+            Self::Var(_) | Self::Int(_) | Self::Str(_) | Self::Bool(_) | Self::Value(_) => {
+                Vec::new()
+            }
+            Self::Memo { body: a, .. }
+            | Self::Prime(a)
             | Self::Not(a)
             | Self::Powerset(a)
             | Self::BigUnion(a)

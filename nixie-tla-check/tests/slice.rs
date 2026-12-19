@@ -40,7 +40,7 @@ fn the_variables_outside_the_cone_are_left_out() {
     assert_eq!(
         slice.init,
         nixie_tla::kera::Kera::Eq(
-            nixie_tla::kera::Kera::Var(nixie_tla::Name("x0".into())).rc(),
+            nixie_tla::kera::Kera::Var(nixie_tla::Name::from("x0")).rc(),
             nixie_tla::kera::Kera::Int("0".into()).rc()
         )
         .rc()
@@ -106,9 +106,15 @@ fn a_violation_is_found_at_its_step_with_every_variable_in_the_trace() {
     let trace = bmc.counterexample().expect("a trace");
     assert_eq!(trace.states.len(), 4);
     for (k, state) in trace.states.iter().enumerate() {
-        assert_eq!(state.get("x0"), Some(&nixie_tla::Value::Int(k as i128)));
+        assert_eq!(
+            state.get(&nixie_tla::Name::from("x0")),
+            Some(&nixie_tla::Value::Int(k as i128))
+        );
         for left_out in ["x1", "x2", "x3"] {
-            assert!(state.contains_key(left_out), "state {k} prints {left_out}");
+            assert!(
+                state.contains_key(&nixie_tla::Name::from(left_out)),
+                "state {k} prints {left_out}"
+            );
         }
     }
 }
@@ -273,7 +279,7 @@ fn a_witness_keeps_its_constraints() {
         panic!("the membership is of a name: {:?}", slice.next);
     };
     assert!(
-        nixie_tla::lower::is_skolem_witness(&n.0),
+        nixie_tla::lower::is_skolem_witness(n.as_str()),
         "{:?}",
         slice.next
     );
@@ -296,7 +302,7 @@ fn a_max_error_search_reads_its_later_traces_from_the_specification() {
     let first = bmc.check(4, &mut tm).expect("checks");
     assert_eq!(first, Outcome::Violation { step: 3 }, "{first:?}");
     let c_first = bmc.counterexample().expect("a trace").states[0]
-        .get("c")
+        .get(&nixie_tla::Name::from("c"))
         .cloned();
     assert!(
         bmc.block_counterexample(&mut tm),
@@ -307,7 +313,7 @@ fn a_max_error_search_reads_its_later_traces_from_the_specification() {
     let second = bmc.check(4, &mut tm).expect("checks again");
     assert_eq!(second, Outcome::Violation { step: 3 }, "{second:?}");
     let c_second = bmc.counterexample().expect("a trace").states[0]
-        .get("c")
+        .get(&nixie_tla::Name::from("c"))
         .cloned();
     assert_ne!(c_first, c_second, "the traces differ where the block looks");
     assert!(bmc.block_counterexample(&mut tm));

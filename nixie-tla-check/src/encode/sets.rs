@@ -104,8 +104,10 @@ impl Encoder {
                 };
                 let mut conj = Vec::with_capacity(fs.len());
                 for (name, set) in fs {
-                    let field: KeraRef =
-                        Rc::new(Kera::FunApp(Rc::clone(r), Rc::new(Kera::Str(name.clone()))));
+                    let field: KeraRef = Rc::new(Kera::FunApp(
+                        Rc::clone(r),
+                        Rc::new(Kera::Str(name.to_string())),
+                    ));
                     let v = self.value(&field, tm)?;
                     conj.push(self.membership(v, set, tm)?);
                 }

@@ -433,7 +433,7 @@ impl<'a> Lowerer<'a> {
                     let keep = Kera::Ite(
                         f_of_elem,
                         Kera::Opaque(
-                            Name("Append".into()),
+                            Name::from("Append"),
                             vec![Kera::Var(acc.clone()).rc(), Kera::Var(elem.clone()).rc()],
                         )
                         .rc(),
@@ -489,7 +489,7 @@ impl<'a> Lowerer<'a> {
                     self.rec_defs.insert(
                         name.clone(),
                         crate::kera::RecDef {
-                            name: Name(name),
+                            name: Name::from(name),
                             params,
                             body,
                             closed: false,
@@ -507,7 +507,7 @@ impl<'a> Lowerer<'a> {
                     let args = values.split_off(at);
                     values.push(
                         Kera::RecCall {
-                            name: Name(name),
+                            name: Name::from(name),
                             args,
                         }
                         .rc(),
@@ -533,7 +533,7 @@ impl<'a> Lowerer<'a> {
                             root_span,
                         ));
                     };
-                    values.push(Kera::Opaque(Name("FunAsSeq".into()), vec![f, len]).rc());
+                    values.push(Kera::Opaque(Name::from("FunAsSeq"), vec![f, len]).rc());
                 }
                 Frame::BuildVariant { tag } => {
                     let Some(value) = values.pop() else {
@@ -1467,13 +1467,13 @@ impl<'a> Lowerer<'a> {
                 // `ApaFoldSet`). Recorded as a zero-argument opaque
                 // reference so the operator's identity survives; the
                 // encoder must recognise it or decline.
-                Some(_) => values.push(Kera::Opaque(Name(id.name.clone()), Vec::new()).rc()),
+                Some(_) => values.push(Kera::Opaque(Name::from(id.name.clone()), Vec::new()).rc()),
                 None => match self.funs.get(&id.name).cloned() {
                     // A reference from *inside* the definition is the
                     // recursion itself: kept as a free name, which
                     // `Kera::RecFun` binds.
                     Some(_) if self.recursing.contains(&id.name) => {
-                        values.push(Kera::Var(Name(id.name.clone())).rc());
+                        values.push(Kera::Var(Name::from(id.name.clone())).rc());
                     }
                     Some((bounds, body)) => {
                         stack.push(Frame::ExpandFun(id.name.clone(), bounds, body));
@@ -1495,7 +1495,7 @@ impl<'a> Lowerer<'a> {
                             Some(inst) => {
                                 self.push_instance_body(&inst, &id.name, &[], span, stack)?;
                             }
-                            None => values.push(Kera::Var(Name(id.name.clone())).rc()),
+                            None => values.push(Kera::Var(Name::from(id.name.clone())).rc()),
                         }
                     }
                 },
@@ -1645,7 +1645,7 @@ impl<'a> Lowerer<'a> {
                     self.rec_defs.insert(
                         unique.clone(),
                         crate::kera::RecDef {
-                            name: Name(unique.clone()),
+                            name: Name::from(unique.clone()),
                             params: params.clone(),
                             body: Kera::t(),
                             closed: false,
@@ -2195,7 +2195,7 @@ impl<'a> Lowerer<'a> {
             && self.lookup(&id.name).is_none()
         {
             stack.push(Frame::OpaqueAs {
-                name: Name(id.name.clone()),
+                name: Name::from(id.name.clone()),
             });
             stack.push(Frame::Expand(&args[0]));
             return Ok(true);

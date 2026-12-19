@@ -37,13 +37,13 @@ use crate::sorts::struct_fields;
 use nixie_core::{SortId, SortKind, TermId, TermKind, TermManager};
 use nixie_solver::Model;
 use nixie_tla::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One state of a counterexample: every `VARIABLE`, by name.
 ///
 /// A `HashMap` because it is what `nixie-tla`'s evaluator binds names from;
 /// [`Trace`]'s `Display` sorts, so what a reader sees is still deterministic.
-pub type State = HashMap<String, Value>;
+pub type State = nixie_tla::Env;
 
 /// A counterexample: the states a behaviour passes through.
 ///
@@ -67,7 +67,7 @@ impl std::fmt::Display for Trace {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for (i, s) in self.states.iter().enumerate() {
             writeln!(f, "State {i}:")?;
-            let mut names: Vec<&String> = s.keys().collect();
+            let mut names: Vec<&nixie_tla::Name> = s.keys().collect();
             names.sort();
             for name in names {
                 if let Some(v) = s.get(name) {
@@ -175,7 +175,7 @@ fn decode_at(
         SortKind::String => {
             let v = model.eval(term, tm);
             match tm.get(v).map(|t| t.kind.clone()) {
-                Some(TermKind::StringLit(s)) => Ok(Value::Str(s)),
+                Some(TermKind::StringLit(s)) => Ok(Value::str(s)),
                 _ => Err(DecodeError::Undecided(
                     "a string the model did not decide".into(),
                 )),
@@ -235,7 +235,7 @@ fn decode_at(
                 let at = tm.mk_select(fun, idx);
                 items.push(decode_at(at, elem, None, model, tm, depth + 1)?);
             }
-            Ok(Value::Tuple(items))
+            Ok(Value::tuple(items))
         }
         // A tuple or a record. Which one is told by the selector names, not by
         // the sort: `crate::sorts` prefixes a tuple component `@t` and a record
@@ -345,25 +345,25 @@ fn decode_at(
                 ));
             }
             if parts.iter().all(|(n, _)| n.starts_with("@t")) {
-                return Ok(Value::Tuple(parts.into_iter().map(|(_, v)| v).collect()));
+                return Ok(Value::tuple(parts.into_iter().map(|(_, v)| v).collect()));
             }
-            let mut out = BTreeMap::new();
+            let mut out = nixie_tla::Fields::new();
             for (n, v) in parts {
                 let Some(field) = n.strip_prefix("@f") else {
                     return Err(DecodeError::Unsupported(format!(
                         "a datatype field named `{n}`"
                     )));
                 };
-                out.insert(field.to_string(), v);
+                out.insert(nixie_tla::Name::from(field), v);
             }
-            Ok(Value::Record(out))
+            Ok(Value::record(out))
         }
         SortKind::Set(elem) => {
             let v = model.eval(term, tm);
             let mut out = BTreeSet::new();
             let mut terms = Vec::new();
             collect_set(v, elem, model, tm, depth, &mut out, &mut terms)?;
-            Ok(Value::Set(out))
+            Ok(Value::set(out))
         }
         // An SMT array is a graph and nothing else, so the domain has to come
         // from the companion term. Every point of it is selected and decoded;
@@ -464,7 +464,7 @@ fn decode_at(
             // is the whole of it – and a name is what a TLA+ model value is.
             let v = model.eval(term, tm);
             match tm.get(v).map(|t| t.kind.clone()) {
-                Some(TermKind::Var(sym)) => Ok(Value::Str(tm.resolve_str(sym).to_string())),
+                Some(TermKind::Var(sym)) => Ok(Value::str(tm.resolve_str(sym))),
                 _ => Err(DecodeError::Undecided(
                     "an uninterpreted value the model did not decide".into(),
                 )),
@@ -623,7 +623,7 @@ fn encode_index(v: &Value, sort: SortId, tm: &mut TermManager) -> Result<TermId,
     match v {
         Value::Int(i) => Ok(tm.mk_int(num_bigint::BigInt::from(*i))),
         Value::Bool(b) => Ok(tm.mk_bool(*b)),
-        Value::Str(s) => Ok(tm.mk_string_lit(s)),
+        Value::Str(s) => Ok(tm.mk_string_lit(s.as_str())),
         _ => Err(DecodeError::Unsupported(format!(
             "a function domain point at the sort {}",
             crate::sorts::render_sort(sort, tm)
@@ -649,11 +649,11 @@ pub fn encode_value(v: &Value, sort: SortId, tm: &mut TermManager) -> Option<Ter
     match (v, &kind) {
         (Value::Bool(b), SortKind::Bool) => Some(tm.mk_bool(*b)),
         (Value::Int(i), SortKind::Int) => Some(tm.mk_int(num_bigint::BigInt::from(*i))),
-        (Value::Str(t), SortKind::String) => Some(tm.mk_string_lit(t)),
+        (Value::Str(t), SortKind::String) => Some(tm.mk_string_lit(t.as_str())),
         // A value of uninterpreted sort *is* its name – that is what an
         // uninterpreted sort means – and the name came out of the model, so
         // rebuilding the variable finds the very term the model named.
-        (Value::Str(name), SortKind::Uninterpreted(_)) => Some(tm.mk_var(name, sort)),
+        (Value::Str(name), SortKind::Uninterpreted(_)) => Some(tm.mk_var(name.as_str(), sort)),
         (Value::Tuple(_) | Value::Record(_), SortKind::Datatype(_)) => {
             let fields = struct_fields(sort, tm)?;
             let name = tm.sorts.datatype_name(sort)?.to_string();
@@ -664,7 +664,9 @@ pub fn encode_value(v: &Value, sort: SortId, tm: &mut TermManager) -> Option<Ter
                         let i: usize = field.strip_prefix("@t")?.parse().ok()?;
                         xs.get(i.checked_sub(1)?)?
                     }
-                    Value::Record(fs2) => fs2.get(field.strip_prefix("@f")?)?,
+                    Value::Record(fs2) => {
+                        fs2.get(&nixie_tla::Name::from(field.strip_prefix("@f")?))?
+                    }
                     _ => return None,
                 };
                 args.push(encode_value(part, *fs, tm)?);
@@ -688,8 +690,8 @@ fn default_at(sort: SortId, tm: &mut TermManager, depth: usize) -> Option<Value>
     match tm.sorts.get(sort).map(|s| s.kind.clone())? {
         SortKind::Bool => Some(Value::Bool(false)),
         SortKind::Int => Some(Value::Int(0)),
-        SortKind::String => Some(Value::Str(String::new())),
-        SortKind::Set(_) => Some(Value::Set(BTreeSet::new())),
+        SortKind::String => Some(Value::str("")),
+        SortKind::Set(_) => Some(Value::set([])),
         SortKind::Array { .. } => Some(Value::fun(BTreeMap::new())),
         SortKind::Datatype(_) => {
             let fields = struct_fields(sort, tm)?;
@@ -698,13 +700,13 @@ fn default_at(sort: SortId, tm: &mut TermManager, depth: usize) -> Option<Value>
                 parts.push((name.clone(), default_at(*fs, tm, depth + 1)?));
             }
             if parts.iter().all(|(n, _)| n.starts_with("@t")) {
-                return Some(Value::Tuple(parts.into_iter().map(|(_, v)| v).collect()));
+                return Some(Value::tuple(parts.into_iter().map(|(_, v)| v).collect()));
             }
-            let mut out = BTreeMap::new();
+            let mut out = nixie_tla::Fields::new();
             for (n, v) in parts {
-                out.insert(n.strip_prefix("@f")?.to_string(), v);
+                out.insert(nixie_tla::Name::from(n.strip_prefix("@f")?), v);
             }
-            Some(Value::Record(out))
+            Some(Value::record(out))
         }
         _ => None,
     }

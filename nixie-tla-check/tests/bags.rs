@@ -290,13 +290,13 @@ fn binder_uniqueness_holds_and_catches() {
     // A shared binder: two quantifiers over the same name.
     let shared = Kera::And(vec![
         Kera::Forall {
-            var: Name("x".into()),
+            var: Name::from("x"),
             set: Kera::SetEnum(vec![]).rc(),
             body: Kera::Bool(true).rc(),
         }
         .rc(),
         Kera::Exists {
-            var: Name("x".into()),
+            var: Name::from("x"),
             set: Kera::SetEnum(vec![]).rc(),
             body: Kera::Bool(true).rc(),
         }
@@ -307,13 +307,13 @@ fn binder_uniqueness_holds_and_catches() {
     // Distinct binders are fine, and sharing a *subterm* is not a repeat.
     let ok = Kera::And(vec![
         Kera::Forall {
-            var: Name("x#1".into()),
+            var: Name::from("x#1"),
             set: Kera::SetEnum(vec![]).rc(),
             body: Kera::Bool(true).rc(),
         }
         .rc(),
         Kera::Exists {
-            var: Name("x#2".into()),
+            var: Name::from("x#2"),
             set: Kera::SetEnum(vec![]).rc(),
             body: Kera::Bool(true).rc(),
         }

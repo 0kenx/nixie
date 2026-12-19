@@ -29,18 +29,18 @@ fn literal_of(
     let out = match v {
         nixie_tla::Value::Bool(b) => EV::Scalar(tm.mk_bool(*b)),
         nixie_tla::Value::Int(n) => EV::Scalar(tm.mk_int(num_bigint::BigInt::from(*n))),
-        nixie_tla::Value::Str(t) => EV::Scalar(tm.mk_string_lit(t)),
+        nixie_tla::Value::Str(t) => EV::Scalar(tm.mk_string_lit(t.as_str())),
         nixie_tla::Value::Tuple(xs) => {
             let mut parts = Vec::with_capacity(xs.len());
-            for x in xs {
+            for x in xs.iter() {
                 parts.push(literal_of(x, tm)?);
             }
             EV::Tuple(parts)
         }
         nixie_tla::Value::Record(fs) => {
             let mut fields = std::collections::BTreeMap::new();
-            for (k, v) in fs {
-                fields.insert(k.clone(), literal_of(v, tm)?);
+            for (k, v) in fs.iter() {
+                fields.insert(k.to_string(), literal_of(v, tm)?);
             }
             EV::Record(fields)
         }
@@ -48,7 +48,7 @@ fn literal_of(
         nixie_tla::Value::Set(xs) => {
             let yes = tm.mk_bool(true);
             let mut members = Vec::with_capacity(xs.len());
-            for x in xs {
+            for x in xs.iter() {
                 members.push(Member {
                     value: literal_of(x, tm)?,
                     present: yes,
@@ -62,7 +62,7 @@ fn literal_of(
         // plain chain of stores with no guards.
         nixie_tla::Value::Fun(map) => {
             let mut pairs = Vec::with_capacity(map.len());
-            for (k, v) in map {
+            for (k, v) in map.iter() {
                 let (EV::Scalar(k), EV::Scalar(v)) = (&*literal_of(k, tm)?, &*literal_of(v, tm)?)
                 else {
                     // A function whose points are themselves structural has

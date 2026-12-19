@@ -139,7 +139,7 @@ impl<'a> Lowerer<'a> {
             // The sequences this checker builds have no spare room and no
             // other reader of a capacity.
             ("__ApalacheSeqCapacity", 1) => {
-                Ok(Some(Kera::Opaque(Name("Len".into()), vec![k(0)]).rc()))
+                Ok(Some(Kera::Opaque(Name::from("Len"), vec![k(0)]).rc()))
             }
             // `__NotSupportedByModelChecker(msg)`: Apalache's way of naming
             // an operator it refuses in its own rewires. Carried as an
@@ -147,7 +147,7 @@ impl<'a> Lowerer<'a> {
             // it is reached – a definition nobody calls costs nothing, as in
             // Apalache, whose error comes at rewriting time.
             ("__NotSupportedByModelChecker", 1) => Ok(Some(
-                Kera::Opaque(Name("__NotSupportedByModelChecker".into()), vec![k(0)]).rc(),
+                Kera::Opaque(Name::from("__NotSupportedByModelChecker"), vec![k(0)]).rc(),
             )),
             // Apalache's assignment `x := e` is **equality**. `Apalache.tla`
             // defines it for TLC as `__x := __e == __x = __e`; Apalache reads
@@ -478,7 +478,7 @@ impl<'a> Lowerer<'a> {
         probe.funs = self.funs.clone();
         let k = probe.lower(e).ok()?;
         match crate::eval::Evaluator::new().eval(&k) {
-            Ok(crate::value::Value::Str(s)) => Some(s),
+            Ok(crate::value::Value::Str(s)) => Some(s.to_string()),
             _ => None,
         }
     }

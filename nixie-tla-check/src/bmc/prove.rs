@@ -89,7 +89,7 @@ pub const MAX_TEMPORAL_NODES: usize = 10;
 pub(crate) type Node = BTreeMap<String, Value>;
 
 /// The constants' values, read once from the first model.
-pub(crate) type Constants = HashMap<String, Value>;
+pub(crate) type Constants = nixie_tla::Env;
 
 /// Why the proof stopped short of a verdict, or a set-up error to report as
 /// the check's own failure.
@@ -145,7 +145,7 @@ pub(crate) enum States {
 #[derive(Debug, Default)]
 pub(crate) struct Collapsed {
     /// The variables, in row order.
-    pub(crate) vars: Vec<String>,
+    pub(crate) vars: Vec<nixie_tla::Name>,
     /// Per variable: its distinct values.
     pub(crate) tables: Vec<Vec<Rc<Value>>>,
     /// Per state: the index of each variable's value in its table.
@@ -175,7 +175,7 @@ impl States {
                 .iter()
                 .zip(c.rows[i].iter())
                 .zip(&c.tables)
-                .map(|((name, &ix), table)| (name.clone(), Value::clone(&table[ix as usize])))
+                .map(|((name, &ix), table)| (name.to_string(), Value::clone(&table[ix as usize])))
                 .collect(),
         }
     }
@@ -193,17 +193,17 @@ impl States {
         i: usize,
         only: Option<&HashSet<String>>,
     ) -> State {
-        let wanted = |k: &String| only.is_none_or(|o| o.contains(k));
+        let wanted = |k: &str| only.is_none_or(|o| o.contains(k));
         let mut env = consts.clone();
         match self {
             Self::Nodes(v) => env.extend(
                 v[i].iter()
                     .filter(|(k, _)| wanted(k))
-                    .map(|(k, x)| (k.clone(), x.clone())),
+                    .map(|(k, x)| (nixie_tla::Name::from(k), x.clone())),
             ),
             Self::Collapsed(c) => {
                 for ((name, &ix), table) in c.vars.iter().zip(c.rows[i].iter()).zip(&c.tables) {
-                    if wanted(name) {
+                    if wanted(name.as_str()) {
                         env.insert(name.clone(), Value::clone(&table[ix as usize]));
                     }
                 }
@@ -267,7 +267,7 @@ impl<'g> Envs<'g> {
                         }
                         match k.as_ref() {
                             Kera::Var(n) => {
-                                names.insert(n.0.clone());
+                                names.insert(n.as_str().to_string());
                             }
                             Kera::RecCall { .. } | Kera::Enabled(_) => all = true,
                             _ => {}
@@ -525,13 +525,13 @@ impl Bmc {
                 // count that makes it plain.
                 return Ok(Outcome::Proved { states: 0 });
             };
-            let mut constant_values: Constants = HashMap::new();
+            let mut constant_values: Constants = Constants::default();
             for c in &consts {
                 // A declared name with no term of its own (`Nat`, lowered to
                 // its set) is no constant to read; one the evaluation needs
                 // and cannot have is caught there, by name.
                 if let Some(v) = ctx.decode_one(c, 0, &first)? {
-                    constant_values.insert(c.clone(), v);
+                    constant_values.insert(nixie_tla::Name::from(c), v);
                 }
             }
             enumerate_successors(&mut ctx, &lasso.transition, &mut graph, max_states)?;
@@ -667,7 +667,7 @@ pub(crate) fn lasso_value(
 ) -> Res<bool> {
     let n = states.len();
     let mut ev = nixie_tla::Evaluator::new();
-    let mut memo: HashMap<(*const Temporal, usize), bool> = HashMap::new();
+    let mut memo: nixie_tla::Map<(*const Temporal, usize), bool> = Default::default();
     go(t, pos, states, cycle_at, n, &mut ev, &mut memo)
 }
 
@@ -678,7 +678,7 @@ fn go(
     cycle_at: usize,
     n: usize,
     ev: &mut nixie_tla::Evaluator,
-    memo: &mut HashMap<(*const Temporal, usize), bool>,
+    memo: &mut nixie_tla::Map<(*const Temporal, usize), bool>,
 ) -> Res<bool> {
     let key = (t as *const Temporal, pos);
     if let Some(&v) = memo.get(&key) {
@@ -791,7 +791,7 @@ impl Context<'_> {
                          cannot be pinned into the transition relation"
                     )
                 })?;
-            lits.insert(Name(name.clone()), lit);
+            lits.insert(Name::from(name.clone()), lit);
         }
         Ok(lits)
     }
@@ -1457,7 +1457,7 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
     let walks = Cell::new(0u64);
     let mut envs = Envs::for_property(graph, consts, prop);
     let mut ev = nixie_tla::Evaluator::new();
-    let mut leaf_memo: HashMap<(*const Kera, usize), bool> = HashMap::new();
+    let mut leaf_memo: nixie_tla::Map<(*const Kera, usize), bool> = Default::default();
     let mut trie = ObsNode::root();
     let mut fwd: Vec<Arc<[Step]>> = Vec::with_capacity(graph.edges.len());
     for (e, &(s, t)) in graph.edges.iter().enumerate() {
@@ -2274,15 +2274,15 @@ pub(crate) fn explicit_trace(graph: &Graph, walk: &Walk, consts: &Constants) -> 
         if i == 0
             && let Some(w) = graph.init_witness.get(&s)
         {
-            st.extend(w.iter().map(|(k, v)| (k.clone(), v.clone())));
+            st.extend(w.iter().map(|(k, v)| (nixie_tla::Name::from(k), v.clone())));
         }
         if let Some(&e) = walk.steps.get(i)
             && let Some(w) = graph.edge_witness.get(e)
         {
-            st.extend(w.iter().map(|(k, v)| (k.clone(), v.clone())));
+            st.extend(w.iter().map(|(k, v)| (nixie_tla::Name::from(k), v.clone())));
         }
         st.insert(
-            crate::temporal::IN_LOOP.to_string(),
+            nixie_tla::Name::from(crate::temporal::IN_LOOP),
             Value::Bool(i >= walk.cycle_at),
         );
         states.push(st);

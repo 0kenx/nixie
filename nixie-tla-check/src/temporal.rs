@@ -128,7 +128,7 @@ pub const SAVED: &str = "__saved_";
 pub const TEMPORAL: &str = "__temporal_";
 const INIT_SUFFIX: &str = "_init";
 fn v(name: &str) -> KeraRef {
-    Kera::Var(Name(name.to_string())).rc()
+    Kera::Var(Name::from(name.to_string())).rc()
 }
 
 fn and(xs: Vec<KeraRef>) -> KeraRef {
@@ -488,7 +488,7 @@ impl Tableau {
         self.next.push(unchanged(Rc::clone(&init)));
         Root {
             init,
-            init_name: Name(init_name),
+            init_name: Name::from(init_name),
         }
     }
 }

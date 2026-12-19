@@ -18,6 +18,11 @@ path = "src/bin/nixie-tla.rs"
 doc = false
 
 [dependencies]
+# The `nixie-tla` binary's global allocator, as the CLI's (`nixie-cli`): the
+# explicit-state engine's evaluator allocates a value, a set or an
+# environment entry per step of its walk, and under the system allocator
+# half its time was `malloc`/`free`. Only the binary installs it.
+mimalloc = { workspace = true }
 nixie-tla = { workspace = true }
 nixie-tla-syntax = { workspace = true }
 # `std` is required: `nixie-time` freezes its clock without it, and
@@ -45,6 +50,7 @@ tracing-subscriber = { workspace = true, features = ["env-filter"] }
 # `TermManager::substitute`, whose mapping is this hash map: the type the
 # term manager's substitution API takes, and nothing more.
 rustc-hash = { workspace = true }
+foldhash = { workspace = true }
 thiserror = { workspace = true, default-features = true }
 # `TermManager::mk_int` takes `impl Into<BigInt>`; a wide TLA+ literal must
 # reach it without passing through `i64`.

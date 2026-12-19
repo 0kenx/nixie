@@ -2070,6 +2070,7 @@ version = "0.3.2"
 name = "nixie-tla"
 version = "0.3.2"
 dependencies = [
+ "foldhash",
  "nixie-tla-syntax",
  "thiserror",
 ]
@@ -2079,7 +2080,9 @@ name = "nixie-tla-check"
 version = "0.3.2"
 dependencies = [
  "axum",
+ "foldhash",
  "http",
+ "mimalloc",
  "nixie-core",
  "nixie-solver",
  "nixie-spacer",

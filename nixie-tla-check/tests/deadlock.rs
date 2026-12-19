@@ -425,8 +425,11 @@ fn a_behaviour_of_the_full_length_is_walked_and_spares_the_scan() {
     for (k, state) in witness.states.iter().enumerate() {
         // The clock ticks once a step; the counter never grows past 2,
         // never falls, and never passes the clock.
-        assert_eq!(state.get("c"), Some(&nixie_tla::Value::Int(k as i128)));
-        let x = match state.get("x") {
+        assert_eq!(
+            state.get(&nixie_tla::Name::from("c")),
+            Some(&nixie_tla::Value::Int(k as i128))
+        );
+        let x = match state.get(&nixie_tla::Name::from("x")) {
             Some(nixie_tla::Value::Int(x)) => *x,
             other => panic!("state {k}: x is {other:?}"),
         };

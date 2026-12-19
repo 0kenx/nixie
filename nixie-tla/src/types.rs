@@ -419,7 +419,7 @@ impl Inference {
     ///
     /// Fails if the name already has an incompatible type.
     pub fn assume(&mut self, name: &str, ty: TyId) -> Result<()> {
-        let n = Name(name.to_string());
+        let n = Name::from(name.to_string());
         match self.env.get(&n).copied() {
             Some(existing) => self.unify(existing, ty),
             None => {
@@ -1168,7 +1168,7 @@ impl Inference {
         }
         let v = self.fresh()?;
         self.env.insert(n.clone(), v);
-        self.free.insert(n.0.clone(), v);
+        self.free.insert(n.as_str().to_string(), v);
         Ok(v)
     }
 
@@ -1438,7 +1438,7 @@ impl Inference {
             Kera::Record(fs) => {
                 let mut fields = BTreeMap::new();
                 for (k, v) in fs {
-                    fields.insert(k.clone(), self.child(v)?);
+                    fields.insert(k.to_string(), self.child(v)?);
                 }
                 Ok(self.mk(Ty::Rec { fields, tail: None })?)
             }
@@ -1515,7 +1515,7 @@ impl Inference {
                     let elem = self.fresh()?;
                     let want = self.set_of(elem)?;
                     self.unify(tv, want)?;
-                    fields.insert(k.clone(), elem);
+                    fields.insert(k.to_string(), elem);
                 }
                 let rec = self.mk(Ty::Rec { fields, tail: None })?;
                 Ok(self.set_of(rec)?)
@@ -1555,6 +1555,10 @@ impl Inference {
                 self.child(a)?;
                 Ok(self.bool_ty()?)
             }
+            // Folded after lowering, for the explicit engine only; never
+            // typed there, and unconstrained if it were.
+            Kera::Value(_) => self.fresh(),
+            Kera::Memo { body, .. } => self.child(body),
             Kera::RecCall { args, .. } => {
                 for a in args {
                     self.child(a)?;
@@ -1676,7 +1680,7 @@ impl Inference {
         // as Apalache treats a `CONSTANT Op(_, _)`: nothing in the
         // specification says it is polymorphic, and assuming so would accept
         // programs TLA+ does not.
-        let key = (name.0.clone(), args.len());
+        let key = (name.as_str().to_string(), args.len());
         if let Some((params, result)) = self.opaque.get(&key).cloned() {
             for (p, a) in params.iter().zip(arg_tys.iter()) {
                 self.unify(*p, *a)?;
@@ -2109,15 +2113,15 @@ fn head_of(node: &KeraRef) -> String {
 
 fn head_of_kera(node: &Kera) -> String {
     match node {
-        Kera::Var(n) => n.0.clone(),
+        Kera::Var(n) => n.as_str().to_string(),
         Kera::Int(d) => d.clone(),
         Kera::Str(s) => format!("\"{s}\""),
         Kera::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
-        Kera::Opaque(n, _) | Kera::RecCall { name: n, .. } => n.0.clone(),
+        Kera::Opaque(n, _) | Kera::RecCall { name: n, .. } => n.as_str().to_string(),
         Kera::FunApp(f, _) => format!("{}[...]", head_of(f)),
         Kera::Prime(a) => format!("{}'", head_of(a)),
         Kera::FunDef { var, .. } => format!("[{var} \\in ... |-> ...]"),
-        Kera::RecFun { name, .. } => name.0.clone(),
+        Kera::RecFun { name, .. } => name.as_str().to_string(),
         Kera::Except { fun, .. } => format!("[{} EXCEPT ...]", head_of(fun)),
         Kera::Filter { var, .. } => format!("{{{var} \\in ... : ...}}"),
         Kera::Map { var, .. } => format!("{{{var} \\in ... |-> ...}}"),

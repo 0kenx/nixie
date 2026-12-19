@@ -86,7 +86,7 @@ pub fn to_itf(trace: &Trace, vars: &[String], params: &[String], meta: &Meta) ->
             vars.iter().collect::<Vec<_>>()
         };
         for name in names {
-            let v = st.get(name).map_or_else(
+            let v = st.get(&nixie_tla::Name::from(name)).map_or_else(
                 || json!({ "#unserializable": format!("{name} has no value in this state") }),
                 value_to_itf,
             );
@@ -126,7 +126,7 @@ pub fn value_to_itf(v: &Value) -> Json {
         // integer, big or small, because a TLA+ integer is unbounded and JSON
         // parsers are not.
         Value::Int(i) => json!({ "#bigint": i.to_string() }),
-        Value::Str(s) => json!(s),
+        Value::Str(s) => json!(s.as_str()),
         Value::Set(xs) => json!({ "#set": xs.iter().map(value_to_itf).collect::<Vec<_>>() }),
         Value::Tuple(xs) => json!({ "#tup": xs.iter().map(value_to_itf).collect::<Vec<_>>() }),
         // A variant, per the issue: the `{"tag": .., "value": ..}` shape the
@@ -136,8 +136,8 @@ pub fn value_to_itf(v: &Value) -> Json {
         }
         Value::Record(fs) => {
             let mut obj = Map::new();
-            for (k, x) in fs {
-                obj.insert(k.clone(), value_to_itf(x));
+            for (k, x) in fs.iter() {
+                obj.insert(k.to_string(), value_to_itf(x));
             }
             Json::Object(obj)
         }
