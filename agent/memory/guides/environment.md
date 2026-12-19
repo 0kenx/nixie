@@ -35,7 +35,7 @@ Consequences:
 * A **switch** is read only for presence: unset is its default (off).
   A **value** knob's default is the row's.
 
-178 variables, 187 read sites, 7 knob tables, 47 tracing targets.
+179 variables, 188 read sites, 7 knob tables, 47 tracing targets.
 
 ## The three lists
 
@@ -113,6 +113,7 @@ Every variable is in one of three lists (`spec/system/configuration.md` §4 stat
 | `NIXIE_DB_DUMP_AT` | diagnostic | `nixie-sat/src/diagnostics.rs` `SatDiagnostics.db_dump_at` (Option<u64>, default `None`) |
 | `NIXIE_DEFINITIONS` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.definitions` (bool, default `false`) |
 | `NIXIE_DELTA_VERIFY` | experiment switch | `nixie-theories/src/knobs.rs` `Knobs.delta_verify` (bool, default `false`) |
+| `NIXIE_DL_ANY_ENDPOINT` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.dl_any_endpoint` (bool, default `false`) |
 | `NIXIE_DUMP_BIG` | diagnostic | `nixie-sat/src/diagnostics.rs` `SatDiagnostics.dump_big` (Value<'static>, default `None`) |
 | `NIXIE_DUMP_BIG_POST` | diagnostic | `nixie-sat/src/diagnostics.rs` `SatDiagnostics.dump_big_post` (Value<'static>, default `None`) |
 | `NIXIE_DUMP_CNF` | diagnostic | `nixie-sat/src/diagnostics.rs` `SatDiagnostics.dump_cnf` (Value<'static>, default `None`); `nixie-solver/src/diagnostics.rs` `SolverDiagnostics.dump_cnf` (Value<'static>, default `None`) |

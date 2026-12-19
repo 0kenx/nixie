@@ -1795,6 +1795,11 @@ impl Solver {
             .as_deref()
             .is_some_and(|l| matches!(l, "QF_RDL" | "QF_UFIDL" | "UFIDL" | "QF_IDL"))
             || pure_dl;
+        // `NIXIE_DL_ANY_ENDPOINT` under a declared `QF_AUFLIA`: the sparse
+        // engine beside the simplex, and (below) any `Int` term as an endpoint.
+        let dl_any_endpoint = self.config.knobs.dl_any_endpoint
+            && self.asserted.logic.as_deref() == Some("QF_AUFLIA");
+        let sparse_dl = sparse_dl || dl_any_endpoint;
 
         // Pure-DL completeness: an arithmetic disequality the encoder's
         // structural trichotomy walk missed (an `Eq` under `xor`/`=>`-antecedent

@@ -314,6 +314,8 @@ mod skolem_set_membership;
 mod solver_final_regression;
 #[path = "state_hygiene_audit.rs"]
 mod state_hygiene_audit;
+#[path = "store_chain_order_cycles.rs"]
+mod store_chain_order_cycles;
 #[path = "store_meets_through_datatype.rs"]
 mod store_meets_through_datatype;
 #[path = "tight_equalities.rs"]

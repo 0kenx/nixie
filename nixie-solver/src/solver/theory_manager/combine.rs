@@ -1717,7 +1717,15 @@ impl<'a> TheoryManager<'a> {
             let Some(td) = self.manager.get(t) else {
                 return DlPrimaryResult::NotApplicable;
             };
-            if !is_plain_numeric_term(td) {
+            // `NIXIE_DL_ANY_ENDPOINT` under a declared `QF_AUFLIA`: any
+            // `Int`-sorted term is an endpoint, an application or a read
+            // included.  A node is a term, so two terms congruence proves
+            // equal stay apart: a cycle can be missed, never invented.
+            if !is_plain_numeric_term(td)
+                && !(self.round.knobs.dl_any_endpoint
+                    && self.round.logic == Some("QF_AUFLIA")
+                    && td.sort == self.manager.sorts.int_sort)
+            {
                 return DlPrimaryResult::NotApplicable;
             }
             let Some(sort) = self.manager.sorts.get(td.sort) else {

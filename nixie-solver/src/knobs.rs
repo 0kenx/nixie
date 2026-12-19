@@ -176,6 +176,16 @@ knob_table! {
         /// goals to the published-model net.  `NIXIE_EQ_DEFER_SPLIT_UFLIA=1`
         /// opts in.
         pub eq_defer_split_uflia: bool = "NIXIE_EQ_DEFER_SPLIT_UFLIA", false, knobs::on_if_nonzero;
+        /// The sparse difference engine under a declared `QF_AUFLIA`, taking
+        /// any `Int`-sorted term as an endpoint (#147, #158).  Off.  There, as
+        /// in every general LIA mix, no difference engine runs and an order
+        /// cycle among the indices and an application-valued read point is
+        /// found only by the LP solve at the final check: on a store chain
+        /// of 32 stores, 901 of 1,045 conflicts at 16.  On, the search takes
+        /// 4–8 times fewer decisions on those chains and on `dlx-dmem`, and
+        /// `pp-invariant` 92 → 284 conflicts.  `NIXIE_DL_ANY_ENDPOINT=1`
+        /// opts in.
+        pub dl_any_endpoint: bool = "NIXIE_DL_ANY_ENDPOINT", false, knobs::on_if_nonzero;
         /// How bounds propagate at assertion time.
         pub bound_prop: BoundPropMode = "NIXIE_BOUND_PROP", BoundPropMode::Tighten,
             |v: Value<'_>| Some(match v {

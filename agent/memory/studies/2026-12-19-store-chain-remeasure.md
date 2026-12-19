@@ -243,3 +243,27 @@ records ("quadratic checks over a quadratically growing tableau"). **Next:**
 land it as a knob (default off) after a quiet-box A/B on all of QF_AUFLIA with
 `pp-*` and `dlx-*` as controls and the three `storecomm_invalid_*_ai_*` cells
 as targets; a test that fails without the rule; then the #147 row.
+
+## 7. Landed, as a knob and off by default
+
+`NIXIE_DL_ANY_ENDPOINT` (`SolverKnobs::dl_any_endpoint`): under a declared
+`QF_AUFLIA` the sparse difference engine runs beside the simplex, and
+`diff_primary_check` takes any `Int`-sorted term as an endpoint.  The rule
+reads the round's knobs and its declared logic, so no other logic's
+trajectory moves: the default path is `main`'s to the counter.
+
+- Tests (`tests/store_chain_order_cycles.rs`, fixture
+  `tests/fixtures/store-chain-base-sat-16.smt2`, the measured goal): under
+  the knob, `sat` in under 900 conflicts and 150,000 decisions (735 /
+  73,133); on the default path, exactly `main`'s 1,045 / 290,135.  Both
+  fail-to-pass checks were run: with the endpoint rule alone reverted the
+  first test fails (1,088 conflicts, the engine on and still blind to `t`),
+  with the routing alone reverted it fails too (1,045); the default-path test
+  passes under both, as it should.
+- Gates on the landed tree: `just verify`, `just test` (10,674 run, all
+  passed), `just test-doc`, `env-gate`; the differential on QF_AUFLIA with
+  the switch on (`nixie-s147b`): 0 disagreements, 9 of 9 models valid,
+  trusted 27 against 25 off.
+- Off by default because of what §6 lists: no wall on a quiet machine, no
+  whole-logic counter comparison, `pp-invariant` 92 → 284.  Turning it on
+  is the #147 row's next step, on that evidence.
