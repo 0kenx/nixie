@@ -146,6 +146,10 @@ tripwire "refuses the write" was wrong twice over (fact 2).
    QF_AUFLIA's 1,303 cells at a 60 s cap, paired walls on the chains and
    the eight `dlx-*` / `pp-*` cells, `pp-invariant`'s regress, a large
    `distinct`. It decides whether the knob becomes the default.
+   **Answered the same day, everything but the walls** –
+   [`2026-12-19-dl-any-endpoint-ab.md`](2026-12-19-dl-any-endpoint-ab.md): it
+   does not; sound on all 1,303 cells, and × 1.6 the instructions on the
+   satisfiable cells, up to × 77 on their unsatisfiable twins.
 2. **#148: answer a design question before touching the slice again.** Is a
    local normalisation possible with this simplex's row-value bookkeeping,
    and does the model builder read a column-only bound? Regression for the
