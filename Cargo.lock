@@ -1936,6 +1936,7 @@ dependencies = [
  "nixie-time",
  "num-bigint",
  "num-rational",
+ "num-traits",
  "proptest",
  "regex",
  "rustc-hash",

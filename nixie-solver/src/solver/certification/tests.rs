@@ -208,3 +208,77 @@ fn a_recorded_reason_stands_outside_certified_mode() {
         Some("unverified function interpretation")
     );
 }
+
+/// A conflict only the theory sees is certified through its Farkas
+/// certificate at the public gate: over the integers, where the strict bound
+/// tightens by one, and over the reals, where its strictness is carried.
+#[test]
+fn a_theory_conflict_of_linear_arithmetic_certifies_unsat() {
+    let mut manager = TermManager::new();
+    let one_int = manager.mk_int(1);
+    let x = manager.mk_var("x", manager.sorts.int_sort);
+    let x_gt = manager.mk_gt(x, one_int);
+    let x_lt = manager.mk_lt(x, one_int);
+    let one_real = manager.mk_real(num_rational::Rational64::from_integer(1));
+    let r = manager.mk_var("r", manager.sorts.real_sort);
+    let r_gt = manager.mk_gt(r, one_real);
+    let r_lt = manager.mk_lt(r, one_real);
+    for (above, below) in [(x_gt, x_lt), (r_gt, r_lt)] {
+        let mut solver = certified_solver();
+        solver.assert(above, &mut manager);
+        solver.assert(below, &mut manager);
+        assert_eq!(
+            solver.certify_result(SolverResult::Unsat, &mut manager),
+            SolverResult::Unsat
+        );
+        assert!(solver.certification_failure().is_none());
+    }
+}
+
+/// An integer-only conflict – feasible over the rationals, so no Farkas
+/// certificate – is certified through cuts: the gate's search derives them,
+/// `farkas::verify` rounds and sums them, and the verdict is `unsat`.
+#[test]
+fn an_integer_only_conflict_of_linear_arithmetic_certifies_by_cuts() {
+    let mut manager = TermManager::new();
+    let one = manager.mk_int(1);
+    let two = manager.mk_int(2);
+    let x = manager.mk_var("x", manager.sorts.int_sort);
+    let y = manager.mk_var("y", manager.sorts.int_sort);
+    let z = manager.mk_var("z", manager.sorts.int_sort);
+    let two_y = manager.mk_mul([two, y]);
+    let two_y_plus_one = manager.mk_add([two_y, one]);
+    let two_z = manager.mk_mul([two, z]);
+    let mut solver = certified_solver();
+    solver.assert(manager.mk_eq(x, two_y_plus_one), &mut manager);
+    solver.assert(manager.mk_eq(x, two_z), &mut manager);
+    assert_eq!(
+        solver.certify_result(SolverResult::Unsat, &mut manager),
+        SolverResult::Unsat
+    );
+    assert!(solver.certification_failure().is_none());
+}
+
+/// Still outside the gate: `mod` is not a linear atom, and no certificate of
+/// this form exists for it – `unknown`, with the reason recorded.
+#[test]
+fn a_conflict_of_mod_atoms_stays_unknown() {
+    let mut manager = TermManager::new();
+    let zero = manager.mk_int(0);
+    let one = manager.mk_int(1);
+    let two = manager.mk_int(2);
+    let x = manager.mk_var("x", manager.sorts.int_sort);
+    let x_mod_two = manager.mk_mod(x, two);
+    let mut solver = certified_solver();
+    solver.assert(manager.mk_eq(x_mod_two, one), &mut manager);
+    solver.assert(manager.mk_eq(x_mod_two, zero), &mut manager);
+    assert_eq!(
+        solver.certify_result(SolverResult::Unsat, &mut manager),
+        SolverResult::Unknown
+    );
+    assert!(
+        solver
+            .certification_failure()
+            .is_some_and(|reason| reason.contains("consistent"))
+    );
+}

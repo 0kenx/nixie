@@ -22,6 +22,8 @@
 //! - **Isabelle**: Export to Isabelle/HOL
 //! - **Theory**: Theory-specific proof steps
 //! - **Checker**: Proof validation infrastructure
+//! - **Farkas**: Certificates for conflicts of linear arithmetic, and the
+//!   checker that accepts one (no search)
 //! - **Merge**: Proof merging and slicing utilities
 //! - **Normalize**: Proof normalization for canonical representation
 
@@ -46,6 +48,7 @@ pub mod conversion;
 pub mod coq;
 pub mod craig;
 pub mod drat;
+pub mod farkas;
 pub mod fingerprint;
 pub mod format;
 pub mod incremental;

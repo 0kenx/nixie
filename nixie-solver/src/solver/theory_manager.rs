@@ -806,12 +806,13 @@ impl TheoryCallback for TheoryManager<'_> {
     }
 
     /// Record a candidate theory lemma. Recordable atoms: `Eq` over
-    /// non-Bool operands, and **Bool-sorted applications** `f(x…)` (a
+    /// non-Bool operands, **Bool-sorted applications** `f(x…)` (a
     /// `(S…)->Bool` function's atom is the equality `f(x…) = true/false`, so
     /// congruence closure verifies it against the Boolean constants – the
-    /// eq_diamond/NEQ family is built on them). Anything else (arithmetic
-    /// comparisons, Boolean iff, unknown atoms) poisons the log: the gate
-    /// then declines to use it (fail closed to the skeleton-only path).
+    /// eq_diamond/NEQ family is built on them), and comparisons over `Int`
+    /// and `Real` operands. Anything else (Boolean iff, unknown atoms)
+    /// poisons the log: the gate then declines to use it (fail closed to
+    /// the skeleton-only path).
     fn record_lemma(&mut self, clause: &[Lit]) {
         if clause.is_empty() {
             return;
@@ -838,9 +839,8 @@ impl TheoryCallback for TheoryManager<'_> {
                         && self.manager.get(*rhs).is_some_and(|r| r.sort != bool_sort)
                 }
                 // Linear (in)equalities over Int/Real – verified by the
-                // certified gate's independent LP check
-                // (`verify_lia_lemma`): rational infeasibility only,
-                // integer-only conflicts fail closed.
+                // certified gate from a Farkas certificate with its cuts
+                // (`lia`); what the search cannot prove, it declines.
                 TermKind::Lt(a, b)
                 | TermKind::Le(a, b)
                 | TermKind::Gt(a, b)

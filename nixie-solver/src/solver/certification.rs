@@ -1,11 +1,14 @@
 //! Independent result certification at the public solver exit gate.
 //!
 //! `Sat` is accepted only when a concrete model evaluates every active,
-//! original assertion to `true`. `Unsat` is accepted only for the fragment
-//! whose propositional skeleton is refutable without theory semantics, after a
-//! fresh canonical Tseitin encoding is refuted and the resulting LRAT
-//! transcript is checked. Unsupported or incomplete certificates fail closed
-//! to `Unknown`.
+//! original assertion to `true`. `Unsat` is accepted only when a fresh
+//! canonical Tseitin encoding of the original assertions is refuted and the
+//! resulting LRAT transcript is checked – over the skeleton alone, or over
+//! the skeleton with the theory clauses this gate has verified itself:
+//! recorded lemmas, by congruence closure (`verify_euf_lemma`) or by a
+//! Farkas certificate (`lia`), and the clauses that block a candidate model
+//! those verifiers refute. Unsupported or incomplete certificates fail
+//! closed to `Unknown`.
 
 #[cfg(feature = "std")]
 #[path = "cp_proof.rs"]
@@ -22,7 +25,6 @@ use nixie_sat::Lit;
 use nixie_sat::{Solver as SatSolver, SolverResult as SatResult};
 use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::{One, Zero};
 
 /// One strategy of the solver's unified model checker (ADR 0027 rule 3).
 ///
@@ -916,9 +918,9 @@ impl BooleanLratChecker {
             // Route by atom kind: all-EUF atoms (equalities over
             // non-arith non-Bool operands, Bool-sorted applications) go to
             // the congruence-closure verifier; all-arithmetic atoms
-            // (linear (in)equalities over Int/Real) to the LP verifier.
-            // Mixed lemmas need interface reasoning (Nelson–Oppen) –
-            // declined (fail closed).
+            // (linear (in)equalities over Int/Real) to the Farkas search
+            // and its checker (`lia`). Mixed lemmas need interface
+            // reasoning (Nelson–Oppen) – declined (fail closed).
             let int_sort = manager.sorts.int_sort;
             let real_sort = manager.sorts.real_sort;
             let mut euf = false;
@@ -1109,10 +1111,10 @@ impl BooleanLratChecker {
     }
 
     /// Try to refute a candidate model of the Boolean abstraction with
-    /// the independent theory verifiers: collect the model's *true*
-    /// theory atoms over the assertion DAG, hand the EUF atoms to
-    /// congruence closure and the arithmetic atoms to the exact LP
-    /// checker. An infeasible conjunction yields the blocking clause
+    /// the independent theory verifiers: collect the model's theory atoms
+    /// over the assertion DAG in both polarities, hand the EUF atoms to
+    /// congruence closure and the arithmetic atoms to the Farkas search
+    /// and its checker. An infeasible conjunction yields the blocking clause
     /// (negations of exactly the witnessed atoms – valid by the verified
     /// infeasibility, and it falsifies the model). `None` when neither
     /// verifier refutes the model (fail closed).
@@ -1445,154 +1447,13 @@ fn dump_gate_transcript(dir: &str, transcript: &nixie_sat::LratTranscript) -> st
     Ok(())
 }
 
-// ======== Independent LP verification of arithmetic lemmas ========
-//
-// The QF_LIA analogue of `verify_euf_lemma`: a recorded lemma whose atoms
-// are linear (in)equalities is valid iff its negation – the conjunction
-// of the negated literals – is infeasible. Each atom decodes into an
-// exact `BigRational` linear constraint over the lemma's own variables;
-// strict bounds tighten over integer-valued expressions (`a < b ⟺ a ≤
-// b-1`); equalities substitute away; the remaining inequalities go
-// through Fourier–Motzkin elimination. A derived constant-only
-// contradiction (`0 ≤ k`, `k < 0`) verifies the lemma.
-//
-// Completeness boundary (documented, fail-closed): rational infeasibility
-// only. Integer-only infeasibility (parity/divisibility conflicts) is
-// LP-feasible and returns `false` – the certification declines, never a
-// wrong verdict. Disequality literals (a positive `Eq` clause literal
-// negates to `≠`) make the conjunction disjunctive and are declined in
-// this slice.
-
-/// A decoded linear expression: variable coefficients plus a constant,
-/// all exact rationals.
-#[derive(Default, Clone)]
-struct LinExpr {
-    coefs: FxHashMap<TermId, BigRational>,
-    constant: BigRational,
-}
-
-impl LinExpr {
-    fn zero() -> Self {
-        Self {
-            coefs: FxHashMap::default(),
-            constant: BigRational::zero(),
-        }
-    }
-
-    /// Add `factor * term` – false when the term is not linear.
-    fn add_term(&mut self, term: TermId, factor: &BigRational, manager: &TermManager) -> bool {
-        if factor.is_zero() {
-            return true;
-        }
-        let Some(t) = manager.get(term) else {
-            return false;
-        };
-        match &t.kind {
-            TermKind::Var(_) => {
-                let slot = self.coefs.entry(term).or_insert_with(BigRational::zero);
-                *slot += factor;
-                if slot.is_zero() {
-                    self.coefs.remove(&term);
-                }
-                true
-            }
-            TermKind::IntConst(n) => {
-                self.constant += factor * BigRational::from(n.clone());
-                true
-            }
-            TermKind::RealConst(r) => {
-                self.constant +=
-                    factor * BigRational::new(BigInt::from(*r.numer()), BigInt::from(*r.denom()));
-                true
-            }
-            TermKind::Add(args) => args.iter().all(|&a| self.add_term(a, factor, manager)),
-            TermKind::Neg(arg) => {
-                let neg = -factor.clone();
-                self.add_term(*arg, &neg, manager)
-            }
-            TermKind::Sub(lhs, rhs) => {
-                if !self.add_term(*lhs, factor, manager) {
-                    return false;
-                }
-                let neg = -factor.clone();
-                self.add_term(*rhs, &neg, manager)
-            }
-            TermKind::Mul(args) => {
-                // Linear only: at most one variable operand.
-                let mut const_factor = BigRational::one();
-                let mut var_arg: Option<TermId> = None;
-                for &arg in args.iter() {
-                    let Some(a) = manager.get(arg) else {
-                        return false;
-                    };
-                    match &a.kind {
-                        TermKind::IntConst(n) => {
-                            const_factor *= BigRational::from(n.clone());
-                        }
-                        TermKind::RealConst(r) => {
-                            const_factor *= BigRational::new(
-                                BigInt::from(*r.numer()),
-                                BigInt::from(*r.denom()),
-                            );
-                        }
-                        TermKind::Var(_) => {
-                            if var_arg.is_some() {
-                                return false; // two variables: nonlinear
-                            }
-                            var_arg = Some(arg);
-                        }
-                        _ => return false,
-                    }
-                }
-                match var_arg {
-                    Some(v) => {
-                        let f = factor * &const_factor;
-                        self.add_term(v, &f, manager)
-                    }
-                    None => {
-                        self.constant += factor * &const_factor;
-                        true
-                    }
-                }
-            }
-            _ => false,
-        }
-    }
-
-    /// Integer-valued: every variable Int-sorted, every coefficient and
-    /// the constant integral.
-    fn integer_valued(&self, manager: &TermManager) -> bool {
-        self.constant.denom().is_one()
-            && self.coefs.iter().all(|(&var, coef)| {
-                coef.denom().is_one()
-                    && manager
-                        .get(var)
-                        .is_some_and(|t| t.sort == manager.sorts.int_sort)
-            })
-    }
-
-    /// Substitute `var = rhs` (var absent from `rhs`) into the expression.
-    fn substitute(&mut self, var: TermId, rhs: &LinExpr) {
-        if let Some(c) = self.coefs.get(&var).cloned() {
-            self.coefs.remove(&var);
-            self.constant -= &c * &rhs.constant;
-            for (&v2, c2) in rhs.coefs.iter() {
-                let slot = self.coefs.entry(v2).or_insert_with(BigRational::zero);
-                *slot += &c * c2;
-                if slot.is_zero() {
-                    self.coefs.remove(&v2);
-                }
-            }
-        }
-    }
-}
-
-/// Inequality direction for the LP verifier's constraints (`E ⋈ 0`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LiaDir {
-    Le,
-    Ge,
-}
+/// Arithmetic lemmas at the gate: a search for the multipliers of a Farkas
+/// certificate, and the checker that decides (`nixie-proof`, which the `std`
+/// feature alone links, as it alone runs the certified `unsat`).
+#[cfg(feature = "std")]
+mod lia;
+#[cfg(feature = "std")]
+use lia::verify_lia_lemma;
 
 /// Greedy deletion minimization of a verified blocking clause: drop each
 /// atom in turn, keeping the drop when the remaining conjunction is still
@@ -1626,255 +1487,6 @@ fn minimize_verified_block(
         // Dropped: stay at index i (the next candidate shifted in).
     }
     lits
-}
-
-/// Verify an arithmetic lemma: the negated conjunction is LP-infeasible.
-///
-/// Disequality literals (a positive `Eq` clause literal negates to `≠`)
-/// split exactly over integer-valued expressions (`t ≠ k ⟺ t ≤ k-1 ∨
-/// t ≥ k+1`), so the check branches over every combination and requires
-/// **all** branches infeasible (capped at 5 disequalities – 32 branches;
-/// beyond that the lemma is declined).
-fn verify_lia_lemma(lemma: &[(TermId, bool)], manager: &TermManager) -> bool {
-    use num_traits::One;
-
-    let int_sort = manager.sorts.int_sort;
-    let real_sort = manager.sorts.real_sort;
-    let arith_sort = |t: TermId| -> bool {
-        manager
-            .get(t)
-            .is_some_and(|x| x.sort == int_sort || x.sort == real_sort)
-    };
-
-    let mut inequalities: Vec<(LinExpr, LiaDir)> = Vec::new();
-    let mut equalities: Vec<LinExpr> = Vec::new();
-    let mut disequalities: Vec<LinExpr> = Vec::new();
-
-    for &(atom, polarity) in lemma {
-        let Some(term) = manager.get(atom) else {
-            return false;
-        };
-        enum Rel {
-            Lt,
-            Le,
-            Gt,
-            Ge,
-            Eq,
-        }
-        let (rel, lhs, rhs) = match &term.kind {
-            TermKind::Lt(a, b) => (Rel::Lt, *a, *b),
-            TermKind::Le(a, b) => (Rel::Le, *a, *b),
-            TermKind::Gt(a, b) => (Rel::Gt, *a, *b),
-            TermKind::Ge(a, b) => (Rel::Ge, *a, *b),
-            TermKind::Eq(a, b) => (Rel::Eq, *a, *b),
-            _ => return false,
-        };
-        if !matches!(rel, Rel::Eq) && !arith_sort(lhs) && !arith_sort(rhs) {
-            return false;
-        }
-        let mut expr = LinExpr::zero();
-        if !expr.add_term(lhs, &BigRational::one(), manager)
-            || !expr.add_term(rhs, &BigRational::from(BigInt::from(-1)), manager)
-        {
-            return false;
-        }
-        // Relation of the *asserted* literal (clause negation flips it):
-        // polarity=false → the atom holds; true → its negation holds.
-        let (lia_dir, strict) = match (rel, polarity) {
-            (Rel::Lt, false) => (Some(LiaDir::Le), true),
-            (Rel::Lt, true) => (Some(LiaDir::Ge), false),
-            (Rel::Le, false) => (Some(LiaDir::Le), false),
-            (Rel::Le, true) => (Some(LiaDir::Ge), true),
-            (Rel::Gt, false) => (Some(LiaDir::Ge), true),
-            (Rel::Gt, true) => (Some(LiaDir::Le), false),
-            (Rel::Ge, false) => (Some(LiaDir::Ge), false),
-            (Rel::Ge, true) => (Some(LiaDir::Le), true),
-            (Rel::Eq, false) => (None, false),
-            // Negates to a disequality: disjunctive, but over an
-            // integer-valued expression it splits exactly into two
-            // bounds – handled by branching after the decode.
-            (Rel::Eq, true) => {
-                if !expr.integer_valued(manager) {
-                    return false;
-                }
-                disequalities.push(expr);
-                continue;
-            }
-        };
-        match lia_dir {
-            None => equalities.push(expr),
-            Some(lia_dir) => {
-                if strict {
-                    // `expr < 0` / `expr > 0` over an integer-valued
-                    // expression tightens to `≤ -1` / `≥ +1`; anything
-                    // else needs ε reasoning – decline.
-                    if !expr.integer_valued(manager) {
-                        return false;
-                    }
-                    // `E < 0` tightens to `E + 1 ≤ 0` and `E > 0` to
-                    // `E - 1 ≥ 0` (the constraint form is `E ⋈ 0`).
-                    match lia_dir {
-                        LiaDir::Le => expr.constant += BigRational::one(),
-                        LiaDir::Ge => expr.constant -= BigRational::one(),
-                    }
-                }
-                inequalities.push((expr, lia_dir));
-            }
-        }
-    }
-
-    // Branch over the disequalities: every branch must be infeasible for
-    // the (disjunctive) conjunction to be unsatisfiable. Capped at 5
-    // disequalities (32 branches); beyond that the lemma is declined.
-    if disequalities.is_empty() {
-        return lia_conjunction_infeasible(equalities, inequalities);
-    }
-    if disequalities.len() > 5 {
-        return false;
-    }
-    let branches = 1usize << disequalities.len();
-    for branch in 0..branches {
-        let mut ineqs = inequalities.clone();
-        for (i, expr) in disequalities.iter().enumerate() {
-            let mut e = expr.clone();
-            if branch & (1 << i) == 0 {
-                // `t ≠ 0` branch low: `t ≤ -1` ⟺ `(t + 1) ≤ 0`.
-                e.constant += BigRational::one();
-                ineqs.push((e, LiaDir::Le));
-            } else {
-                // branch high: `t ≥ 1` ⟺ `(t - 1) ≥ 0`.
-                e.constant -= BigRational::one();
-                ineqs.push((e, LiaDir::Ge));
-            }
-        }
-        if !lia_conjunction_infeasible(equalities.clone(), ineqs) {
-            return false; // this branch is feasible → conjunction satisfiable
-        }
-    }
-    true
-}
-
-/// Substitutive equality elimination + Fourier–Motzkin over the
-/// inequality set; `true` iff a constant-only contradiction is derivable.
-fn lia_conjunction_infeasible(
-    mut equalities: Vec<LinExpr>,
-    mut inequalities: Vec<(LinExpr, LiaDir)>,
-) -> bool {
-    // Equalities: substitute one variable at a time.
-    let mut eq_i = 0;
-    while eq_i < equalities.len() {
-        let Some((var, coef)) = equalities[eq_i]
-            .coefs
-            .iter()
-            .find(|(_, c)| !c.is_zero())
-            .map(|(v, c)| (*v, c.clone()))
-        else {
-            // Constant equality: `0 = c`.
-            if !equalities[eq_i].constant.is_zero() {
-                return true;
-            }
-            equalities.remove(eq_i);
-            continue;
-        };
-        // var = (const - Σ others) / coef
-        let mut rhs = equalities[eq_i].clone();
-        rhs.coefs.remove(&var);
-        rhs.constant = -&rhs.constant;
-        rhs.constant /= &coef;
-        for c in rhs.coefs.values_mut() {
-            *c /= &coef;
-        }
-        equalities.remove(eq_i);
-        for e in equalities.iter_mut() {
-            e.substitute(var, &rhs);
-        }
-        for (e, _) in inequalities.iter_mut() {
-            e.substitute(var, &rhs);
-        }
-        eq_i = 0;
-    }
-
-    // Fourier–Motzkin elimination.
-    let mut guard = 0usize;
-    loop {
-        for (e, d) in &inequalities {
-            if e.coefs.is_empty() {
-                // The constraint is `E ⋈ 0` with E constant: `E ≤ 0` is
-                // violated iff E > 0, `E ≥ 0` iff E < 0.
-                let violated = match d {
-                    LiaDir::Le => {
-                        e.constant.numer().sign() == num_bigint::Sign::Plus && !e.constant.is_zero()
-                    }
-                    LiaDir::Ge => e.constant.numer().sign() == num_bigint::Sign::Minus,
-                };
-                if violated {
-                    return true;
-                }
-            }
-        }
-        let Some(&var) = inequalities.iter().find_map(|(e, _)| e.coefs.keys().next()) else {
-            return false; // eliminated everything without contradiction
-        };
-        // Split into explicit bounds `v ≤ U` / `v ≥ L` on the residual
-        // (v removed, divided by |c|; the residual sign depends on the
-        // arm: E = c·v + R ⋈ 0 with c > 0 gives v ⋈ -R/|c|, so the
-        // direction-matching arms negate their residual).
-        let negate = |mut e: LinExpr| {
-            for c in e.coefs.values_mut() {
-                *c = -core::mem::replace(c, BigRational::zero());
-            }
-            e.constant = -e.constant;
-            e
-        };
-        let mut upper: Vec<LinExpr> = Vec::new();
-        let mut lower: Vec<LinExpr> = Vec::new();
-        let mut rest: Vec<(LinExpr, LiaDir)> = Vec::new();
-        for (mut e, d) in inequalities.drain(..) {
-            let Some(c) = e.coefs.remove(&var) else {
-                rest.push((e, d));
-                continue;
-            };
-            let abs = if c.numer().sign() == num_bigint::Sign::Minus {
-                -c.clone()
-            } else {
-                c.clone()
-            };
-            for coef in e.coefs.values_mut() {
-                *coef /= &abs;
-            }
-            e.constant /= &abs;
-            let positive = c.numer().sign() == num_bigint::Sign::Plus;
-            match (d, positive) {
-                (LiaDir::Le, true) => upper.push(negate(e)),
-                (LiaDir::Le, false) => lower.push(e),
-                (LiaDir::Ge, true) => lower.push(negate(e)),
-                (LiaDir::Ge, false) => upper.push(e),
-            }
-        }
-        let mut combined: Vec<(LinExpr, LiaDir)> = rest;
-        for u in &upper {
-            for l in &lower {
-                // `v ≤ U` and `v ≥ L` combine to `L - U ≤ 0`. (Sign errors
-                // here make feasible systems derive contradictions – the
-                // feasible-pair unit is the regression.)
-                let mut e = l.clone();
-                e.constant -= &u.constant;
-                for (&v2, c2) in u.coefs.iter() {
-                    let slot = e.coefs.entry(v2).or_insert_with(BigRational::zero);
-                    *slot -= c2;
-                    if slot.is_zero() {
-                        e.coefs.remove(&v2);
-                    }
-                }
-                combined.push((e, LiaDir::Le));
-            }
-        }
-        inequalities = combined;
-        guard += 1;
-        if guard > 64 || inequalities.len() > 4096 {
-            return false; // blowup guard: fail closed
-        }
-    }
 }
 
 #[cfg(test)]

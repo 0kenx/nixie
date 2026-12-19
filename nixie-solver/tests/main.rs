@@ -102,6 +102,8 @@ mod bv_soundness_integration;
 mod bv_unified_regressions;
 #[path = "bv_wide_soundness.rs"]
 mod bv_wide_soundness;
+#[path = "certified_integer_conflicts.rs"]
+mod certified_integer_conflicts;
 #[path = "certified_uf_sat.rs"]
 mod certified_uf_sat;
 #[path = "chained_let_conjunctions.rs"]

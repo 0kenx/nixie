@@ -168,3 +168,43 @@ iteration cap – full-assignment blocks enumerate on densely
 contradictory inputs; the recorded next step is theory-side conflict
 cores (CC returning its own minimal transitivity chain) instead of
 greedy deletion.
+
+## Addendum 5 (2026-12-19): the search proposes, a checker decides
+
+The option-2 verifier (`lia_conjunction_infeasible`: substitution and
+Fourier–Motzkin with blow-up guards at 64 rounds and 4 096 rows) was a
+decision procedure in the checker's seat: its "infeasible" was trusted, and
+the two sign bugs its units caught mid-landing could only have been found by
+trusting it. It is now a **search that carries the multiples of the facts**
+and hands its finding to `nixie-proof`'s `farkas::verify`, which recomputes
+the sum and decides (`nixie-solver/src/solver/certification/lia.rs`). The
+first measurement after the rewrite had the checker refuse four of the new
+search's proposals on one instance (`mathsat/FISCHER1-2-fair`: an equality
+substituted by an earlier equality moved one slot of a weight vector where
+the whole vector had to move) – the gate declined, no verdict escaped, and
+a seeded sweep of random conjunctions pinned the law in the suite.
+
+With the elimination order chosen and a 1 024-round budget under the same
+row cap, and strict facts over the reals carried instead of declined:
+certified `unsat` on the release sample (≤ 40 KB, six per family, 60 s cap)
+QF_LIA 16 → 17 of 48 plain-unsat, QF_IDL 25 → 32, QF_UFLIA 4 → 4; no
+instance lost a verdict. The QF_LIA cells still `unknown` are the integer
+ones this design named as mover (c): `cut_lemmas`, `tightrhombus`,
+`check/int_incompleteness`, and `rings` whose `mod` atoms are not linear.
+The handoff is
+[`../handoffs/2026-12-19-farkas-certificate-gate.md`](../handoffs/2026-12-19-farkas-certificate-gate.md).
+
+## Addendum 6 (2026-12-19): cuts – mover (c), part way
+
+The certificate language gained a cut (`nixie_proof::farkas::Cut`): a
+combination the checker requires to be integral over integer variables and
+rounds up by one – the Gomory rounding, so `x = 2y+1 ∧ x = 2z` and `3x + 3y =
+1` certify. The gate's search derives the normalization of each row (a fact,
+an equality's half, an elimination pair): on the release samples certified
+`unsat` QF_LIA 17 → 26, QF_IDL and QF_UFLIA unchanged; `check/
+int_incompleteness` 3 of 3, `cut_lemmas/10-vars` 6 of 7, `cut_lemmas/
+15-vars` 4 of 35, `tightrhombus` 0 of 22. What stays needs a Gomory cut of
+the whole tableau (a 16-atom lemma over 15 variables with 5-digit
+coefficients) or a deeper lattice cut: the solver's own multipliers, or a
+simplex in the gate. A seeded sweep now checks two laws, the second against
+brute force: no verified conjunction has an integer point in `[−5, 5]⁴`.

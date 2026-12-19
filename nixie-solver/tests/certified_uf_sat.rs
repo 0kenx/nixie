@@ -167,12 +167,12 @@ fn certified_qflia_bound_conflict_certifies() {
     assert_eq!(r, "unsat");
 }
 
-/// The LP verifier's documented completeness boundary: parity-only
-/// infeasibility (`x = 2y+1 ∧ x = 2z`) is rational-feasible, so the
-/// lemmas cannot verify and certified mode fails closed to `unknown` –
-/// never a wrong verdict.
+/// Parity-only infeasibility (`x = 2y+1 ∧ x = 2z`) is rational-feasible, so
+/// no Farkas certificate exists; it certified `unknown` until the gate
+/// derived Gomory cuts (2026-12), and certifies `unsat` since: two cuts,
+/// rounded by the checker and summed.
 #[test]
-fn certified_qflia_parity_boundary_stays_unknown() {
+fn certified_qflia_parity_conflict_accepts() {
     let r = check_certified(
         "(set-logic QF_LIA)
          (set-option :certified-mode true)
@@ -181,6 +181,22 @@ fn certified_qflia_parity_boundary_stays_unknown() {
          (declare-const z Int)
          (assert (= x (+ (* 2 y) 1)))
          (assert (= x (* 2 z)))
+         (check-sat)",
+    );
+    assert_eq!(r, "unsat");
+}
+
+/// The documented completeness boundary now: `mod` is not a linear atom,
+/// so the lemmas cannot verify and certified mode fails closed to
+/// `unknown` – never a wrong verdict.
+#[test]
+fn certified_qflia_mod_boundary_stays_unknown() {
+    let r = check_certified(
+        "(set-logic QF_LIA)
+         (set-option :certified-mode true)
+         (declare-const x Int)
+         (assert (= (mod x 2) 1))
+         (assert (= (mod x 2) 0))
          (check-sat)",
     );
     assert_eq!(r, "unknown");

@@ -584,11 +584,37 @@ fn certified_mode_option_checks_boolean_results() {
 
 #[test]
 fn certified_mode_theory_unsat_fails_closed() {
-    // Parity infeasibility is outside both independent verifiers
-    // (LP-feasible, invisible to congruence closure), so certified
-    // mode must fail closed. (Linear bound contradictions moved to
-    // the accepting side with the LP-lemma verifier, 2026-09 – see
-    // `certified_mode_lp_refutable_unsat_accepts` below.)
+    // A conflict outside every verifier's fragment fails closed. The example
+    // used to be the parity conflict `x = 2y+1 ∧ x = 2z`, integer-infeasible
+    // but LP-feasible; since the gate derives Gomory cuts (2026-12 – see
+    // `certified_mode_integer_only_unsat_accepts` below) it certifies, and
+    // the fail-closed example is now `mod`, which is not a linear atom.
+    let mut ctx = Context::new();
+    let output = ctx
+        .execute_script(
+            r#"
+                (set-option :certified-mode true)
+                (declare-const x Int)
+                (assert (= (mod x 2) 1))
+                (assert (= (mod x 2) 0))
+                (check-sat)
+                (get-info :reason-unknown)
+                "#,
+        )
+        .expect("certified theory script should execute");
+
+    assert_eq!(output.len(), 2);
+    assert_eq!(output[0], "unknown");
+    assert!(
+        ctx.certification_failure().is_some(),
+        "a refutation through `mod` must be declined, not accepted"
+    );
+}
+
+#[test]
+fn certified_mode_integer_only_unsat_accepts() {
+    // The parity conflict is certified through two cuts: the gate's search
+    // derives them and the Farkas checker rounds and sums them.
     let mut ctx = Context::new();
     let output = ctx
         .execute_script(
@@ -600,17 +626,12 @@ fn certified_mode_theory_unsat_fails_closed() {
                 (assert (= x (+ (* 2 y) 1)))
                 (assert (= x (* 2 z)))
                 (check-sat)
-                (get-info :reason-unknown)
                 "#,
         )
         .expect("certified theory script should execute");
 
-    assert_eq!(output.len(), 2);
-    assert_eq!(output[0], "unknown");
-    assert!(
-        ctx.certification_failure().is_some(),
-        "parity-only refutation must be declined, not accepted"
-    );
+    assert_eq!(output, vec!["unsat"]);
+    assert!(ctx.certification_failure().is_none());
 }
 
 #[test]

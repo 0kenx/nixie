@@ -36,7 +36,11 @@ fail-closed gate a caller can put in front of every verdict.
 2. **SAT-side formats** are DRAT (text and binary: `drat`), LRAT with its
    checker (`lrat_check`), and the Alethe and LFSC formats with their
    producers; `carcara` exports for the Carcara checker and validates
-   against its rules.
+   against its rules. `farkas` checks a Farkas certificate for a conflict
+   of linear arithmetic: positive multiples of the facts whose sum cancels
+   every variable and leaves a false constant claim, in exact rational
+   arithmetic. It never searches for the multiples; a producer names them
+   and the checker recomputes the sum.
 3. **Recording and checking.** `ProofBuilder` and `TheoryProofBuilder`
    record steps; `ProofChecker` (`Checkable`) checks a recorded proof
    against its premises with a configured severity for each error class;
@@ -60,7 +64,10 @@ fail-closed gate a caller can put in front of every verdict.
    corresponding step, or disables proof production and says so.
 2. A checker SHALL be independent of the search that produced the proof:
    it reads the proof and the input clauses and nothing of the solver's
-   state.
+   state. A theory certificate's checker shares no code with the search that
+   proposed the certificate: the certified gate's arithmetic search proposes
+   multipliers and `farkas` decides, so a fault in the search costs a
+   declined certificate and never a verdict.
 3. `(get-proof)` after an `unsat` without `:produce-proofs` is an error;
    with it, a proof in the format the configuration selected. A goal whose
    solving path has no proof rule (the sequence reduction, the transcendental
@@ -96,17 +103,30 @@ The search is unchanged; what changes is what may be observed.
    (not the main encoder's clauses), a fresh SAT solver with in-processing
    disabled refutes it while a tracer records the original clauses and the
    LRAT steps, and the pure-Rust LRAT checker checks the transcript against
-   that exact clause prefix; or (b) a first-class theory certificate is
+   that exact clause prefix; (b) a first-class theory certificate is
    accepted: a finite-field refutation's ideal-membership cofactors
    (`Σ cᵢ fᵢ = 1`, re-encoded and re-multiplied by the gate) or pigeonhole
-   count. Every other refutation – a theory-dependent conflict without a
-   certificate, an enumeration, a binary-field arithmetic refutation – is
-   `unknown`.
+   count; or (c) the refutation needs theory lemmas and each one is
+   verified before it joins the clause set the LRAT transcript is checked
+   against. A recorded theory lemma is verified by congruence closure when
+   its atoms are equalities over uninterpreted terms, and by a Farkas
+   certificate when they are linear (in)equalities over `Int` and `Real`:
+   the gate's bounded search (substitution of the equalities, then
+   Fourier–Motzkin elimination) proposes the multiples from the lemma's own
+   atoms and `farkas` verifies the sum. A strict fact tightens by one where
+   its expression is integer-valued and carries its strictness otherwise.
+   The same two verifiers refute a candidate model of the Boolean skeleton
+   that no recorded lemma accounts for; the clause that blocks it is valid
+   by that verification. Every other refutation – an integer-only conflict
+   (parity, divisibility), a lemma mixing uninterpreted and arithmetic
+   atoms, a nonlinear atom, a binary-field arithmetic refutation, a search
+   that meets its caps – is `unknown`.
 5. **Boolean kernel of the abstraction.** Constants, variables, `not`,
    n-ary `and`/`or`, `xor`, implication, Boolean equality and Boolean `ite`;
    every other term, theory predicates included, is an independent
-   propositional atom. `P ∧ ¬P` is proved; a contradiction that needs a
-   theory is not, and answers `unknown`.
+   propositional atom. `P ∧ ¬P` is proved; `x > 1 ∧ x < 1` is proved by its
+   certificate (4c); a contradiction that needs a theory with no verifier
+   is not, and answers `unknown`.
 6. **Diagnostics.** `Solver::certification_failure` and
    `Context::certification_failure` say why the latest candidate was
    declined; `(get-info :reason-unknown)` reports the same after a
