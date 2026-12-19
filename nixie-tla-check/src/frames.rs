@@ -114,6 +114,8 @@ enum NoFrame {
     /// with no certain-superset reading (a powerset, a function set, a
     /// domain it cannot enumerate), so nothing it may add is known.
     Unreadable,
+    /// The rounds ended with a universe still growing: none is a fixpoint.
+    Unsettled,
 }
 
 /// The analysis input.
@@ -179,13 +181,21 @@ pub fn analyze(input: &Input<'_>) -> Frames {
     // and a seed read against the empty state took `s` at `{1}` alone – the
     // universe missing exactly the members a quantifier would skip.
     // Termination: each round only adds candidates, and a universe past the
-    // budget poisons its variable for good.
+    // budget poisons its variable for good. The rounds are capped for cost,
+    // and a run still growing at the cap frames nothing: a universe that is
+    // not a fixpoint must not be handed out, since a quantifier
+    // instantiated over it would skip exactly the members the next round
+    // would have added (`x' = x \cup {m + 1}` under `\E m \in x` grows
+    // by one a round, for as long as the budget allows, and `\A m \in x :
+    // m <= 5` read over `1..5` alone held of a state holding `6`).
     let rounds = input
         .set_vars
         .len()
-        .saturating_mul(2)
-        .saturating_add(input.fun_vars.len().saturating_mul(2))
-        .saturating_add(3);
+        .saturating_add(input.fun_vars.len())
+        .saturating_add(input.range_vars.len())
+        .saturating_mul(4)
+        .saturating_add(16);
+    let mut settled = false;
     for _ in 0..rounds {
         let mut grown = HashMap::new();
         collect_assignments(
@@ -211,7 +221,15 @@ pub fn analyze(input: &Input<'_>) -> Frames {
         let changed = merge_into(&mut state, grown, input.max_candidates);
         poison(&mut state, &mut unreadable);
         if !changed {
+            settled = true;
             break;
+        }
+    }
+    if !settled {
+        for u in state.values_mut() {
+            if u.is_ok() {
+                *u = Err(NoFrame::Unsettled);
+            }
         }
     }
     let mut universes: HashMap<String, Vec<KeraRef>> = HashMap::new();

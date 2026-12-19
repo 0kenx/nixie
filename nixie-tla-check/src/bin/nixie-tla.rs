@@ -151,6 +151,25 @@ struct Args {
     /// unrolling. A complete answer for a finite configuration; `--length`
     /// is not used.
     explicit: bool,
+    /// `--reduce[=audit]` with `--engine=explicit`: ample-set partial order
+    /// reduction for the invariants and the deadlocks – a state is expanded
+    /// through the enabled actions of one process, independent of the rest,
+    /// when their successors are all new. `audit` checks what each
+    /// reduction rests on, on every state it reduces.
+    reduce: Reduce,
+}
+
+/// How `--reduce` expands a state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Reduce {
+    /// Whole, as always.
+    #[default]
+    None,
+    /// Through an ample set when one qualifies.
+    Ample,
+    /// The same, with every independence the reduction used checked on the
+    /// concrete successors.
+    Audit,
 }
 
 /// How `--prove` answers the unbounded question.
@@ -202,6 +221,11 @@ OPTIONS:
                         state enumerated, invariants and deadlocks checked in each,
                         every temporal property decided on the full graph; a complete
                         answer for a finite configuration (--length is not used)
+    --reduce[=audit]    with --engine=explicit: ample-set partial order reduction for the
+                        invariants and the deadlocks; a state is expanded through the enabled
+                        actions of one process, independent of the rest, when their
+                        successors are all new; `audit` checks each independence by brute
+                        force (off: a step property or a temporal property turns it off)
     --max-states=N      the proof's budget in reachable states   [default: 10000;
                         with --engine=explicit, 50000000]
                         (exceeded = Unknown, never a proof)
@@ -304,6 +328,7 @@ fn parse_args() -> Result<Args, String> {
         prove: None,
         max_states: 10_000,
         explicit: false,
+        reduce: Reduce::None,
     };
     let mut spec: Option<PathBuf> = None;
     for arg in it {
@@ -384,6 +409,17 @@ fn parse_args() -> Result<Args, String> {
                         other => {
                             return Err(format!(
                                 "`--engine` takes `bmc` (the default) or `explicit`, not `{other}`"
+                            ));
+                        }
+                    };
+                }
+                "reduce" => {
+                    a.reduce = match value {
+                        None | Some("ample") => Reduce::Ample,
+                        Some("audit") => Reduce::Audit,
+                        Some(other) => {
+                            return Err(format!(
+                                "`--reduce` takes `ample` (the default) or `audit`, not `{other}`"
                             ));
                         }
                     };
@@ -1958,6 +1994,7 @@ fn run_explicit(
     for n in &prepared.notes {
         eprintln!("note: {n}");
     }
+    let reduce = args.reduce != Reduce::None;
     let opts = explicit::Options {
         check_deadlock: check_deadlocks,
         max_states: if args.max_states == 10_000 {
@@ -1965,6 +2002,8 @@ fn run_explicit(
         } else {
             args.max_states
         },
+        reduce,
+        audit: args.reduce == Reduce::Audit,
     };
     println!(
         "checking by explicit-state search: {}{}{}",
@@ -1990,6 +2029,25 @@ fn run_explicit(
         stats.depth,
         started.elapsed().as_secs_f64()
     );
+    if stats.invariant_memo_hits > 0 {
+        println!(
+            "  the state invariants: {} evaluation(s) on fresh states, {} kept from an \
+             earlier state with the same values of what an invariant reads",
+            stats.invariant_evaluations, stats.invariant_memo_hits
+        );
+    }
+    if reduce {
+        if let Some(why) = &stats.not_reduced {
+            eprintln!("note: --reduce does not apply: {why}");
+        } else {
+            println!(
+                "  ample-set reduction: {} state(s) expanded through an ample set, {} \
+                 enabled action(s) left to another state, in {} pass(es) ({} actions \
+                 from {} leaves)",
+                stats.reduced, stats.postponed, stats.replays, stats.actions, stats.leaves
+            );
+        }
+    }
     let vars = prepared.variables().to_vec();
     let source = args.spec.display().to_string();
     let write = |trace: &nixie_tla_check::trace::Trace, violated: Vec<String>, loop_start| {
@@ -2021,10 +2079,18 @@ fn run_explicit(
     match verdict {
         Verdict::NoError { proved } => {
             if proved.is_empty() {
-                println!(
-                    "The outcome is: NoError (all {} reachable state(s) explored)",
-                    stats.states
-                );
+                if reduce && stats.not_reduced.is_none() {
+                    println!(
+                        "The outcome is: NoError ({} state(s) explored under ample-set \
+                         reduction)",
+                        stats.states
+                    );
+                } else {
+                    println!(
+                        "The outcome is: NoError (all {} reachable state(s) explored)",
+                        stats.states
+                    );
+                }
             } else {
                 println!(
                     "The outcome is: NoError (all {} reachable state(s) explored; PROVED: {})",

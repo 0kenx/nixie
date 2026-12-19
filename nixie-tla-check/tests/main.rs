@@ -72,6 +72,8 @@ mod ranges;
 mod ranking;
 #[path = "recursive_functions.rs"]
 mod recursive_functions;
+#[path = "reduce.rs"]
+mod reduce;
 #[path = "sequences.rs"]
 mod sequences;
 #[path = "skolem.rs"]

@@ -58,6 +58,9 @@ pub(crate) struct Gen {
     trail: Vec<String>,
     /// Whether a (shared, immutable) node mentions `'` anywhere below it.
     primes: HashMap<*const Kera, bool>,
+    /// Whether the walk stops at the first branch instead of taking it:
+    /// enabledness only, no successor built. Set by [`Gen::enabled`].
+    probe: bool,
 }
 
 /// One pending piece of the conjunction: a term, and the binders that were
@@ -73,7 +76,41 @@ impl Gen {
             nesting: 0,
             trail: Vec::new(),
             primes: HashMap::new(),
+            probe: false,
         }
+    }
+
+    /// Whether the action allows a successor from `env`, without building
+    /// one.
+    ///
+    /// The walk is the enumeration's own, conjunct by conjunct and
+    /// assignment by assignment, and it stops where the enumeration would
+    /// branch: every conjunct before that point held, so a successor may
+    /// exist (`Some(true)`, which the enumeration then settles). A guard
+    /// that is false, or a choice with no member, ends the walk with
+    /// nothing reached: `Some(false)`, and no successor exists.
+    ///
+    /// `Err` is the enumeration's own refusal – a guard reading a variable
+    /// the action has not assigned, a domain that is not a set – and the
+    /// caller decides by enumerating, which raises it again.
+    ///
+    /// # Errors
+    ///
+    /// [`Stuck`] for every reason [`Self::enumerate`] returns it.
+    pub(crate) fn enabled(
+        &mut self,
+        action: &KeraRef,
+        env: &mut HashMap<String, Value>,
+    ) -> Result<Option<bool>, Stuck> {
+        self.probe = true;
+        let out = self.enumerate(Mode::Action, action, env, &mut |_| false);
+        self.probe = false;
+        Ok(match out {
+            // The walk reached its end and asked for the successor: enabled.
+            Ok(false) => Some(true),
+            Ok(true) => Some(false),
+            Err(e) => return Err(e),
+        })
     }
 
     /// Whether `t` mentions `'`: cached per node, the terms being shared
@@ -179,7 +216,12 @@ impl Gen {
         // a loop; the first that branches or assigns recurses.
         loop {
             let Some(t) = todo.pop() else {
-                // Every conjunct held: a successor, if it is complete.
+                // Every conjunct held. A probe reports the action enabled
+                // and asks nothing of the assignment.
+                if self.probe {
+                    return Ok(emit(next));
+                }
+                // A successor, if it is complete.
                 if let Some(missing) = self.unassigned(mode, env, next) {
                     return Err(Stuck(format!(
                         "the action does not determine `{missing}`{}: every variable must \
@@ -220,6 +262,9 @@ impl Gen {
                             Some(false) => return Ok(true),
                             None => {}
                         }
+                    }
+                    if self.probe {
+                        return Ok(emit(next));
                     }
                     for x in xs {
                         let mut branch = todo.clone();
@@ -263,6 +308,15 @@ impl Gen {
                             )));
                         }
                     };
+                    if self.probe {
+                        // A choice with no member has no successor; one with
+                        // a member may.
+                        return if members.is_empty() {
+                            Ok(true)
+                        } else {
+                            Ok(emit(next))
+                        };
+                    }
                     for m in members {
                         let mut branch = todo.clone();
                         branch.push(Rc::clone(body));
@@ -293,6 +347,9 @@ impl Gen {
                     // branches, each under its condition – `(c /\ a) \/ (~c
                     // /\ b)`, which is what `IF` means at action level.
                     None => {
+                        if self.probe {
+                            return Ok(emit(next));
+                        }
                         let left = Kera::And(vec![Rc::clone(c), Rc::clone(a)]).rc();
                         let right =
                             Kera::And(vec![Kera::Not(Rc::clone(c)).rc(), Rc::clone(b)]).rc();
@@ -331,6 +388,13 @@ impl Gen {
                             )));
                         }
                     };
+                    if self.probe {
+                        return if members.is_empty() {
+                            Ok(true)
+                        } else {
+                            Ok(emit(next))
+                        };
+                    }
                     for m in members {
                         let saved = self.snapshot(mode, env, next);
                         self.set(mode, &name, m, env, next);

@@ -29,6 +29,26 @@
 //! budget's end is `Unknown`, never a verdict, and an action that does not
 //! determine its successor is refused by name, as TLC refuses it.
 //!
+//! # Reduction
+//!
+//! Under [`Options::reduce`], a state is expanded through an **ample set**
+//! when one qualifies: the enabled actions of one process, or one of them,
+//! each invisible to the checked predicates – writing no variable they
+//! read – and independent of every other enabled action. Otherwise the
+//! state is expanded whole. Every ample set inside the enabled actions, its
+//! actions invisible and independent of the rest, and **every cycle of the
+//! reduced graph holding a state expanded whole**: together these preserve
+//! every invariant violation and every deadlock of the full graph. A
+//! breadth-first search cannot see its cycles while it runs, so it runs on
+//! the first conditions alone and the finished graph is read: the states
+//! that close a cycle are forced whole and the search is replayed, until
+//! the cycle condition holds. A counterexample is a shortest path of the
+//! reduced graph. An action invariant, a `[][A]_v` conjunct or a property
+//! the graph decides turns the reduction off for the run. An invariant that
+//! reads what every action writes leaves nothing to reduce by, and the run
+//! says so. [`Options::audit`] checks what each reduction rests on, by
+//! brute force, on every state it reduces.
+//!
 //! # What it does not do (yet)
 //!
 //! The values are `nixie_tla::Value`s – trees, cloned freely – and the
@@ -36,23 +56,31 @@
 //! `CHOOSE` is the evaluator's: the least satisfying member in `Value`'s
 //! order, which is one legitimate fixed choice and not necessarily TLC's.
 
+pub(crate) mod actions;
 pub(crate) mod successors;
 
 use crate::bmc::prove::{Collapsed, Constants, Envs, Facts, Graph, States, Stop};
 use crate::bmc::{InvariantKind, SetupError, SpecRoles};
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
+use actions::{Action, Actions};
 use nixie_tla::{Evaluator, Kera, KeraRef, Lowerer, Temporal, Value};
 use nixie_tla_syntax::{LoadedSpec, Module, TlcConfig, UnitKind};
 use rustc_hash::FxHashMap;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use successors::Assignment;
 use successors::{Gen, Mode};
 
 /// A specification lowered for the explicit-state engine.
 pub struct Spec {
     /// The state variables, sorted: the order a state's values are kept in.
     vars: Vec<String>,
+    /// For each state invariant, the positions in `vars` of the variables
+    /// it reads: the projection of a state its truth depends on, by which
+    /// its evaluations are kept. `None` for an invariant the analysis
+    /// cannot read in full.
+    invariant_reads: Vec<Option<Vec<usize>>>,
     var_set: Rc<HashSet<String>>,
     init: KeraRef,
     next: KeraRef,
@@ -121,6 +149,18 @@ pub struct Options {
     /// The most distinct states to explore; past it the answer is
     /// `Unknown`.
     pub max_states: usize,
+    /// Expand a state through an ample set when one qualifies (the module's
+    /// _Reduction_): for the invariants and the deadlocks of a run.
+    pub reduce: bool,
+    /// With `reduce`: check, at every reduced state, that the actions taken
+    /// commute with the ones postponed and disable none of them, and, at
+    /// every state, that the actions' successors are `Next`'s. A failed
+    /// check is `Unknown`, never a verdict.
+    pub audit: bool,
+    /// For a test of the audit: two actions to call independent whatever
+    /// their footprints say.
+    #[cfg(test)]
+    pub(crate) pretend_independent: Option<(usize, usize)>,
 }
 
 impl Default for Options {
@@ -128,6 +168,10 @@ impl Default for Options {
         Self {
             check_deadlock: true,
             max_states: 50_000_000,
+            reduce: false,
+            audit: false,
+            #[cfg(test)]
+            pretend_independent: None,
         }
     }
 }
@@ -142,7 +186,31 @@ pub struct Stats {
     /// The depth of the breadth-first search: the longest shortest path,
     /// counting the initial states as depth 1, as TLC counts it.
     pub depth: usize,
+    /// The states expanded through an ample set rather than whole.
+    pub reduced: usize,
+    /// The enabled actions those expansions left for another state, summed.
+    pub postponed: usize,
+    /// The passes of the reduced search: one more each time the cycle
+    /// condition forced states whole.
+    pub replays: usize,
+    /// How many times a state invariant was evaluated on a fresh state.
+    pub invariant_evaluations: usize,
+    /// How many fresh states a state invariant was not evaluated on, its
+    /// truth being kept from a state with the same values of the variables
+    /// it reads.
+    pub invariant_memo_hits: usize,
+    /// The actions of `Next` the reduction works on; 0 when the search is
+    /// not reduced.
+    pub actions: usize,
+    /// The leaves those actions come from; 0 when the search is not reduced.
+    pub leaves: usize,
+    /// Why a reduction that was asked for did not apply, when it did not.
+    pub not_reduced: Option<String>,
 }
+
+/// The most replays the cycle condition may ask for before the search is
+/// given up for the unreduced one.
+const MAX_REPLAYS: usize = 32;
 
 /// The answer.
 #[derive(Debug)]
@@ -370,8 +438,23 @@ impl Spec {
         let mut vars = crate::bmc::all_state_variables(spec);
         vars.sort();
         let var_set = Rc::new(vars.iter().cloned().collect::<HashSet<_>>());
+        // What each state invariant reads, to keep its evaluations by it.
+        let invariant_reads: Vec<Option<Vec<usize>>> = invs
+            .iter()
+            .map(|(_, body)| actions::reads_of(body, &var_set, &recursive))
+            .map(|read| {
+                read.map(|names| {
+                    vars.iter()
+                        .enumerate()
+                        .filter(|(_, v)| names.contains(*v))
+                        .map(|(i, _)| i)
+                        .collect()
+                })
+            })
+            .collect();
         Ok(Self {
             vars,
+            invariant_reads,
             var_set,
             init,
             next,
@@ -443,8 +526,12 @@ struct Explored {
     index: FxHashMap<Rc<[u32]>, u32>,
     /// The state each was first reached from; `u32::MAX` for an initial one.
     parent: Vec<u32>,
+    /// Whether each state was expanded through all it enables, rather than
+    /// through an ample set. What the reduction's cycle condition reads.
+    whole: Vec<bool>,
     initial: Vec<u32>,
-    /// Successors, kept only when a temporal property needs the graph.
+    /// The edges to the successors a state was expanded through, kept when a
+    /// temporal property needs the graph or the reduction checks its cycles.
     out: Option<Vec<Vec<u32>>>,
 }
 
@@ -558,24 +645,84 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
     // never fails is proved outright: every step of every behaviour is an
     // edge of the graph or a stutter.
     let fair = !spec.fairness.is_empty();
-    let mut failed = vec![false; spec.properties.len()];
     let want_graph = spec
         .split
         .iter()
         .any(|sp| sp.rest.is_some() || (fair && !(sp.states.is_empty() && sp.steps.is_empty())));
-    let mut ex = Explored {
-        tables: vars.iter().map(|_| Table::default()).collect(),
-        rows: Vec::new(),
-        index: FxHashMap::default(),
-        parent: Vec::new(),
-        initial: Vec::new(),
-        out: want_graph.then(Vec::new),
+    // ======== reduction ========
+    // The action table is built when reduction is asked for. Reduction is
+    // for state invariants and deadlocks: a step property, a property the
+    // graph decides, or a table with no independent pair leaves the search
+    // whole, and the run says which.
+    let built = opts
+        .reduce
+        .then(|| Actions::build(&spec.next, &spec.init, &spec.var_set, &spec.recursive))
+        .flatten();
+    let step_property =
+        !spec.action_invariants.is_empty() || spec.split.iter().any(|sp| !sp.steps.is_empty());
+    let mut built = built;
+    if let Some(t) = built.as_mut() {
+        // The state predicates the search checks: what an action in a
+        // proper ample set may not change.
+        let predicates: Vec<KeraRef> = spec
+            .invariants
+            .iter()
+            .map(|(_, p)| Rc::clone(p))
+            .chain(spec.split.iter().flat_map(|sp| sp.states.iter().cloned()))
+            .collect();
+        t.under(&predicates, &spec.var_set);
+    }
+    #[cfg(test)]
+    if let (Some(t), Some((i, j))) = (built.as_mut(), opts.pretend_independent) {
+        t.pretend_independent(i, j);
+    }
+    let mut table = match &built {
+        Some(t) if t.reducible() && !step_property && !want_graph => Some(t),
+        _ => None,
     };
+    if opts.reduce {
+        stats.not_reduced = match (&built, &table) {
+            (_, Some(_)) => None,
+            (None, _) => Some(
+                "`Next` leaves no action table: a bound set that reads the state, or a shape \
+                 the split does not read"
+                    .to_string(),
+            ),
+            (Some(t), None) if t.len() == 1 => Some(
+                "`Next` is one action for the search: a binder's set does not evaluate \
+                     without a state and has no frame"
+                    .to_string(),
+            ),
+            (Some(t), None) if !t.reducible() && t.len() > 1 => Some(
+                "no action of `Next` is both independent of another and invisible to the \
+                 checked predicates (an invariant that reads what every action writes leaves \
+                 nothing to reduce by)"
+                    .to_string(),
+            ),
+            (Some(_), None) if step_property => Some(
+                "a step property is checked: an action invariant or a `[][A]_v` conjunct"
+                    .to_string(),
+            ),
+            (Some(_), None) => {
+                Some("a temporal property is decided on the full state graph".to_string())
+            }
+        };
+        if let Some(t) = &table {
+            stats.actions = t.len();
+            stats.leaves = t.leaves();
+        }
+    }
 
+    // The states the cycle condition forced whole, by their row: kept across
+    // the replays, each of which re-runs the search with them whole.
+    let mut forced: HashSet<Rc<[u32]>> = HashSet::new();
+    let mut fallback = false;
     // A new state: interned, constrained, checked.
     let admit = |ex: &mut Explored,
                  ev: &mut Evaluator,
                  failed: &mut [bool],
+                 memo: &mut [FxHashMap<Vec<u32>, bool>],
+                 stats: &mut Stats,
                  succ: &mut Gen,
                  a: &HashMap<String, Value>,
                  parent: u32|
@@ -602,13 +749,37 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
             ));
         }
         ex.index.insert(Rc::clone(&row), i);
-        ex.rows.push(row);
+        ex.rows.push(Rc::clone(&row));
         ex.parent.push(parent);
+        ex.whole.push(false);
         if let Some(out) = ex.out.as_mut() {
             out.push(Vec::new());
         }
-        for (name, inv) in &spec.invariants {
-            if !holds(ev, inv, &mut env, None, &spec.var_set, &format!("`{name}`"))? {
+        for (k, ((name, inv), kept)) in spec.invariants.iter().zip(memo.iter_mut()).enumerate() {
+            // The projection of the state onto what the invariant reads, as
+            // the interned values' indices. A read set the analysis could
+            // not name keeps nothing.
+            let key = spec.invariant_reads[k]
+                .as_ref()
+                .map(|pos| pos.iter().map(|&p| row[p]).collect::<Vec<u32>>());
+            if let Some(hit) = key.as_deref().and_then(|key| kept.get(key).copied()) {
+                stats.invariant_memo_hits += 1;
+                if !hit {
+                    return Ok(Admit::Violation(Verdict::Invariant {
+                        name: name.clone(),
+                        trace: Trace {
+                            states: ex.path(vars, i),
+                        },
+                    }));
+                }
+                continue;
+            }
+            stats.invariant_evaluations += 1;
+            let holds_now = holds(ev, inv, &mut env, None, &spec.var_set, &format!("`{name}`"))?;
+            if let Some(key) = key {
+                kept.insert(key, holds_now);
+            }
+            if !holds_now {
                 return Ok(Admit::Violation(Verdict::Invariant {
                     name: name.clone(),
                     trace: Trace {
@@ -645,137 +816,234 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
         })
         .map_err(|s| format!("`Init`: {}", s.0))?;
     }
-    let mut frontier: Vec<u32> = Vec::new();
-    for a in &inits {
-        stats.generated += 1;
-        match admit(&mut ex, &mut ev, &mut failed, &mut succ, a, u32::MAX)? {
-            Admit::Fresh(i) => {
-                ex.initial.push(i);
-                frontier.push(i);
-            }
-            Admit::Known(_) | Admit::Excluded => {}
-            Admit::Violation(v) => {
-                stats.states = ex.rows.len();
-                stats.depth = 1;
-                return Ok(v);
+
+    // ======== the search, replayed until the cycle condition holds ========
+    // A state is expanded through an ample set on independence alone. When
+    // the breadth-first search is done, the reduced graph is read: a cycle
+    // of it holds a state expanded whole, or the states that close a cycle
+    // are forced whole and the search is replayed. What each replay keeps is
+    // the forced set; everything else is built again.
+    let (ex, failed) = 'search: loop {
+        stats.replays += 1;
+        // The evaluations of the state invariants, by the projection of the
+        // state onto what each reads: an invariant's truth on a state
+        // depends on those variables alone, and two fresh states agreeing on
+        // them get one evaluation. The keys are the interned values'
+        // indices, which the row of the state already holds; they are
+        // interned anew by every replay.
+        let mut memo: Vec<FxHashMap<Vec<u32>, bool>> = spec
+            .invariants
+            .iter()
+            .map(|_| FxHashMap::default())
+            .collect();
+        stats.states = 0;
+        stats.generated = 0;
+        stats.depth = 0;
+        stats.reduced = 0;
+        stats.postponed = 0;
+        let mut failed = vec![false; spec.properties.len()];
+        let mut ex = Explored {
+            tables: vars.iter().map(|_| Table::default()).collect(),
+            rows: Vec::new(),
+            index: FxHashMap::default(),
+            parent: Vec::new(),
+            whole: Vec::new(),
+            initial: Vec::new(),
+            out: (want_graph || table.is_some()).then(Vec::new),
+        };
+        let mut frontier: Vec<u32> = Vec::new();
+        for a in &inits {
+            stats.generated += 1;
+            match admit(
+                &mut ex,
+                &mut ev,
+                &mut failed,
+                &mut memo,
+                stats,
+                &mut succ,
+                a,
+                u32::MAX,
+            )? {
+                Admit::Fresh(i) => {
+                    ex.initial.push(i);
+                    frontier.push(i);
+                }
+                Admit::Known(_) | Admit::Excluded => {}
+                Admit::Violation(v) => {
+                    stats.states = ex.rows.len();
+                    stats.depth = 1;
+                    return Ok(v);
+                }
             }
         }
-    }
-    if !frontier.is_empty() {
-        stats.depth = 1;
-    }
+        if !frontier.is_empty() {
+            stats.depth = 1;
+        }
 
-    // ======== breadth first ========
-    while !frontier.is_empty() {
-        let mut deeper: Vec<u32> = Vec::new();
-        for &s in &frontier {
-            let mut env = ex.env(vars, s);
-            let mut succs: Vec<HashMap<String, Value>> = Vec::new();
-            succ.enumerate(Mode::Action, &spec.next, &mut env, &mut |a| {
-                succs.push(a.clone());
-                true
-            })
-            .map_err(|st| format!("`Next`, from a state at depth {}: {}", stats.depth, st.0))?;
-            if succs.is_empty() && opts.check_deadlock {
-                stats.states = ex.rows.len();
-                return Ok(Verdict::Deadlock {
-                    trace: Trace {
-                        states: ex.path(vars, s),
-                    },
-                });
-            }
-            // The action constraints and invariants below read state `s`.
-            ev_step.forget_calls();
-            let mut seen_here: HashSet<u32> = HashSet::new();
-            for a in &mut succs {
-                stats.generated += 1;
-                let mut keep = true;
-                for c in &spec.action_constraints {
-                    if !holds(
-                        &mut ev_step,
-                        c,
-                        &mut env,
-                        Some(a),
-                        &spec.var_set,
-                        "an ACTION_CONSTRAINT",
-                    )? {
-                        keep = false;
-                        break;
+        // ======== breadth first ========
+        while !frontier.is_empty() {
+            let mut deeper: Vec<u32> = Vec::new();
+            for &s in &frontier {
+                let mut env = ex.env(vars, s);
+                // A state the cycle condition forced whole is expanded whole,
+                // like one of a search that does not reduce.
+                let forced_here = forced.contains(&ex.rows[s as usize]);
+                let (mut succs, reduced) = match table {
+                    Some(acts) if !forced_here => {
+                        successors(s, vars, acts, &spec.next, &mut env, &mut succ, opts.audit)?
                     }
-                }
-                if !keep {
-                    continue;
-                }
-                for (name, inv) in &spec.action_invariants {
-                    if !holds(
-                        &mut ev_step,
-                        inv,
-                        &mut env,
-                        Some(a),
-                        &spec.var_set,
-                        &format!("`{name}`"),
-                    )? {
-                        let mut states = ex.path(vars, s);
-                        states.push(a.clone());
-                        stats.states = ex.rows.len();
-                        return Ok(Verdict::ActionInvariant {
-                            name: name.clone(),
-                            trace: Trace { states },
-                        });
-                    }
-                }
-                let (t, fresh) = match admit(&mut ex, &mut ev, &mut failed, &mut succ, a, s)? {
-                    Admit::Fresh(t) => (t, true),
-                    Admit::Known(t) => (t, false),
-                    Admit::Excluded => continue,
-                    Admit::Violation(v) => {
-                        stats.states = ex.rows.len();
-                        return Ok(v);
+                    _ => {
+                        ex.whole[s as usize] = true;
+                        let mut succs: Vec<HashMap<String, Value>> = Vec::new();
+                        succ.enumerate(Mode::Action, &spec.next, &mut env, &mut |a| {
+                            succs.push(a.clone());
+                            true
+                        })
+                        .map_err(|st| {
+                            format!("`Next`, from a state at depth {}: {}", stats.depth, st.0)
+                        })?;
+                        (succs, None)
                     }
                 };
-                // The properties' `[A]_v` on this step: an edge of the graph,
-                // its target in the model.
-                for (k, ((name, prop), sp)) in spec.properties.iter().zip(&spec.split).enumerate() {
-                    if failed[k] {
-                        continue;
-                    }
-                    for p in &sp.steps {
+                if let Some(r) = &reduced {
+                    stats.reduced += 1;
+                    stats.postponed += r.postponed.len();
+                }
+                if succs.is_empty() && opts.check_deadlock {
+                    stats.states = ex.rows.len();
+                    return Ok(Verdict::Deadlock {
+                        trace: Trace {
+                            states: ex.path(vars, s),
+                        },
+                    });
+                }
+                // The action constraints and invariants below read state `s`.
+                ev_step.forget_calls();
+                let mut seen_here: HashSet<u32> = HashSet::new();
+                for a in &mut succs {
+                    stats.generated += 1;
+                    let mut keep = true;
+                    for c in &spec.action_constraints {
                         if !holds(
                             &mut ev_step,
-                            p,
+                            c,
+                            &mut env,
+                            Some(a),
+                            &spec.var_set,
+                            "an ACTION_CONSTRAINT",
+                        )? {
+                            keep = false;
+                            break;
+                        }
+                    }
+                    if !keep {
+                        continue;
+                    }
+                    for (name, inv) in &spec.action_invariants {
+                        if !holds(
+                            &mut ev_step,
+                            inv,
                             &mut env,
                             Some(a),
                             &spec.var_set,
                             &format!("`{name}`"),
                         )? {
-                            if fair {
-                                failed[k] = true;
-                                break;
-                            }
                             let mut states = ex.path(vars, s);
-                            states.push(ex.env(vars, t));
+                            states.push(a.clone());
                             stats.states = ex.rows.len();
-                            return stuttered(spec, name, prop, states, &mut succ);
+                            return Ok(Verdict::ActionInvariant {
+                                name: name.clone(),
+                                trace: Trace { states },
+                            });
                         }
                     }
-                }
-                if fresh {
-                    deeper.push(t);
-                }
-                if let Some(out) = ex.out.as_mut()
-                    && seen_here.insert(t)
-                {
-                    out[s as usize].push(t);
+                    let (t, fresh) = match admit(
+                        &mut ex,
+                        &mut ev,
+                        &mut failed,
+                        &mut memo,
+                        stats,
+                        &mut succ,
+                        a,
+                        s,
+                    )? {
+                        Admit::Fresh(t) => (t, true),
+                        Admit::Known(t) => (t, false),
+                        Admit::Excluded => continue,
+                        Admit::Violation(v) => {
+                            stats.states = ex.rows.len();
+                            return Ok(v);
+                        }
+                    };
+                    // The properties' `[A]_v` on this step: an edge of the graph,
+                    // its target in the model.
+                    for (k, ((name, prop), sp)) in
+                        spec.properties.iter().zip(&spec.split).enumerate()
+                    {
+                        if failed[k] {
+                            continue;
+                        }
+                        for p in &sp.steps {
+                            if !holds(
+                                &mut ev_step,
+                                p,
+                                &mut env,
+                                Some(a),
+                                &spec.var_set,
+                                &format!("`{name}`"),
+                            )? {
+                                if fair {
+                                    failed[k] = true;
+                                    break;
+                                }
+                                let mut states = ex.path(vars, s);
+                                states.push(ex.env(vars, t));
+                                stats.states = ex.rows.len();
+                                return stuttered(spec, name, prop, states, &mut succ);
+                            }
+                        }
+                    }
+                    if fresh {
+                        deeper.push(t);
+                    }
+                    if let Some(out) = ex.out.as_mut()
+                        && seen_here.insert(t)
+                    {
+                        out[s as usize].push(t);
+                    }
                 }
             }
+            if !deeper.is_empty() {
+                stats.depth += 1;
+            }
+            frontier = deeper;
         }
-        if !deeper.is_empty() {
-            stats.depth += 1;
-        }
-        frontier = deeper;
-    }
-    stats.states = ex.rows.len();
 
+        // ======== the cycle condition ========
+        // Every cycle of a depth-first forest holds a back edge, so the
+        // graph is sound once every back edge leaves a state expanded whole.
+        // The sources that do not are forced, and the search is replayed; a
+        // replay past the budget is abandoned for the unreduced search.
+        if table.is_some() {
+            let shut = cycle_closures(&ex);
+            if !shut.is_empty() {
+                if stats.replays <= MAX_REPLAYS {
+                    forced.extend(shut);
+                    continue 'search;
+                }
+                table = None;
+                fallback = true;
+                continue 'search;
+            }
+        }
+        stats.states = ex.rows.len();
+        break (ex, failed);
+    };
+    if fallback {
+        stats.not_reduced = Some(format!(
+            "the cycle condition still closed cycles after {MAX_REPLAYS} replays"
+        ));
+    }
     // ======== the temporal properties, on the full graph ========
     let mut proved = Vec::new();
     if want_graph {
@@ -823,6 +1091,338 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
         proved = spec.properties.iter().map(|(n, _)| n.clone()).collect();
     }
     Ok(Verdict::NoError { proved })
+}
+
+/// A state's successors taken through an ample set: the actions whose
+/// successors were taken, and the other enabled actions, left to another
+/// state.
+struct Reduced {
+    /// The actions whose successors were taken, each with a successor.
+    ample: Vec<usize>,
+    /// The other enabled actions.
+    postponed: Vec<usize>,
+}
+
+/// An action's binder values, entered where the enumeration reads them.
+fn bind(env: &mut HashMap<String, Value>, act: &Action) {
+    for (n, v) in act.binding() {
+        env.insert(n.0.clone(), v.clone());
+    }
+}
+
+fn unbind(env: &mut HashMap<String, Value>, act: &Action) {
+    for (n, _) in act.binding() {
+        env.remove(n.as_str());
+    }
+}
+
+/// Whether the action has a successor from `env`: by the probe where it
+/// answers, by enumeration where it does not.
+fn enabled_from(
+    succ: &mut Gen,
+    act: &Action,
+    env: &mut HashMap<String, Value>,
+) -> Result<bool, String> {
+    bind(env, act);
+    let mut on = succ.enabled(act.term(), env).ok().flatten();
+    if on.is_none() {
+        let mut found = false;
+        let out = succ.enumerate(Mode::Action, act.term(), env, &mut |_| {
+            found = true;
+            false
+        });
+        if out.is_ok() {
+            on = Some(found);
+        }
+    }
+    unbind(env, act);
+    on.ok_or_else(|| format!("`{}`: the action cannot be enumerated", act.describe()))
+}
+
+/// The action's successors from `env`.
+fn successors_from(
+    succ: &mut Gen,
+    act: &Action,
+    env: &mut HashMap<String, Value>,
+) -> Result<Vec<Assignment>, String> {
+    bind(env, act);
+    let mut out: Vec<Assignment> = Vec::new();
+    let r = succ.enumerate(Mode::Action, act.term(), env, &mut |a| {
+        out.push(a.clone());
+        true
+    });
+    unbind(env, act);
+    r.map_err(|st| format!("`{}`: {}", act.describe(), st.0))?;
+    Ok(out)
+}
+
+/// The ample sets to try at a state, in order: the process of each enabled
+/// action in turn, then the action alone. A process's actions are taken
+/// together when every one of them is independent of the rest; an action
+/// alone when only it is.
+fn candidates(enabled: &[usize], acts: &Actions) -> Vec<Vec<usize>> {
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    for &first in enabled {
+        let group: Vec<usize> = enabled
+            .iter()
+            .copied()
+            .filter(|&j| acts.same_group(first, j))
+            .collect();
+        if !out.contains(&group) {
+            out.push(group);
+        }
+        let single = vec![first];
+        if !out.contains(&single) {
+            out.push(single);
+        }
+    }
+    out
+}
+
+/// A state's values in `vars` order, to compare two assignments.
+fn canon(vars: &[String], a: &Assignment) -> Vec<Value> {
+    vars.iter().filter_map(|v| a.get(v).cloned()).collect()
+}
+
+/// One state's successors by the action table: through an ample set when one
+/// qualifies, else every enabled action's.
+///
+/// An ample set qualifies when each of its actions is invisible to the
+/// checked predicates, independent of every other enabled action, and at
+/// least one of them has a successor. Invisible, because a postponed action
+/// commuted past the ones taken reaches their image of its own successor,
+/// and only an action changing nothing a predicate reads keeps the image's
+/// standing with it. Independent, so that it can be commuted at all. Taken
+/// in the end is the cycle condition, which the breadth-first search cannot
+/// check while it runs and reads when it is done ([`cycle_closures`]).
+///
+/// What is enabled is decided without building a successor where the probe
+/// answers ([`Gen::enabled`]). An action the probe calls enabled but that
+/// has no successor is left out of the ample set, and an ample set left
+/// empty does not qualify: an ample set is inside the enabled actions, or a
+/// deadlock is reported where there is none.
+fn successors(
+    s: u32,
+    vars: &[String],
+    acts: &Actions,
+    next: &KeraRef,
+    env: &mut HashMap<String, Value>,
+    succ: &mut Gen,
+    audit: bool,
+) -> Result<(Vec<Assignment>, Option<Reduced>), String> {
+    // The split rests on the frames of the variables a binder ranged over
+    // by frame: the state's value of each must be inside its frame, or an
+    // instance the binder would have allowed is missing.
+    for (v, universe) in acts.framed() {
+        if let Some(Value::Set(members)) = env.get(v)
+            && let Some(missing) = members.iter().find(|m| !universe.contains(*m))
+        {
+            return Err(format!(
+                "the split of `Next` rests on the frame of `{v}`, which does not hold \
+                 `{missing}` in a state ({s})"
+            ));
+        }
+    }
+    // ======== what is enabled ========
+    let mut enabled: Vec<usize> = Vec::new();
+    for i in 0..acts.len() {
+        if enabled_from(succ, acts.get(i), env)? {
+            enabled.push(i);
+        }
+    }
+    let whole = if audit {
+        // `Next` as the whole search enumerates it, for the audit.
+        let mut whole: Vec<Assignment> = Vec::new();
+        succ.enumerate(Mode::Action, next, env, &mut |a| {
+            whole.push(a.clone());
+            true
+        })
+        .map_err(|st| format!("`Next`: {}", st.0))?;
+        Some(whole)
+    } else {
+        None
+    };
+    // ======== the successors generated along the way ========
+    let mut cache: Vec<Option<Vec<Assignment>>> = vec![None; acts.len()];
+    let mut generate = |ids: &[usize],
+                        cache: &mut Vec<Option<Vec<Assignment>>>|
+     -> Result<Vec<Assignment>, String> {
+        let mut out: Vec<Assignment> = Vec::new();
+        for &i in ids {
+            if let Some(c) = &cache[i] {
+                out.extend(c.iter().cloned());
+                continue;
+            }
+            let mine = successors_from(succ, acts.get(i), env)?;
+            out.extend(mine.iter().cloned());
+            cache[i] = Some(mine);
+        }
+        Ok(out)
+    };
+    let mut taken: Option<(Vec<usize>, Vec<Assignment>)> = None;
+    for cand in candidates(&enabled, acts) {
+        // A candidate covering everything enabled is no reduction.
+        if cand.len() == enabled.len() {
+            continue;
+        }
+        let rest: Vec<usize> = enabled
+            .iter()
+            .copied()
+            .filter(|i| !cand.contains(i))
+            .collect();
+        // A proper ample set changes nothing the checked predicates read:
+        // its actions are invisible to them, and independent of the rest.
+        if !cand
+            .iter()
+            .all(|&i| !acts.visible(i) && rest.iter().all(|&j| acts.independent(i, j)))
+        {
+            continue;
+        }
+        let generated = generate(&cand, &mut cache)?;
+        // Only the actions with a successor are in the ample set.
+        let live: Vec<usize> = cand
+            .iter()
+            .copied()
+            .filter(|&i| cache[i].as_ref().is_some_and(|c| !c.is_empty()))
+            .collect();
+        if !live.is_empty() {
+            taken = Some((live, generated));
+            break;
+        }
+    }
+    let out = match taken {
+        Some((ample, generated)) => {
+            let postponed: Vec<usize> = enabled
+                .iter()
+                .copied()
+                .filter(|i| !ample.contains(i))
+                .collect();
+            (generated, Some(Reduced { ample, postponed }))
+        }
+        None => (generate(&enabled, &mut cache)?, None),
+    };
+    // ======== the audit: what the reduction rests on ========
+    if let Some(whole) = whole {
+        let all = generate(&(0..acts.len()).collect::<Vec<_>>(), &mut cache)?;
+        let split = |a: &[Assignment]| -> HashSet<Vec<Value>> {
+            a.iter().map(|s| canon(vars, s)).collect()
+        };
+        if split(&all) != split(&whole) {
+            return Err(format!(
+                "the audit failed from state {s}: the actions' successors are not `Next`'s \
+                 ({} against {})",
+                all.len(),
+                whole.len()
+            ));
+        }
+        if let Some(r) = &out.1 {
+            audit_reduction(s, vars, succ, acts, r, &cache)?;
+        }
+    }
+    Ok(out)
+}
+
+/// The states of the reduced graph that close a cycle and were not expanded
+/// whole, as their rows: every source of a back edge of a depth-first forest
+/// of the graph that an ample set expanded. Every cycle holds a back edge,
+/// so once each of these is expanded whole no cycle is without such a state.
+///
+/// A state an ample set expanded whose successors were all left out by a
+/// `CONSTRAINT` has no edges and closes nothing.
+fn cycle_closures(ex: &Explored) -> Vec<Rc<[u32]>> {
+    let Some(out) = &ex.out else {
+        return Vec::new();
+    };
+    // 0: unseen, 1: on the depth-first stack, 2: done.
+    let mut color = vec![0u8; ex.rows.len()];
+    let mut shut: Vec<Rc<[u32]>> = Vec::new();
+    let mut seen: HashSet<usize> = HashSet::new();
+    for root in 0..ex.rows.len() {
+        if color[root] != 0 {
+            continue;
+        }
+        let mut stack: Vec<(usize, usize)> = vec![(root, 0)];
+        color[root] = 1;
+        while let Some(&mut (u, ref mut at)) = stack.last_mut() {
+            if *at < out[u].len() {
+                let v = out[u][*at] as usize;
+                *at += 1;
+                match color[v] {
+                    // A back edge, a self-loop included.
+                    1 => {
+                        if !ex.whole[u] && seen.insert(u) {
+                            shut.push(Rc::clone(&ex.rows[u]));
+                        }
+                    }
+                    0 => {
+                        color[v] = 1;
+                        stack.push((v, 0));
+                    }
+                    _ => {}
+                }
+            } else {
+                color[u] = 2;
+                stack.pop();
+            }
+        }
+    }
+    shut
+}
+
+/// Check, on the concrete successors, the two claims a reduction rests on:
+/// for every action taken and every action postponed, that they commute –
+/// each successor of the one and each successor of the other have a common
+/// successor – and that neither disables the other.
+fn audit_reduction(
+    s: u32,
+    vars: &[String],
+    succ: &mut Gen,
+    acts: &Actions,
+    r: &Reduced,
+    cache: &[Option<Vec<Assignment>>],
+) -> Result<(), String> {
+    let of = |i: usize| cache[i].clone().unwrap_or_default();
+    for &alpha in &r.ample {
+        for &beta in &r.postponed {
+            for s1 in of(alpha) {
+                if !enabled_from(succ, acts.get(beta), &mut s1.clone())? {
+                    return Err(format!(
+                        "the independence audit failed from state {s}: `{}` is disabled after \
+                         a step of `{}`",
+                        acts.get(beta).describe(),
+                        acts.get(alpha).describe()
+                    ));
+                }
+                let after: HashSet<Vec<Value>> =
+                    successors_from(succ, acts.get(beta), &mut s1.clone())?
+                        .iter()
+                        .map(|s| canon(vars, s))
+                        .collect();
+                for s2 in of(beta) {
+                    if !enabled_from(succ, acts.get(alpha), &mut s2.clone())? {
+                        return Err(format!(
+                            "the independence audit failed from state {s}: `{}` is disabled \
+                             after a step of `{}`",
+                            acts.get(alpha).describe(),
+                            acts.get(beta).describe()
+                        ));
+                    }
+                    let meets = successors_from(succ, acts.get(alpha), &mut s2.clone())?
+                        .iter()
+                        .any(|s| after.contains(&canon(vars, s)));
+                    if !meets {
+                        return Err(format!(
+                            "the independence audit failed from state {s}: a step of `{}` \
+                             and a step of `{}` have no common successor",
+                            acts.get(alpha).describe(),
+                            acts.get(beta).describe()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A property's safety conjunct fails at the end of `states` (in its last

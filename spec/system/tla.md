@@ -257,6 +257,48 @@ rather than slipping through a catch-all.
     `Unknown`, never a verdict. The counterexample to an invariant is a
     shortest one.
 
+15. **Ample-set reduction** (`--reduce[=audit]`, with `--engine=explicit`):
+    `Next` is split into its actions – each top-level disjunct, under every
+    binder around the action instantiated once per member of its bound set –
+    and each action's **footprint** is read off the shapes the enumeration
+    assigns: the cells of the state it writes and those it reads (an
+    application and a membership read one cell; a shape the analysis does
+    not recognise is the whole variable; an operator it cannot see into is
+    the whole state). A binder over a set-valued state variable is
+    instantiated over the variable's frame (§5.6) with the membership kept
+    as a guard, and the search SHALL refuse (`Unknown`) at any state whose
+    value of the variable its frame does not hold. Two actions are
+    **independent** when neither writes a cell the other reads or writes;
+    an action is **invisible** when it writes no variable a checked state
+    predicate reads. At a state, the enabled actions of one process, or one
+    of them, are an ample set when each is invisible and independent of
+    every other enabled action and one of them has a successor; the state is
+    expanded through them alone, and otherwise whole. The search runs on
+    that condition alone; the finished graph is then read, and every cycle
+    of it SHALL hold a state expanded whole – until it does, the states
+    that close a cycle are expanded whole in a replay, and past a budget of
+    replays the search is the unreduced one and the run says so. Under
+    those conditions every invariant violation and every deadlock of the
+    full graph is one of the reduced graph. A counterexample is a shortest
+    path of the reduced graph, which need not be a shortest path of the
+    specification. What is checked decides what the reduction may change: an
+    action invariant, a `[][A]_v` conjunct, a property the graph decides,
+    or no action both invisible and independent of another (an invariant
+    that reads what every action writes – a type invariant – is the usual
+    cause) turns the reduction off, and the run says why. `audit` checks at
+    every state that the actions' successors are `Next`'s and at every
+    reduced state that the actions taken commute with the ones postponed and
+    disable none of them; a failed check is `Unknown` naming the actions,
+    never a verdict. `NoError` under reduction means what it says of the
+    configuration.
+
+16. **The memo of the state invariants**: an invariant's truth on a state
+    depends on the variables it reads alone, and it SHALL be evaluated once
+    per distinct projection of a fresh state onto them and kept from that
+    evaluation otherwise. An invariant whose read set the analysis cannot
+    name is evaluated on every fresh state. The run says how many
+    evaluations were made and how many kept.
+
 ## 5. The encoding
 
 1. Sets, functions, sequences, tuples, records, the standard operators and
