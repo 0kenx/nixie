@@ -541,6 +541,12 @@ impl Spec {
     pub fn variables(&self) -> &[Name] {
         &self.vars
     }
+
+    /// The names of the state invariants the search checks.
+    #[must_use]
+    pub fn state_invariant_names(&self) -> Vec<String> {
+        self.invariants.iter().map(|(n, _)| n.clone()).collect()
+    }
 }
 
 /// Whether a term mentions `'` other than inside `ENABLED`: `ENABLED A` is
@@ -673,6 +679,24 @@ enum Admit {
 /// Run the check.
 #[must_use]
 pub fn check(spec: &Spec, opts: &Options, stats: &mut Stats) -> Verdict {
+    scoped(spec, || check_inner(spec, opts, stats)).unwrap_or_else(Verdict::Unknown)
+}
+
+/// The initial states, as the search enumerates them.
+fn initial_states(spec: &Spec, succ: &mut Gen) -> Result<Vec<Assignment>, String> {
+    let mut inits: Vec<Assignment> = Vec::new();
+    let mut env = nixie_tla::Env::default();
+    succ.enumerate(Mode::Init, &spec.init, &mut env, &mut |a| {
+        inits.push(a.clone());
+        true
+    })
+    .map_err(|st| format!("`Init`: {}", st.0))?;
+    Ok(inits)
+}
+
+/// Evaluate under a run's scopes: the recursive definitions, the ground
+/// values, and `ENABLED` answered by the enumeration.
+fn scoped<T>(spec: &Spec, f: impl FnOnce() -> T) -> T {
     let _scope = nixie_tla::RecursiveScope::enter(Rc::clone(&spec.recursive));
     // `ENABLED A`, wherever it is evaluated during the run: one successor
     // of `A` from the state, by the same enumeration `Next` gets.
@@ -688,10 +712,7 @@ pub fn check(spec: &Spec, opts: &Options, stats: &mut Stats) -> Verdict {
         .map_err(|s| format!("`ENABLED`: {}", s.0))?;
         Ok(found)
     }));
-    match check_inner(spec, opts, stats) {
-        Ok(v) => v,
-        Err(why) => Verdict::Unknown(why),
-    }
+    f()
 }
 
 fn holds(
@@ -760,38 +781,41 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
     if let (Some(t), Some((i, j))) = (built.as_mut(), opts.pretend_independent) {
         t.pretend_independent(i, j);
     }
-    let mut table = match &built {
-        Some(t) if t.reducible() && !step_property && !want_graph => Some(t),
-        _ => None,
+    // Whether the search expands through ample sets. Decided again when an
+    // invariant the solver proved leaves: what is left to check may leave
+    // room that the whole list did not.
+    let mut reducing = match &built {
+        Some(t) => t.reducible() && !step_property && !want_graph,
+        None => false,
     };
     if opts.reduce {
-        stats.not_reduced = match (&built, &table) {
-            (_, Some(_)) => None,
+        stats.not_reduced = match (&built, reducing) {
+            (_, true) => None,
             (None, _) => Some(
                 "`Next` leaves no action table: a bound set that reads the state, or a shape \
                  the split does not read"
                     .to_string(),
             ),
-            (Some(t), None) if t.len() == 1 => Some(
+            (Some(t), false) if t.len() == 1 => Some(
                 "`Next` is one action for the search: a binder's set does not evaluate \
                      without a state and has no frame"
                     .to_string(),
             ),
-            (Some(t), None) if !t.reducible() && t.len() > 1 => Some(
+            (Some(t), false) if !t.reducible() && t.len() > 1 => Some(
                 "no action of `Next` is both independent of another and invisible to the \
                  checked predicates (an invariant that reads what every action writes leaves \
                  nothing to reduce by)"
                     .to_string(),
             ),
-            (Some(_), None) if step_property => Some(
+            (Some(_), false) if step_property => Some(
                 "a step property is checked: an action invariant or a `[][A]_v` conjunct"
                     .to_string(),
             ),
-            (Some(_), None) => {
+            (Some(_), false) => {
                 Some("a temporal property is decided on the full state graph".to_string())
             }
         };
-        if let Some(t) = &table {
+        if reducing && let Some(t) = &built {
             stats.actions = t.len();
             stats.leaves = t.leaves();
         }
@@ -891,15 +915,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
     };
 
     // ======== the initial states ========
-    let mut inits: Vec<nixie_tla::Env> = Vec::new();
-    {
-        let mut env = nixie_tla::Env::default();
-        succ.enumerate(Mode::Init, &spec.init, &mut env, &mut |a| {
-            inits.push(a.clone());
-            true
-        })
-        .map_err(|s| format!("`Init`: {}", s.0))?;
-    }
+    let inits = initial_states(spec, &mut succ)?;
 
     // ======== the search, replayed until the cycle condition holds ========
     // A state is expanded through an ample set on independence alone. When
@@ -933,7 +949,7 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
             parent: Vec::new(),
             whole: Vec::new(),
             initial: Vec::new(),
-            out: (want_graph || table.is_some()).then(Vec::new),
+            out: (want_graph || reducing).then(Vec::new),
         };
         let mut frontier: Vec<u32> = Vec::new();
         for a in &inits {
@@ -972,8 +988,8 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
                 // A state the cycle condition forced whole is expanded whole,
                 // like one of a search that does not reduce.
                 let forced_here = forced.contains(&ex.rows[s as usize]);
-                let (mut succs, reduced) = match table {
-                    Some(acts) if !forced_here => {
+                let (mut succs, reduced) = match built.as_ref() {
+                    Some(acts) if reducing && !forced_here => {
                         successors(s, vars, acts, &spec.next, &mut env, &mut succ, opts.audit)?
                     }
                     _ => {
@@ -1108,14 +1124,14 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
         // graph is sound once every back edge leaves a state expanded whole.
         // The sources that do not are forced, and the search is replayed; a
         // replay past the budget is abandoned for the unreduced search.
-        if table.is_some() {
+        if reducing {
             let shut = cycle_closures(&ex);
             if !shut.is_empty() {
                 if stats.replays <= MAX_REPLAYS {
                     forced.extend(shut);
                     continue 'search;
                 }
-                table = None;
+                reducing = false;
                 fallback = true;
                 continue 'search;
             }
@@ -1126,6 +1142,15 @@ fn check_inner(spec: &Spec, opts: &Options, stats: &mut Stats) -> Result<Verdict
     if fallback {
         stats.not_reduced = Some(format!(
             "the cycle condition still closed cycles after {MAX_REPLAYS} replays"
+        ));
+    } else if reducing && stats.reduced == 0 {
+        // The ample sets qualified, and the replay undid every one: each
+        // state they expanded closed a cycle. The search is the unreduced
+        // one, and says so rather than reporting a reduction of nothing.
+        stats.not_reduced = Some(format!(
+            "every state an ample set expanded closed a cycle and was expanded \
+             whole again ({} pass(es))",
+            stats.replays
         ));
     }
     // ======== the temporal properties, on the full graph ========
@@ -1281,6 +1306,16 @@ fn canon(vars: &[Name], a: &Assignment) -> Vec<Value> {
 /// has no successor is left out of the ample set, and an ample set left
 /// empty does not qualify: an ample set is inside the enabled actions, or a
 /// deadlock is reported where there is none.
+///
+/// So is an action whose every successor is the state itself. Such a step
+/// adds nothing to the search – the state is seen – and a self-loop is a
+/// cycle with no state expanded whole on it, so the cycle condition would
+/// undo the reduction at every state that has one, and a process that can
+/// re-read what it has read has one everywhere. The ample set without its
+/// self-loops is still inside the enabled actions and invisible; it is
+/// independent of the rest when each action that stays is independent of
+/// each loop that leaves, which is checked, and failing that the loops stay
+/// and the state goes whole in the replay.
 fn successors(
     s: u32,
     vars: &[Name],
@@ -1322,6 +1357,8 @@ fn successors(
     } else {
         None
     };
+    // The state itself, to tell a step that returns to it.
+    let here = canon(vars, env);
     // ======== the successors generated along the way ========
     let mut cache: Vec<Option<Vec<Assignment>>> = vec![None; acts.len()];
     let mut generate = |ids: &[usize],
@@ -1358,14 +1395,34 @@ fn successors(
         {
             continue;
         }
-        let generated = generate(&cand, &mut cache)?;
-        // Only the actions with a successor are in the ample set.
-        let live: Vec<usize> = cand
+        generate(&cand, &mut cache)?;
+        // The actions with a successor other than the state, and the ones
+        // whose every successor is the state.
+        let (moving, loops): (Vec<usize>, Vec<usize>) = cand.iter().copied().partition(|&i| {
+            cache[i]
+                .as_ref()
+                .is_some_and(|c| c.iter().any(|a| canon(vars, a) != here))
+        });
+        if moving.is_empty() {
+            continue;
+        }
+        // A self-loop leaves the ample set only when each action that stays
+        // is independent of it: it is one of the rest then, and the theorem
+        // asks that of every pair across the line. Actions of one process
+        // are taken together without being independent of each other.
+        let apart = moving
             .iter()
-            .copied()
-            .filter(|&i| cache[i].as_ref().is_some_and(|c| !c.is_empty()))
-            .collect();
+            .all(|&i| loops.iter().all(|&j| acts.independent(i, j)));
+        let live: Vec<usize> = if apart {
+            moving
+        } else {
+            cand.iter()
+                .copied()
+                .filter(|&i| cache[i].as_ref().is_some_and(|c| !c.is_empty()))
+                .collect()
+        };
         if !live.is_empty() {
+            let generated = generate(&live, &mut cache)?;
             taken = Some((live, generated));
             break;
         }
