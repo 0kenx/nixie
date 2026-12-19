@@ -67,12 +67,16 @@ fn extension_under_self_binder_reaches_a_fixpoint() {
 }
 
 /// Arithmetic-generated elements are ground-evaluated and deduplicated by
-/// value: `t + 1` over `{1}` gives the *values* `1` and `2`, not a growing
-/// family of distinct spellings of them.
+/// value: `x + 1` added to `s` over a binder whose domain is `1`, twice
+/// spelled, gives the *values* `1` and `2`, not a growing family of
+/// distinct spellings of them. Over the variable itself (`\E x \in s`)
+/// the same addition grows by one a round for as long as the budget allows
+/// and is no fixpoint at any round cap: it frames nothing
+/// (`a_universe_still_growing_at_the_round_cap_is_not_a_frame`).
 #[test]
 fn arithmetic_elements_collapse_to_values() {
     let src = module(
-        "Init == s = {1}\n         Next == \\/ \\E x \\in s : s' = s \\cup {x + 1}\n               \\/ s' = s",
+        "Init == s = {1}\n         Next == \\/ \\E x \\in {1, 1 + 0} : s' = s \\cup {x + 1}\n               \\/ s' = s",
     );
     let init = lower(&src, "Init");
     let next = lower(&src, "Next");
@@ -85,15 +89,8 @@ fn arithmetic_elements_collapse_to_values() {
         max_candidates: 64,
     });
     let u = frames.universe.get("s").expect("framed");
-    // The fixpoint's rounds grow the universe by one value each until the
-    // round budget stops it; what matters is that it is *values*, small, and
-    // duplicate-free.
-    assert!(
-        u.len() <= 6 && u.len() >= 2,
-        "a small duplicate-free universe: {u:?}"
-    );
+    assert_eq!(u.len(), 2, "the values 1 and 2, once each: {u:?}");
 }
-
 /// An assignment the walk cannot read – here a set rebuilt from a function
 /// constructor, read as a set – leaves the variable **unframed**, even
 /// though `Init` gave it an element. The first version of this test pinned
@@ -1119,4 +1116,69 @@ BadInv == msgs[2] \subseteq {"a"}
     // on `1..n` it is. (It was `Unknown` while the evaluator refused a
     // tuple there.)
     assert_eq!(claim(src, "BadInv"), Outcome::Violation { step: 0 });
+}
+
+// ======== a universe that is not a fixpoint frames nothing ========
+
+/// `x' = x \cup {m + 1}` under `\E m \in x` grows the universe by one a
+/// round, for as long as the budget allows: no round ends it. A universe
+/// still growing when the rounds are capped is not a fixpoint, and handing
+/// it out would let a quantifier over `x` skip every member past it.
+#[test]
+fn a_universe_still_growing_at_the_round_cap_is_not_a_frame() {
+    let src = r#"
+---- MODULE Grow ----
+VARIABLE x
+Init == x = {1}
+Next == \E m \in x : x' = x \cup {m + 1}
+====
+"#;
+    let init = lower(src, "Init");
+    let next = lower(src, "Next");
+    let frames = frames::analyze(&Input {
+        fun_vars: Vec::new(),
+        range_vars: Vec::new(),
+        init: &init,
+        next: &next,
+        set_vars: vec!["x".into()],
+        max_candidates: 64,
+    });
+    assert!(!frames.universe.contains_key("x"), "{:?}", frames.universe);
+}
+
+/// A bounded universe must not read as a proof: with `x` reaching `6` at the
+/// fifth step, `\A m \in x : m <= 5` is false, and read over `1..5` alone it
+/// looked inductive at `k = 1` – an unbounded `NoError` for a violated
+/// invariant. With no frame the quantifier has no candidates, and the
+/// checker declines rather than proves.
+#[test]
+fn a_quantifier_over_an_ever_growing_set_is_never_proved() {
+    let src = r#"
+---- MODULE Grow ----
+VARIABLE x
+Init == x = {1}
+Next == \E m \in x : x' = x \cup {m + 1}
+Inv == \A m \in x : m <= 5
+====
+"#;
+    let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
+    let spec = nixie_tla_syntax::LoadedSpec::single(parsed);
+    let module = spec.root_module().expect("root");
+    let mut tm = TermManager::new();
+    let mut bmc =
+        Bmc::prepare(&spec, module, "Init", "Next", "Inv", &[], &mut tm).expect("prepares");
+    let out = bmc.check(8, &mut tm).expect("checks");
+    match out {
+        Outcome::Violation { .. } => {}
+        Outcome::NoViolationWithin(k) => {
+            assert!(
+                bmc.induction_proof().is_none(),
+                "an unbounded proof over a frame that is not a fixpoint, within {k}"
+            );
+            // Within the bound the violation is at step 5: a bounded "no
+            // violation" is wrong here too.
+            panic!("the violation at step 5 was not found within {k}");
+        }
+        other => assert_ne!(other, Outcome::ExecutionsTooShort, "{other:?}"),
+    }
 }
