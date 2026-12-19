@@ -242,6 +242,7 @@ impl<'a> Lowerer<'a> {
                     subst_ops,
                     member_params,
                     action,
+                    identity,
                 } => {
                     // Arguments were pushed last, so they come off first.
                     let mut scope = HashMap::new();
@@ -277,7 +278,12 @@ impl<'a> Lowerer<'a> {
                     // `resolve_implicit`, where the spans still point at the
                     // instance rather than at a late name error.
                     let ops: HashMap<String, Def<'a>> = subst_ops.into_iter().collect();
-                    self.ctx.push(Rc::new(InstanceCtx { module, subst, ops }));
+                    self.ctx.push(Rc::new(InstanceCtx {
+                        module,
+                        subst,
+                        ops,
+                        identity,
+                    }));
                     self.scopes.push(scope);
                     self.instance_action.push(action);
                 }
@@ -1409,6 +1415,14 @@ impl<'a> Lowerer<'a> {
         {
             match res {
                 CtxResolution::Value(v) => values.push(v),
+                CtxResolution::Def(def) if self.call_through(&id.name, &def, 0) => {
+                    self.queue_recursive(&id.name, &def);
+                    stack.push(Frame::BuildRecCall {
+                        name: id.name.clone(),
+                        argc: 0,
+                        span,
+                    });
+                }
                 CtxResolution::Def(def) if def.params.is_empty() => {
                     stack.push(Frame::Inline {
                         name: id.name.clone(),
@@ -1590,6 +1604,21 @@ impl<'a> Lowerer<'a> {
             && let Some(CtxResolution::Def(def)) = self.ctx_resolve(&id.name)
             && def.params.len() == args.len()
         {
+            // A recursive operator, read in a module's own scope, is
+            // called here as at the root; inlined, it expands into itself
+            // until the depth limit stops it.
+            if self.call_through(&id.name, &def, args.len()) {
+                self.queue_recursive(&id.name, &def);
+                stack.push(Frame::BuildRecCall {
+                    name: id.name.clone(),
+                    argc: args.len(),
+                    span,
+                });
+                for a in args.iter().rev() {
+                    stack.push(Frame::Expand(a));
+                }
+                return Ok(());
+            }
             stack.push(Frame::Inline {
                 name: id.name.clone(),
                 params: def.params.clone(),

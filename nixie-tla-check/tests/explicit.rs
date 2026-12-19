@@ -25,9 +25,9 @@ fn run_loaded(spec: &LoadedSpec, cfg: &str) -> (Verdict, Stats) {
         _ => None,
     };
     let form = nixie_tla_syntax::safety_form_under(
-        &spec,
+        spec,
         module,
-        &nixie_tla_syntax::check_spec(&spec),
+        &nixie_tla_syntax::check_spec(spec),
         name,
         &constant,
     )
@@ -40,7 +40,7 @@ fn run_loaded(spec: &LoadedSpec, cfg: &str) -> (Verdict, Stats) {
         subscript: None,
     };
     let prepared = explicit::Spec::prepare(
-        &spec,
+        spec,
         module,
         &roles,
         &config.invariants,
@@ -673,6 +673,71 @@ fn a_replacement_reaches_the_extended_module_s_own_uses() {
     let (v, st) = run_loaded(
         &checks,
         "CONSTANTS\n    Rule <- Mut_Rule\nSPECIFICATION Spec\nINVARIANTS Inv\n",
+    );
+    assert!(
+        matches!(&v, Verdict::Invariant { name, .. } if name == "Inv"),
+        "{v:?}"
+    );
+    assert_eq!((st.states, st.generated), (2, 2), "the mutated rule's");
+}
+
+/// A model with a recursive operator, and the module that checks it.
+const RECURSIVE_MODEL: &str = r"
+---- MODULE R ----
+EXTENDS Naturals
+VARIABLES x, h
+RECURSIVE Depth(_)
+Depth(n) == IF n <= 0 THEN 0 ELSE 1 + Depth(n - 1)
+Init == x = 0 /\ h = 0
+Next == x < 4 /\ x' = x + 1 /\ h' = Depth(x')
+Inv == h = x
+Spec == Init /\ [][Next]_<<x, h>>
+====
+";
+
+const RECURSIVE_CHECKS: &str = r"
+---- MODULE RChecks ----
+EXTENDS R
+Mut_Depth(n) == n + 1
+====
+";
+
+/// A recursive operator is called, not inlined, when its module is read
+/// through a module that extends it.
+///
+/// A definition of an extended module is lowered in that module's own
+/// scope – an instance with no substitution – where a use of a recursive
+/// operator was inlined as any definition is, and expanded into itself
+/// until the depth limit stopped it: every `<Model>Checks.tla` of a model
+/// with a recursive operator was declined as "inlining exceeded the depth
+/// limit". The context a module is read in its own scope is marked as
+/// such, and there the operator is called as it is at the root, its body
+/// lowered once under that scope.
+///
+/// TLC 2.19: the model, and the module extending it, both reach the
+/// deadlock at the top (5 states generated, 5 distinct states found); with
+/// `Depth <- Mut_Depth`, `Invariant Inv is violated`.
+#[test]
+fn a_recursive_operator_is_called_through_an_extending_module_too() {
+    let model = loaded(&[("R", RECURSIVE_MODEL)], "R");
+    let (v, st) = run_loaded(&model, "SPECIFICATION Spec\nINVARIANTS Inv\n");
+    assert!(matches!(v, Verdict::Deadlock { .. }), "{v:?}");
+    assert_eq!((st.states, st.generated), (5, 5), "TLC's counts");
+
+    let checks = loaded(
+        &[("R", RECURSIVE_MODEL), ("RChecks", RECURSIVE_CHECKS)],
+        "RChecks",
+    );
+    let (v, st) = run_loaded(&checks, "SPECIFICATION Spec\nINVARIANTS Inv\n");
+    assert!(matches!(v, Verdict::Deadlock { .. }), "{v:?}");
+    assert_eq!(
+        (st.states, st.generated),
+        (5, 5),
+        "as from the model itself"
+    );
+    let (v, st) = run_loaded(
+        &checks,
+        "CONSTANTS\n    Depth <- Mut_Depth\nSPECIFICATION Spec\nINVARIANTS Inv\n",
     );
     assert!(
         matches!(&v, Verdict::Invariant { name, .. } if name == "Inv"),

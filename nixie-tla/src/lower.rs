@@ -167,6 +167,14 @@ struct InstanceCtx<'a> {
     /// The operator substitutions of this instance, by the declared name
     /// they replace (see [`SubstSource::Op`]).
     ops: HashMap<String, Def<'a>>,
+    /// Whether the module is read in its own scope: an instance with no
+    /// substitution and no parameters, declared by the module itself
+    /// ([`Lowerer::lower_extended`]) – how a definition of a module the
+    /// root extends is lowered. Under such a context a recursive operator
+    /// is called rather than inlined, as it is at the root: its body, lowered
+    /// once under the module's own context, means at this use what it means
+    /// there, which is not so under a substitution.
+    identity: bool,
 }
 
 /// What an installed lexical environment put aside until its body is lowered.
@@ -1849,6 +1857,8 @@ pub(crate) enum Frame<'a> {
         /// What to mark the member's lowered body as, for the action names
         /// ([`Lowerer::with_action_names`]).
         action: Option<ActionInlined<'a>>,
+        /// The module read in its own scope ([`InstanceCtx::identity`]).
+        identity: bool,
     },
     /// Leave an instance.
     PopInstanceCtx,
@@ -1990,11 +2000,63 @@ impl<'a> Lowerer<'a> {
                     closed: true,
                 },
             );
-            let stack: Vec<Frame<'a>> = vec![
-                Frame::PopScope,
-                Frame::Expand(def.body),
-                Frame::PushScope { scope, env: None },
-            ];
+            // The body is lowered in the scope of the module that defines the
+            // operator: the root's own, or – for one a module the root
+            // extends – under that module's context, as its other
+            // definitions are lowered (`lower_extended`), so a name in it
+            // means there what it means in the module.
+            let home = self.root.and_then(|root| {
+                if self
+                    .module_defs
+                    .get(&root.name.name)
+                    .is_some_and(|own| own.contains_key(&name))
+                {
+                    Some(root)
+                } else {
+                    self.extends_definer(root, &name)
+                }
+            });
+            let under_home = match home {
+                Some(home) if self.root.is_some_and(|r| !std::ptr::eq(r, home)) => Some(home),
+                _ => None,
+            };
+            let stack: Vec<Frame<'a>> = match under_home {
+                None => vec![
+                    Frame::PopScope,
+                    Frame::Expand(def.body),
+                    Frame::PushScope { scope, env: None },
+                ],
+                Some(home) => {
+                    let inst = Instantiation {
+                        module: home,
+                        source: Some(home),
+                        with: Vec::new(),
+                        params: Vec::new(),
+                        builtin: false,
+                    };
+                    let mut stack = vec![
+                        Frame::PopInstanceCtx,
+                        Frame::PopScope,
+                        Frame::Expand(def.body),
+                        Frame::PushScope { scope, env: None },
+                    ];
+                    let (names, ops, sources) =
+                        self.instance_substitutions(&inst, def.body.span)?;
+                    // No member to name: a recursive definition's body is no
+                    // step of `Next`.
+                    self.push_instance_context(
+                        &inst,
+                        names,
+                        ops,
+                        sources,
+                        Vec::new(),
+                        Member::Inline,
+                        &[],
+                        &mut stack,
+                    )?;
+                    stack
+                }
+            };
             let body = self.run_frames(stack, def.body.span)?;
             self.rec_defs.insert(
                 name.clone(),
