@@ -10,7 +10,7 @@
 //! check that closes that gap, and the printed form here is chosen to match
 //! TLC's output so the comparison can be textual.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 
@@ -18,7 +18,7 @@ use crate::kera::Name;
 
 /// A TLA+ value.
 ///
-/// Ordered so that sets can be [`BTreeSet`]s. The order across variants is
+/// Ordered so that sets can be sorted ([`Members`]). The order across variants is
 /// arbitrary but total and stable, which is all a set needs; it is **not** the
 /// TLA+ `<` relation and must not be used as one.
 ///
@@ -42,8 +42,8 @@ pub enum Value {
     /// comparing two for equality is a pointer compare, as TLC's
     /// `StringValue` over a `UniqueString`. Ordered by the text.
     Str(Name),
-    /// A set.
-    Set(Rc<BTreeSet<Value>>),
+    /// A set: its members sorted, in one array ([`Members`]).
+    Set(Rc<Members>),
     /// A tuple, which in TLA+ is a function on `1..n`.
     Tuple(Rc<Vec<Value>>),
     /// A record, which is a function on a set of field-name strings.
@@ -60,6 +60,12 @@ impl Value {
     /// The set of values, built from an iterator.
     pub fn set<I: IntoIterator<Item = Value>>(items: I) -> Self {
         Self::Set(Rc::new(items.into_iter().collect()))
+    }
+
+    /// The set of these members, already sorted and distinct.
+    #[must_use]
+    pub fn set_of_members(m: Members) -> Self {
+        Self::Set(Rc::new(m))
     }
 
     /// A string value.
@@ -109,8 +115,8 @@ impl Value {
     /// reason: its domain is `1..0`.
     ///
     /// This is done at *construction* rather than by a hand-written
-    /// `PartialEq`, and that is not a style choice. `Value` is a `BTreeMap`
-    /// key and a `BTreeSet` element, so `Eq` and `Ord` have to agree; an
+    /// `PartialEq`, and that is not a style choice. `Value` is a function's
+    /// key and a set's member, both kept sorted, so `Eq` and `Ord` have to agree; an
     /// equality that crossed the two variants while a derived `Ord` still
     /// ordered them by discriminant would break every set and function built
     /// out of them – `{<<1, 2>>, [i \in 1..2 |-> i]}` would have two members.
@@ -307,5 +313,248 @@ impl<'a> IntoIterator for &'a Fields {
 impl fmt::Debug for Fields {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_map().entries(self.iter()).finish()
+    }
+}
+
+/// A set's members, sorted and distinct, in one array: TLC's
+/// `SetEnumValue`, normalised.
+///
+/// A balanced tree allocated a node per few members and chased them on
+/// every read; an array is one allocation, read in order, merged in a
+/// pass. Membership compares by equality while the set is small – a
+/// pointer compare for an interned string, where the tree's search
+/// compared text by order – and by binary search beyond. Ordered,
+/// compared and hashed as the sorted sequence, the order the tree had.
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Members(Vec<Value>);
+
+/// Up to this many members, membership is a scan by equality.
+const SCAN: usize = 8;
+
+impl Members {
+    /// No members.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The members of `v`, which may be unsorted and repeat.
+    #[must_use]
+    pub fn from_vec(mut v: Vec<Value>) -> Self {
+        if !v.is_sorted() {
+            v.sort_unstable();
+        }
+        v.dedup();
+        Self(v)
+    }
+
+    fn find(&self, x: &Value) -> Result<usize, usize> {
+        if self.0.len() <= SCAN {
+            if let Some(i) = self.0.iter().position(|y| y == x) {
+                return Ok(i);
+            }
+            return Err(self.0.partition_point(|y| y < x));
+        }
+        self.0.binary_search(x)
+    }
+
+    /// Whether `x` is a member.
+    #[must_use]
+    pub fn contains(&self, x: &Value) -> bool {
+        if self.0.len() <= SCAN {
+            return self.0.iter().any(|y| y == x);
+        }
+        self.0.binary_search(x).is_ok()
+    }
+
+    /// Add `x`; whether it was not a member.
+    pub fn insert(&mut self, x: Value) -> bool {
+        match self.find(&x) {
+            Ok(_) => false,
+            Err(at) => {
+                self.0.insert(at, x);
+                true
+            }
+        }
+    }
+
+    /// Take `x` out; whether it was a member.
+    pub fn remove(&mut self, x: &Value) -> bool {
+        match self.find(x) {
+            Ok(at) => {
+                self.0.remove(at);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// The number of members.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The members, in order.
+    pub fn iter(&self) -> std::slice::Iter<'_, Value> {
+        self.0.iter()
+    }
+
+    /// The least member.
+    #[must_use]
+    pub fn first(&self) -> Option<&Value> {
+        self.0.first()
+    }
+
+    /// The greatest member.
+    #[must_use]
+    pub fn last(&self) -> Option<&Value> {
+        self.0.last()
+    }
+
+    /// The members as a sorted slice.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Value] {
+        &self.0
+    }
+
+    /// `self \cup other`, merged.
+    #[must_use]
+    pub fn union(&self, other: &Self) -> Self {
+        let (a, b) = (&self.0, &other.0);
+        let mut out = Vec::with_capacity(a.len() + b.len());
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() && j < b.len() {
+            match a[i].cmp(&b[j]) {
+                std::cmp::Ordering::Less => {
+                    out.push(a[i].clone());
+                    i += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    out.push(b[j].clone());
+                    j += 1;
+                }
+                std::cmp::Ordering::Equal => {
+                    out.push(a[i].clone());
+                    i += 1;
+                    j += 1;
+                }
+            }
+        }
+        out.extend_from_slice(&a[i..]);
+        out.extend_from_slice(&b[j..]);
+        Self(out)
+    }
+
+    /// `self \cap other`, merged.
+    #[must_use]
+    pub fn intersection(&self, other: &Self) -> Self {
+        let (a, b) = (&self.0, &other.0);
+        let mut out = Vec::with_capacity(a.len().min(b.len()));
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() && j < b.len() {
+            match a[i].cmp(&b[j]) {
+                std::cmp::Ordering::Less => i += 1,
+                std::cmp::Ordering::Greater => j += 1,
+                std::cmp::Ordering::Equal => {
+                    out.push(a[i].clone());
+                    i += 1;
+                    j += 1;
+                }
+            }
+        }
+        Self(out)
+    }
+
+    /// `self \ other`, merged.
+    #[must_use]
+    pub fn difference(&self, other: &Self) -> Self {
+        let (a, b) = (&self.0, &other.0);
+        let mut out = Vec::with_capacity(a.len());
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() {
+            if j >= b.len() {
+                out.extend_from_slice(&a[i..]);
+                break;
+            }
+            match a[i].cmp(&b[j]) {
+                std::cmp::Ordering::Less => {
+                    out.push(a[i].clone());
+                    i += 1;
+                }
+                std::cmp::Ordering::Greater => j += 1,
+                std::cmp::Ordering::Equal => {
+                    i += 1;
+                    j += 1;
+                }
+            }
+        }
+        Self(out)
+    }
+
+    /// Whether every member is one of `other`'s.
+    #[must_use]
+    pub fn is_subset(&self, other: &Self) -> bool {
+        if self.0.len() > other.0.len() {
+            return false;
+        }
+        let (a, b) = (&self.0, &other.0);
+        let mut j = 0;
+        for x in a {
+            loop {
+                if j >= b.len() {
+                    return false;
+                }
+                match b[j].cmp(x) {
+                    std::cmp::Ordering::Less => j += 1,
+                    std::cmp::Ordering::Equal => {
+                        j += 1;
+                        break;
+                    }
+                    std::cmp::Ordering::Greater => return false,
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether `other` is a subset of this.
+    #[must_use]
+    pub fn is_superset(&self, other: &Self) -> bool {
+        other.is_subset(self)
+    }
+}
+
+impl FromIterator<Value> for Members {
+    fn from_iter<I: IntoIterator<Item = Value>>(it: I) -> Self {
+        Self::from_vec(it.into_iter().collect())
+    }
+}
+
+impl<'a> IntoIterator for &'a Members {
+    type Item = &'a Value;
+    type IntoIter = std::slice::Iter<'a, Value>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl IntoIterator for Members {
+    type Item = Value;
+    type IntoIter = std::vec::IntoIter<Value>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl fmt::Debug for Members {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_set().entries(self.0.iter()).finish()
     }
 }

@@ -30,7 +30,7 @@
 
 use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp};
 use crate::value::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// The hasher of the evaluator's maps and sets: foldhash, with a fixed
@@ -1076,12 +1076,13 @@ impl Evaluator {
             }
 
             Kera::SetEnum(xs) => {
-                let mut out = BTreeSet::new();
+                let mut out = Vec::with_capacity(xs.len());
                 for x in xs {
-                    out.insert(self.go(x, env)?);
-                    self.check_set(&out)?;
+                    out.push(self.go(x, env)?);
                 }
-                Ok(Value::Set(Rc::new(out)))
+                let out = crate::value::Members::from_vec(out);
+                self.check_set(&out)?;
+                Ok(Value::set_of_members(out))
             }
             Kera::Filter { var, set, pred } => {
                 // A filter over a **standard infinite set** has a finite
@@ -1109,23 +1110,26 @@ impl Evaluator {
                 } else {
                     self.set_of(set, env)?.iter().cloned().collect()
                 };
-                let mut out = BTreeSet::new();
+                // Members in order, a subsequence of them kept: sorted already.
+                let mut out = Vec::new();
                 for v in members {
                     if self.with_bound(var, v.clone(), env, |e, en| e.boolean(pred, en))? {
-                        out.insert(v);
+                        out.push(v);
                     }
                 }
+                let out = crate::value::Members::from_vec(out);
                 self.check_set(&out)?;
-                Ok(Value::Set(Rc::new(out)))
+                Ok(Value::set_of_members(out))
             }
             Kera::Map { var, set, expr } => {
-                let mut out = BTreeSet::new();
-                for v in self.set_of(set, env)?.iter().cloned() {
-                    let mapped = self.with_bound(var, v, env, |e, en| e.go(expr, en))?;
-                    out.insert(mapped);
-                    self.check_set(&out)?;
+                let members = self.set_of(set, env)?;
+                let mut out = Vec::with_capacity(members.len());
+                for v in members.iter().cloned() {
+                    out.push(self.with_bound(var, v, env, |e, en| e.go(expr, en))?);
                 }
-                Ok(Value::Set(Rc::new(out)))
+                let out = crate::value::Members::from_vec(out);
+                self.check_set(&out)?;
+                Ok(Value::set_of_members(out))
             }
             // A fold, the one standard operator that takes an operator.
             //
@@ -1212,13 +1216,13 @@ impl Evaluator {
             Kera::SetBin(op, a, b) => {
                 let x = self.set_of(a, env)?;
                 let y = self.set_of(b, env)?;
-                let out: BTreeSet<Value> = match op {
-                    SetOp::Union => x.union(&y).cloned().collect(),
-                    SetOp::Intersect => x.intersection(&y).cloned().collect(),
-                    SetOp::Difference => x.difference(&y).cloned().collect(),
+                let out = match op {
+                    SetOp::Union => x.union(&y),
+                    SetOp::Intersect => x.intersection(&y),
+                    SetOp::Difference => x.difference(&y),
                 };
                 self.check_set(&out)?;
-                Ok(Value::Set(Rc::new(out)))
+                Ok(Value::set_of_members(out))
             }
             Kera::Powerset(a) => {
                 let base: Vec<Value> = self.set_of(a, env)?.iter().cloned().collect();
@@ -1227,21 +1231,24 @@ impl Evaluator {
                         limit: self.max_set,
                     });
                 }
-                let mut out = BTreeSet::new();
+                let mut out = Vec::with_capacity(1 << base.len());
                 for mask in 0u32..(1u32 << base.len()) {
-                    let subset: BTreeSet<Value> = base
+                    // A subsequence of sorted members: sorted.
+                    let subset: Vec<Value> = base
                         .iter()
                         .enumerate()
                         .filter(|(i, _)| mask & (1 << i) != 0)
                         .map(|(_, v)| v.clone())
                         .collect();
-                    out.insert(Value::Set(Rc::new(subset)));
+                    out.push(Value::set_of_members(crate::value::Members::from_vec(
+                        subset,
+                    )));
                 }
-                Ok(Value::Set(Rc::new(out)))
+                Ok(Value::set_of_members(crate::value::Members::from_vec(out)))
             }
             Kera::BigUnion(a) => {
                 let outer = self.set_of(a, env)?;
-                let mut out = BTreeSet::new();
+                let mut out = Vec::new();
                 for s in outer.iter() {
                     let Value::Set(inner) = s else {
                         return Err(EvalErrorKind::Type {
@@ -1250,9 +1257,10 @@ impl Evaluator {
                         });
                     };
                     out.extend(inner.iter().cloned());
-                    self.check_set(&out)?;
                 }
-                Ok(Value::Set(Rc::new(out)))
+                let out = crate::value::Members::from_vec(out);
+                self.check_set(&out)?;
+                Ok(Value::set_of_members(out))
             }
             Kera::Range(a, b) => {
                 let lo = self.integer(a, env)?;
@@ -1347,15 +1355,15 @@ impl Evaluator {
             },
             Kera::VariantFilter { tag, set } => {
                 let members = self.set_of(set, env)?;
-                let mut out = BTreeSet::new();
+                let mut out = Vec::new();
                 for m in members.iter().cloned() {
                     if let Value::Variant(t, payload) = m
                         && &t == tag
                     {
-                        out.insert(*payload);
+                        out.push(*payload);
                     }
                 }
-                Ok(Value::Set(Rc::new(out)))
+                Ok(Value::set_of_members(crate::value::Members::from_vec(out)))
             }
             Kera::RecordSet(fs) => {
                 let mut acc: Vec<crate::value::Fields> = vec![crate::value::Fields::new()];
@@ -1603,7 +1611,7 @@ impl Evaluator {
         }
     }
 
-    fn set_of(&mut self, t: &KeraRef, env: &mut Env) -> Result<Rc<BTreeSet<Value>>> {
+    fn set_of(&mut self, t: &KeraRef, env: &mut Env) -> Result<Rc<crate::value::Members>> {
         match self.go(t, env)? {
             Value::Set(s) => Ok(s),
             other => Err(EvalErrorKind::Type {
@@ -1613,7 +1621,7 @@ impl Evaluator {
         }
     }
 
-    fn check_set(&self, s: &BTreeSet<Value>) -> Result<()> {
+    fn check_set(&self, s: &crate::value::Members) -> Result<()> {
         if s.len() > self.max_set {
             return Err(EvalErrorKind::SetTooLarge {
                 limit: self.max_set,
