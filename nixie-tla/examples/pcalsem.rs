@@ -419,7 +419,7 @@ impl ValueParser {
                     let v = self.value()?;
                     acc.insert(k, v);
                 }
-                Ok(Value::Fun(std::rc::Rc::new(acc)))
+                Ok(Value::fun(acc))
             }
             Some('{') => {
                 self.bump();

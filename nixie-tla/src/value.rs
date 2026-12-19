@@ -52,8 +52,9 @@ pub enum Value {
     /// by tag then payload, so set membership and the evaluator's
     /// deterministic `CHOOSE` see one order.
     Variant(String, Box<Value>),
-    /// A finite function.
-    Fun(Rc<BTreeMap<Value, Value>>),
+    /// A finite function: its pairs sorted by key, in one array
+    /// ([`Pairs`]).
+    Fun(Rc<Pairs>),
 }
 
 impl Value {
@@ -135,7 +136,7 @@ impl Value {
         for k in map.keys() {
             match k {
                 Self::Int(i) if *i == want => want += 1,
-                _ => return Self::Fun(Rc::new(map)),
+                _ => return Self::Fun(Rc::new(Pairs(map.into_iter().collect()))),
             }
         }
         Self::Tuple(Rc::new(map.into_values().collect()))
@@ -556,5 +557,105 @@ impl IntoIterator for Members {
 impl fmt::Debug for Members {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_set().entries(self.0.iter()).finish()
+    }
+}
+
+/// A function's pairs, sorted by key, in one array: TLC's `FcnRcdValue`.
+///
+/// As [`Members`]: one allocation, a copy (an `EXCEPT` on a shared
+/// function) one more, and a key found by equality while the function is
+/// small – a pointer compare for a string key – by binary search beyond.
+/// Ordered, compared and hashed as the sorted pairs, the order a map from
+/// keys to values has.
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Pairs(Vec<(Value, Value)>);
+
+impl Pairs {
+    fn find(&self, k: &Value) -> Result<usize, usize> {
+        if self.0.len() <= SCAN {
+            if let Some(i) = self.0.iter().position(|(x, _)| x == k) {
+                return Ok(i);
+            }
+            return Err(self.0.partition_point(|(x, _)| x < k));
+        }
+        self.0.binary_search_by(|(x, _)| x.cmp(k))
+    }
+
+    /// The value at `k`.
+    #[must_use]
+    pub fn get(&self, k: &Value) -> Option<&Value> {
+        if self.0.len() <= SCAN {
+            return self.0.iter().find(|(x, _)| x == k).map(|(_, v)| v);
+        }
+        self.find(k).ok().map(|i| &self.0[i].1)
+    }
+
+    /// Whether `k` is in the domain.
+    #[must_use]
+    pub fn contains_key(&self, k: &Value) -> bool {
+        self.get(k).is_some()
+    }
+
+    /// Map `k` to `v`, returning the value it replaces.
+    pub fn insert(&mut self, k: Value, v: Value) -> Option<Value> {
+        match self.find(&k) {
+            Ok(i) => Some(std::mem::replace(&mut self.0[i].1, v)),
+            Err(at) => {
+                self.0.insert(at, (k, v));
+                None
+            }
+        }
+    }
+
+    /// The size of the domain.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the domain is empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The pairs, in key order.
+    pub fn iter(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (&Value, &Value)> + ExactSizeIterator + Clone {
+        self.0.iter().map(|(k, v)| (k, v))
+    }
+
+    /// The domain, in order.
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {
+        self.0.iter().map(|(k, _)| k)
+    }
+
+    /// The values, in key order.
+    pub fn values(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {
+        self.0.iter().map(|(_, v)| v)
+    }
+
+    /// The pairs as a map.
+    #[must_use]
+    pub fn to_map(&self) -> BTreeMap<Value, Value> {
+        self.0.iter().cloned().collect()
+    }
+}
+
+impl<'a> IntoIterator for &'a Pairs {
+    type Item = (&'a Value, &'a Value);
+    type IntoIter = std::iter::Map<
+        std::slice::Iter<'a, (Value, Value)>,
+        fn(&'a (Value, Value)) -> (&'a Value, &'a Value),
+    >;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter().map(|(k, v)| (k, v))
+    }
+}
+
+impl fmt::Debug for Pairs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
     }
 }

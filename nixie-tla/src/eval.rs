@@ -1992,7 +1992,7 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
         ("@@", 2) => {
             let as_fun = |v: &Value| -> Result<BTreeMap<Value, Value>> {
                 match v {
-                    Value::Fun(m) => Ok((**m).clone()),
+                    Value::Fun(m) => Ok(m.to_map()),
                     Value::Tuple(xs) => Ok(xs
                         .iter()
                         .enumerate()

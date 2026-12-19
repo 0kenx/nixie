@@ -50,4 +50,4 @@ pub use eval::{
 pub use kera::{Kera, KeraRef, Name, Temporal};
 pub use lower::{Lowerer, ReplaceError};
 pub use types::{Inference, Ty, TyId, Type, TypeError};
-pub use value::{Fields, Members, Value};
+pub use value::{Fields, Members, Pairs, Value};
