@@ -1428,14 +1428,18 @@ fn search_inner(
 
     // ======== the search ========
     // Every state expanded whole: layer by layer, on `opts.workers` threads,
-    // each merged as the one-threaded search would have found it.
+    // each merged as the one-threaded search would have found it. The one
+    // exception: reduction was asked for and the solver's gate is in force
+    // – an invariant it proves may leave room for the reduction, and the
+    // search is then replayed with it, which the loop below does; and so
+    // does a table that is reducing from the start.
     let mut times = crate::bmc::Times::start();
     // Nor with `--dump`: the graph is written with the name of the action
     // that took each step, which the loop reads as it generates the step
     // and the threads keep no record of; the whole graph, on one thread.
-    if built.is_none() && opts.dump.is_none() {
+    if (built.is_none() || (!reducing && gate.is_none())) && opts.dump.is_none() {
         let (ex, failed, facts) =
-            match search::run(spec, opts, stats, &inits, want_graph, &spec.setup)? {
+            match search::run(spec, opts, stats, &inits, want_graph, &spec.setup, gate)? {
                 search::End::Done(x) => x,
                 search::End::Verdict(v) => return Ok(v),
             };

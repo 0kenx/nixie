@@ -40,7 +40,7 @@
 //! `--reduce`) runs on one thread, as its replay reads the whole graph.
 
 use super::successors::{Gen, Mode};
-use super::{Explored, Options, Spec, Stats, Table, Verdict, enabled, holds, stuttered};
+use super::{Explored, Options, Proved, Spec, Stats, Table, Verdict, enabled, holds, stuttered};
 use crate::bmc::prove::Facts;
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
@@ -216,6 +216,10 @@ struct Layer<'a> {
     facts: bool,
     /// Per property: its safety conjuncts failed, so the graph decides it.
     failed: Vec<AtomicBool>,
+    /// Per state invariant: the solver proved it 1-inductive once the
+    /// search showed itself long ([`super::check_inductively`]); from this
+    /// layer on it is not checked.
+    skipped: Vec<bool>,
 }
 
 impl Layer<'_> {
@@ -763,6 +767,9 @@ impl<'s> Thread<'s> {
             k,
         });
         for (kk, (name, inv)) in spec.invariants.iter().enumerate() {
+            if read.layer.skipped[kk] {
+                continue;
+            }
             // The projection of the state onto what the invariant reads, as
             // the indices of the row. A read set the analysis could not
             // name keeps nothing.
@@ -941,6 +948,9 @@ fn merge(
                 // counted them: by the projections of the states it found,
                 // in its order. A state that fails one ends the count there.
                 for (kk, _) in spec.invariants.iter().enumerate() {
+                    if layer.skipped[kk] {
+                        continue;
+                    }
                     let Some(pos) = &spec.invariant_reads[kk] else {
                         // Nothing to keep it by: read on every fresh state.
                         evaluations += 1;
@@ -1358,6 +1368,7 @@ pub(super) fn run(
     inits: &[State],
     want_graph: bool,
     setup: &Setup<'_>,
+    gate: Option<(usize, &mut dyn FnMut(&Spec<'_>) -> Vec<Proved>)>,
 ) -> Result<End, String> {
     let vars = &spec.vars;
     let ex = RwLock::new(Explored {
@@ -1415,6 +1426,7 @@ pub(super) fn run(
             inits,
             want_graph,
             threads,
+            gate,
             &mut frontier,
         )? {
             Merged::Layer(_) => Ok(None),
@@ -1505,11 +1517,31 @@ fn layers<'a>(
     inits: &'a [State],
     want_graph: bool,
     pool: Option<&Pool<'a>>,
+    mut gate: Option<(usize, &mut dyn FnMut(&Spec<'_>) -> Vec<Proved>)>,
     frontier: &mut Arc<[u32]>,
 ) -> Result<Merged, String> {
     let mut inits_layer = true;
     let mut epochs = 0u64;
+    // The solver's gate ([`super::check_inductively`]): asked once, when
+    // the search has shown itself long; the invariants it proves are not
+    // checked from that layer on, as the one-threaded loop did not check
+    // them from that state on.
+    let mut asked = false;
+    let mut skipped = vec![false; main.spec.invariants.len()];
     loop {
+        let rows = ex.read().unwrap_or_else(|e| e.into_inner()).rows.len();
+        if let Some((at, ask)) = gate.as_mut()
+            && !asked
+            && rows >= *at
+        {
+            asked = true;
+            stats.induction_at = Some(rows);
+            for p in ask(main.spec) {
+                if let Some(k) = main.spec.invariants.iter().position(|(n, _)| *n == p.name) {
+                    skipped[k] = true;
+                }
+            }
+        }
         let n = if inits_layer {
             inits.len()
         } else {
@@ -1530,6 +1562,7 @@ fn layers<'a>(
             facts: want_graph
                 && !main.spec.fairness.is_empty()
                 && main.spec.fairness.len() <= MAX_INSTANCES,
+            skipped: skipped.clone(),
             failed: main
                 .spec
                 .properties

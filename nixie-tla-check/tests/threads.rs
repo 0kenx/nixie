@@ -583,3 +583,129 @@ fn fairness_behind_a_constant_is_decided_from_the_constants_on_every_thread_coun
         }
     }
 }
+
+/// A 226 by 226 grid of positions, each coordinate walked one way at a
+/// time: 51,076 states in 450 layers of up to 226, long enough that the
+/// search asks the solver's 1-induction at its gate (`INDUCT_GATE`,
+/// 50,000 states).
+const GRID_LONG: &str = r#"
+---- MODULE GridLong ----
+EXTENDS Naturals
+VARIABLES x, y
+Init == x = 0 /\ y = 0
+Next == \/ (x < 225 /\ x' = x + 1 /\ y' = y)
+        \/ (y < 225 /\ y' = y + 1 /\ x' = x)
+        \/ (x' = x /\ y' = y)
+Spec == Init /\ [][Next]_<<x, y>>
+Bound == x <= 225 /\ y <= 225
+NonNeg == x >= 0 /\ y >= 0
+====
+"#;
+
+/// `--induct` on every thread count: the gate is read before a layer is
+/// expanded, as before a state was; what the solver proved leaves from that
+/// layer on, as from that state on; and the counters are the same as on one
+/// thread. The solver is stood in for, as `induct.rs` stands it in.
+#[test]
+fn the_solver_s_gate_fires_between_layers_with_the_same_count_on_every_thread_count() {
+    let cfg = "SPECIFICATION Spec\nINVARIANT Bound\nINVARIANT NonNeg\n";
+    let mut first: Option<(usize, usize, usize)> = None;
+    for &w in &[1, 2, 4, 8] {
+        let (v, st, asked) = tuned_induct(GRID_LONG, cfg, move |o| {
+            o.workers = w;
+            o.small_layer = 0;
+        });
+        assert!(matches!(v, Verdict::NoError { .. }), "{w}: {v:?}");
+        assert_eq!(asked, 1, "{w} thread(s)");
+        let at = nixie_tla_check::explicit::INDUCT_GATE;
+        assert_eq!(st.states, 51_076, "{w} thread(s)");
+        // The gate is read at the first layer that has the 50,000 states;
+        // `Bound` is evaluated on the states before it alone.
+        let fired = st.induction_at.unwrap_or(0);
+        assert!(fired >= at, "{w} thread(s): {st:?}");
+        let got = (fired, st.states, st.invariant_evaluations);
+        assert_eq!(got.2, 2 * fired + (51_076 - fired), "{w} thread(s): {st:?}");
+        if let Some(f) = first {
+            assert_eq!(f, got, "{w} thread(s)");
+        } else {
+            first = Some(got);
+        }
+        assert_eq!(
+            st.shared_layers > 0,
+            w > 1,
+            "{w} thread(s): {}",
+            st.shared_layers
+        );
+    }
+}
+
+/// Check under `cfg` with `tune` on the options and the solver's gate in
+/// force: the verdict, the counters, and how many times the gate asked.
+/// A check that does not return in [`PATIENCE`] fails the test.
+fn tuned_induct(
+    src: &'static str,
+    cfg: &'static str,
+    tune: impl FnOnce(&mut Options) + Send + 'static,
+) -> (Verdict, Stats, usize) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(inducted(src, cfg, tune));
+    });
+    rx.recv_timeout(PATIENCE)
+        .unwrap_or_else(|e| panic!("the search did not return in {PATIENCE:?}: {e}"))
+}
+
+type Asked = (Verdict, Stats, usize);
+
+fn inducted(src: &'static str, cfg: &'static str, tune: impl FnOnce(&mut Options)) -> Asked {
+    let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(src).expect("parses"));
+    let module = spec.root_module().expect("a root module");
+    let config = nixie_tla_syntax::parse_config(cfg).expect("config parses");
+    let BehaviorSpec::Temporal(name) = &config.behavior else {
+        panic!("the configuration names a SPECIFICATION");
+    };
+    let constant = |n: &str| match config.assignments.get(n) {
+        Some(nixie_tla_syntax::ConfigValue::Bool(b)) => Some(*b),
+        _ => None,
+    };
+    let form = nixie_tla_syntax::safety_form_under(
+        &spec,
+        module,
+        &nixie_tla_syntax::check_spec(&spec),
+        name,
+        &constant,
+    )
+    .expect("decomposes");
+    let roles = SpecRoles {
+        init: form.init.clone(),
+        next: form.next.clone(),
+        inv: &[],
+        constraints: &[],
+        subscript: None,
+    };
+    let prepared = explicit::Spec::prepare(
+        &spec,
+        module,
+        &roles,
+        &config.invariants,
+        &config.properties,
+        &form.fairness,
+        &config,
+    )
+    .unwrap_or_else(|e| panic!("prepares: {e}"));
+    let mut opts = Options {
+        check_deadlock: config.check_deadlock.unwrap_or(true),
+        ..Options::default()
+    };
+    tune(&mut opts);
+    let mut stats = Stats::default();
+    let mut asked = 0;
+    let v = explicit::check_inductively(&prepared, &opts, &mut stats, &mut |_| {
+        asked += 1;
+        vec![nixie_tla_check::explicit::Proved {
+            name: "Bound".to_string(),
+            with: Vec::new(),
+        }]
+    });
+    (v, stats, asked)
+}
