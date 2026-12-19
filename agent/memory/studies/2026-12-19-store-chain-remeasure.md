@@ -267,3 +267,55 @@ trajectory moves: the default path is `main`'s to the counter.
 - Off by default because of what §6 lists: no wall on a quiet machine, no
   whole-logic counter comparison, `pp-invariant` 92 → 284.  Turning it on
   is the #147 row's next step, on that evidence.
+
+## 8. A correction, and how to run a suite with a knob on
+
+**The suite runs reported in §6 and §7 as "with the switch on" were not.**
+Knobs are declared literals in `SolverKnobs::default()`; only the CLI's
+`from_env()` reads the environment, and a `Context` built in a test does
+not. `NIXIE_DL_ANY_ENDPOINT=1 cargo test` ran the suite with the switch
+off, and so did the `repro_disjunctive_lia` run. The CLI differential and
+the cell checks in §6 were real (the CLI reads the environment).
+
+The method is to flip the knob's declared default in a scratch build. Run
+that way, `cargo nextest run --workspace --all-features --lib --bins
+--tests --no-fail-fast` with `dl_any_endpoint` defaulted on: **10,674 of
+10,674 pass**, `repro_disjunctive_lia` included. The claim stands; it now
+has its evidence. `--no-fail-fast` matters: the recipe stops at the first
+failure.
+
+## 9. #148's first slice, measured and not landed
+
+`NIXIE_ARITH_COLUMN_BOUND`: a single-variable atom with a unit coefficient
+bounds its own column (`x ≥ c` is `set_lower(x, c)`), and interns no slack
+row. Diff `outputs/s148/column_bound.patch`, binary `nixie-s148a`
+(default off). Pinned to the P-cores (`taskset -c 0-7`; retired
+instructions, identical across repeated runs):
+
+| script | off | on |
+|---|---:|---:|
+| `growing0_500`, the zero-constant control | 5.57 G | 5.04 G |
+| `growing_500` | 8.26 G | 5.45 G |
+| `growing0_1000`, the control | 21.92 G | 19.76 G |
+| `growing_1000` | 32.85 G | 21.56 G |
+
+The issue's first acceptance is met: the positive-constant scripts land
+within 2 % of the control. The off column reproduces the issue's control
+figures (5.57 / 21.89 G at `750bab4b`).
+
+**And it is broken.** With the knob on, the CLI answers `unknown` on the
+Horn route's own tests (`nixie-cli/tests/horn_route.rs`, four of them): the
+HORN logic is compiled to CHC and solved by the spacer, whose SMT queries
+build their solver from the defaults, and PDR ends at level 0 with a
+"reach" and no SMT call. The trace shows one column taking `x ≥ 11`, then
+`x ≥ 0`, then `x ≤ 0` for three different reasons; `set_lower` is monotone
+(the tripwire "weaken-lo" returns), so no bound is lost there, and why the
+route degrades is **not known**. The wide differential is clean (180
+cells over eight QF logics: 0 disagreements, 0 invalid models), so the
+damage is confined to that route.
+
+Clearing the flag when a round returns (the model builder, the case
+splitter and the goal view share the solver between rounds) did not help.
+Not landed. Next: what the spacer's queries see differently, with the
+Horn tests as the regression; then the rest of #148's acceptance (a rows
+counter, `vhard7`, the LIA probe cells).
