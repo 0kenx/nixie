@@ -240,7 +240,7 @@ pub enum FoldOver {
 /// Deliberately closed and small. Everything the surface syntax offers is
 /// either represented here or rejected by name during lowering – never
 /// silently dropped.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Kera {
     // ======== names and literals ========
     /// A constant, variable, or bound variable.

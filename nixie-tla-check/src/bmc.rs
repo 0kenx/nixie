@@ -558,6 +558,21 @@ const INDUCTION_K_MAX: u32 = 10;
 /// a bounded price for the attempt (the base queries keep their own budget).
 const INDUCTION_STEP_BUDGET: u64 = 20_000;
 
+/// The conflict budget of the 1-induction asked before or beside an
+/// explicit search ([`Bmc::induction_step_of`]). Measured on the public
+/// corpus: every proof the solver found took at most 2,592 conflicts
+/// (`SpanningTree` with 6 nodes), and the queries that never end are not
+/// the ones that conflict – they are the ones whose every conflict is slow,
+/// which the clock below bounds. A fifth of the sweep's budget keeps every
+/// proof seen and gives up the rest sooner.
+const INDUCTION_PREPASS_BUDGET: u64 = 4_000;
+
+/// The time budget of one query of that 1-induction, beside its conflict
+/// budget. Every proof seen finished in under three seconds on a loaded
+/// machine; the query is an optimization of a search that is already long,
+/// and past this the search is better served by going on.
+const INDUCTION_PREPASS_TIME: core::time::Duration = core::time::Duration::from_secs(5);
+
 /// The time budget of one inductive step query, beside its conflict budget.
 /// Conflicts bound a search that conflicts; a query whose conflicts are few
 /// and each a long theory propagation – a set cardinality over every state
@@ -567,16 +582,63 @@ const INDUCTION_STEP_BUDGET: u64 = 20_000;
 /// running out is `Undecided`, and the sweep unrolls to the bound as before.
 const INDUCTION_STEP_TIME: core::time::Duration = core::time::Duration::from_secs(10);
 
-/// What the inductive step query answered.
+/// What the 1-induction of the state invariants, asked on its own
+/// ([`Bmc::induction_step_of`]), says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Induction {
+    /// Both queries are `Unsat`: the invariants hold of every reachable
+    /// state, whatever a search would find.
+    Holds,
+    /// A query found a state: the invariants are not 1-inductive. Not a
+    /// counterexample to anything – which invariant fails, and where, is
+    /// the search's to say.
+    Refuted,
+    /// The budget ended or the solver declined: not a proof.
+    Undecided,
+    /// The induction is not asked of this specification, and why.
+    Declined(String),
+}
+
+/// What the inductive step query answered, with the conflicts the solver
+/// had counted when it answered: the query's deterministic cost.
 enum InductionStep {
     /// `Unsat`: no simple path of `k` steps satisfies the invariant
     /// throughout and violates it at the end.
-    Holds,
+    Holds(u64),
     /// A path does: the invariant is not k-inductive.
-    Refuted,
+    Refuted(u64),
     /// The budget ended, or the solver declined: not a proof, and not a
     /// refutation.
-    Undecided,
+    Undecided(u64),
+}
+
+/// What one query of the 1-induction ([`Bmc::induction_step_of`]) said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Query {
+    /// The solver's answer.
+    pub answer: Answer,
+    /// The conflicts the solver had counted when it answered.
+    pub conflicts: u64,
+}
+
+/// A solver's answer to a query asking whether a claim can fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// It cannot: `Unsat`.
+    Unsat,
+    /// A state where it does: `Sat`.
+    Sat,
+    /// The budget ended, or the solver declined.
+    Unknown,
+}
+
+/// What the 1-induction of some invariants said ([`Bmc::induction_step_of`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    /// The verdict.
+    pub answer: Induction,
+    /// The inductive step, when it was asked.
+    pub step: Option<Query>,
 }
 
 /// What became of the sweep over the slice (issue #157).
@@ -2657,7 +2719,7 @@ impl Bmc {
                 && !self.induction_gave_up
             {
                 match self.induction_step(j, &transitions, tm)? {
-                    InductionStep::Holds => {
+                    InductionStep::Holds(_) => {
                         times.lap(&format!("step {j}: inductive step holds"));
                         self.induction = Some(j);
                         for later in (j + 1)..=depth {
@@ -2670,10 +2732,10 @@ impl Bmc {
                         }
                         break;
                     }
-                    InductionStep::Refuted => {
+                    InductionStep::Refuted(_) => {
                         times.lap(&format!("step {j}: inductive step refuted"))
                     }
-                    InductionStep::Undecided => {
+                    InductionStep::Undecided(_) => {
                         times.lap(&format!("step {j}: inductive step undecided"));
                         self.induction_gave_up = true;
                     }
@@ -3098,15 +3160,15 @@ impl Bmc {
                 && !self.induction_gave_up
             {
                 match self.induction_step(j, &transitions, tm)? {
-                    InductionStep::Holds => {
+                    InductionStep::Holds(_) => {
                         times.lap(&format!("step {j}: inductive step holds (the slice)"));
                         self.induction = Some(j);
                         break;
                     }
-                    InductionStep::Refuted => {
+                    InductionStep::Refuted(_) => {
                         times.lap(&format!("step {j}: inductive step refuted (the slice)"))
                     }
-                    InductionStep::Undecided => {
+                    InductionStep::Undecided(_) => {
                         times.lap(&format!("step {j}: inductive step undecided (the slice)"));
                         self.induction_gave_up = true;
                     }
@@ -3354,6 +3416,125 @@ impl Bmc {
             && !self.state_vars.is_empty()
     }
 
+    /// The inductive step of `invs` alone, at `k = 1`, under the smaller
+    /// budget of an induction asked beside an explicit search
+    /// (4,000 conflicts and five seconds): one
+    /// transition out of any state that satisfies the invariants and the
+    /// constraints, ending in a violation. The base case is not asked: a
+    /// search that has checked the initial states itself has it.
+    ///
+    /// # Errors
+    ///
+    /// A `Next`, a constraint or an invariant that does not encode.
+    pub fn induction_step_of(
+        &mut self,
+        invs: &[(String, KeraRef)],
+        tm: &mut TermManager,
+    ) -> core::result::Result<Asked, SetupError> {
+        let declined = |why: String| Asked {
+            answer: Induction::Declined(why),
+            step: None,
+        };
+        if let Some(why) = self.induction_unelective() {
+            return Ok(declined(why));
+        }
+        let (_, unsatisfiable) = self.assumed(tm)?;
+        if unsatisfiable.is_some() {
+            return Ok(declined(
+                "the assumptions on their own are inconsistent, so nothing is proved of a \
+                 state"
+                    .to_string(),
+            ));
+        }
+        if self.dropped_assumptions != 0 {
+            return Ok(declined(format!(
+                "{} assumption(s) could not be encoded",
+                self.dropped_assumptions
+            )));
+        }
+        let kept = std::mem::replace(&mut self.invs, invs.to_vec());
+        let out = self.ask_induction(tm);
+        self.invs = kept;
+        out
+    }
+
+    /// Why the inductive step is not asked of this specification, when it
+    /// is not.
+    fn induction_unelective(&self) -> Option<String> {
+        if !self.action_invariant_names.is_empty() {
+            return Some(
+                "an action invariant is checked, and the step is asked for state invariants \
+                 alone"
+                    .to_string(),
+            );
+        }
+        if !self.trace_params.is_empty() {
+            return Some("a trace invariant is checked".to_string());
+        }
+        if self.lasso.is_some() {
+            return Some("a temporal property is encoded as a lasso".to_string());
+        }
+        if !self.blocked.is_empty() {
+            return Some("traces are blocked by a `--max-error` search".to_string());
+        }
+        if self.dropped_assumptions != 0 {
+            return Some(format!(
+                "{} assumption(s) could not be encoded",
+                self.dropped_assumptions
+            ));
+        }
+        if self.invs.is_empty() || self.state_vars.is_empty() {
+            return Some("there is no state invariant to ask of".to_string());
+        }
+        None
+    }
+
+    /// The inductive step of `self.invs` at `k = 1`, under the budget of an
+    /// induction asked beside an explicit search.
+    fn ask_induction(&mut self, tm: &mut TermManager) -> core::result::Result<Asked, SetupError> {
+        let named = |name: &str, e: &EncodeError| SetupError::Encode {
+            name: name.to_string(),
+            why: e.to_string(),
+        };
+        let transition = self
+            .encoder
+            .encode_at(&self.next, 0, tm)
+            .map_err(|e| named("Next", &e))?;
+        let (step, answer) = match self.induction_step_budgeted(1, &[transition], tm, true)? {
+            InductionStep::Holds(c) => (
+                Query {
+                    answer: Answer::Unsat,
+                    conflicts: c,
+                },
+                Induction::Holds,
+            ),
+            InductionStep::Refuted(c) => (
+                Query {
+                    answer: Answer::Sat,
+                    conflicts: c,
+                },
+                Induction::Refuted,
+            ),
+            InductionStep::Undecided(c) => (
+                Query {
+                    answer: Answer::Unknown,
+                    conflicts: c,
+                },
+                Induction::Undecided,
+            ),
+        };
+        Ok(Asked {
+            answer,
+            step: Some(step),
+        })
+    }
+
+    /// The state invariants as they were lowered for the solver, by name.
+    #[must_use]
+    pub fn invariants(&self) -> &[(String, KeraRef)] {
+        &self.invs
+    }
+
     /// The `CONSTRAINT`s of state `step`, on `solver`.
     fn assert_state_constraints_at(
         &mut self,
@@ -3382,21 +3563,32 @@ impl Bmc {
     /// of the reachability the sweep has established. Under the step budget
     /// ([`INDUCTION_STEP_BUDGET`], [`INDUCTION_STEP_TIME`]), so an undecided
     /// answer is cheap.
+    #[allow(clippy::too_many_arguments)]
     fn induction_step(
         &mut self,
         k: u32,
         transitions: &[TermId],
         tm: &mut TermManager,
     ) -> core::result::Result<InductionStep, SetupError> {
+        self.induction_step_budgeted(k, transitions, tm, false)
+    }
+
+    /// [`Self::induction_step`] under the sweep's budget, or the smaller one
+    /// of an induction asked beside a search.
+    fn induction_step_budgeted(
+        &mut self,
+        k: u32,
+        transitions: &[TermId],
+        tm: &mut TermManager,
+        beside_search: bool,
+    ) -> core::result::Result<InductionStep, SetupError> {
         let named = |name: &str, e: &EncodeError| SetupError::Encode {
             name: name.to_string(),
             why: e.to_string(),
         };
         let mut solver = self.new_solver();
-        solver.set_conflict_limit(self.conflict_limit.map_or(INDUCTION_STEP_BUDGET, |limit| {
-            limit.min(INDUCTION_STEP_BUDGET)
-        }));
-        solver.set_timeout(INDUCTION_STEP_TIME);
+        solver.set_conflict_limit(self.step_budget(beside_search));
+        solver.set_timeout(self.step_time(beside_search));
         // Every assertion, kept for a dump (`NIXIE_TLA_DUMP_QUERY`).
         let mut roots = self.assumed.clone();
         for a in &roots {
@@ -3482,11 +3674,40 @@ impl Bmc {
         if let Ok(dir) = std::env::var("NIXIE_TLA_DUMP_QUERY") {
             dump_query(&format!("{dir}/ind_k{k}.smt2"), &roots, tm);
         }
-        Ok(match solver.check(tm) {
-            SolverResult::Unsat => InductionStep::Holds,
-            SolverResult::Sat => InductionStep::Refuted,
-            SolverResult::Unknown => InductionStep::Undecided,
+        let (answer, conflicts) = self.check_counting(&mut solver, tm);
+        Ok(match answer {
+            SolverResult::Unsat => InductionStep::Holds(conflicts),
+            SolverResult::Sat => InductionStep::Refuted(conflicts),
+            SolverResult::Unknown => InductionStep::Undecided(conflicts),
         })
+    }
+
+    /// The inductive step's budget in conflicts: the sweep's own, or the
+    /// smaller one of the induction asked beside an explicit search.
+    fn step_budget(&self, beside_search: bool) -> u64 {
+        let full = if beside_search {
+            INDUCTION_PREPASS_BUDGET
+        } else {
+            INDUCTION_STEP_BUDGET
+        };
+        self.conflict_limit.map_or(full, |limit| limit.min(full))
+    }
+
+    /// The time budget that goes with [`Self::step_budget`].
+    fn step_time(&self, beside_search: bool) -> core::time::Duration {
+        if beside_search {
+            INDUCTION_PREPASS_TIME
+        } else {
+            INDUCTION_STEP_TIME
+        }
+    }
+
+    /// `solver.check`, with the conflicts the solver had counted when it
+    /// answered.
+    fn check_counting(&mut self, solver: &mut Solver, tm: &mut TermManager) -> (SolverResult, u64) {
+        let answer = solver.check(tm);
+        let conflicts = solver.stats().conflicts;
+        (answer, conflicts)
     }
 
     /// The one frame containment probe for step `j` (issue #20, step 6):

@@ -195,6 +195,11 @@ pub fn analyze(input: &Input<'_>) -> Frames {
         .saturating_add(input.range_vars.len())
         .saturating_mul(4)
         .saturating_add(16);
+    // What each universe holds, by value, kept across the rounds. The
+    // rounds' deduplication reads it; it once formatted every term of
+    // every universe on every round, which was two thirds of the
+    // preparation of a specification with many rounds.
+    let mut held: HashMap<String, rustc_hash::FxHashSet<KeraRef>> = HashMap::new();
     let mut settled = false;
     for _ in 0..rounds {
         let mut grown = HashMap::new();
@@ -218,7 +223,7 @@ pub fn analyze(input: &Input<'_>) -> Frames {
             input.max_candidates,
             &mut unreadable,
         );
-        let changed = merge_into(&mut state, grown, input.max_candidates);
+        let changed = merge_into(&mut state, &mut held, grown, input.max_candidates);
         poison(&mut state, &mut unreadable);
         if !changed {
             settled = true;
@@ -285,23 +290,29 @@ enum VarKind {
 /// when nothing changed – the fixpoint is reached.
 fn merge_into(
     state: &mut HashMap<String, Result<Vec<KeraRef>, NoFrame>>,
+    held: &mut HashMap<String, rustc_hash::FxHashSet<KeraRef>>,
     grown: HashMap<String, Vec<KeraRef>>,
     max_candidates: usize,
 ) -> bool {
     let mut changed = false;
     for (v, elems) in grown {
         if let Ok(cur) = state.entry(v.clone()).or_insert_with(|| Ok(Vec::new())) {
-            // Deduplicated by value (`normalize_elements`'s key), not by
-            // pointer: a round's inherited candidates come back as fresh
-            // `Rc`s of values already present, and pointer identity would
-            // grow the universe with value-duplicates until the budget
-            // poisons a variable whose true universe is small.
-            let mut seen: std::collections::HashSet<String> =
-                cur.iter().map(|e| format!("{e:?}")).collect();
+            // Deduplicated by value, not by pointer: a round's inherited
+            // candidates come back as fresh `Rc`s of values already
+            // present, and pointer identity would grow the universe with
+            // value-duplicates until the budget poisons a variable whose
+            // true universe is small.
+            // A term may hold a memo table, which has interior mutability;
+            // it hashes by its address and compares by pointer, so a
+            // term's hash and equality do not change while it is in a set.
+            #[allow(clippy::mutable_key_type)]
+            let seen = held
+                .entry(v.clone())
+                .or_insert_with(|| cur.iter().cloned().collect());
             let mut poisoned = false;
             for e in elems {
                 let e = eval_literal(&e).unwrap_or(e);
-                if !seen.insert(format!("{e:?}")) {
+                if !seen.insert(Rc::clone(&e)) {
                     continue;
                 }
                 if cur.len() >= max_candidates {
@@ -1131,7 +1142,14 @@ fn elements(
 /// term. Deduplicated by value, so the universe counts *values*, not
 /// spellings.
 fn normalize_elements(elems: Vec<KeraRef>) -> Vec<KeraRef> {
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // By value, as a set of the terms themselves. This formatted every
+    // element and kept the strings, which – called for every assignment on
+    // every round of the fixpoint – was most of the preparation of a
+    // specification with many rounds and large universes.
+    // As in `merge_into`: the memo table a term may hold hashes by its
+    // address, so the term is a stable key.
+    #[allow(clippy::mutable_key_type)]
+    let mut seen: rustc_hash::FxHashSet<KeraRef> = rustc_hash::FxHashSet::default();
     let mut out = Vec::with_capacity(elems.len());
     let mut eval = nixie_tla::Evaluator::new();
     for e in elems {
@@ -1142,8 +1160,7 @@ fn normalize_elements(elems: Vec<KeraRef>) -> Vec<KeraRef> {
             },
             Err(_) => e,
         };
-        let key = format!("{e:?}");
-        if seen.insert(key) {
+        if seen.insert(Rc::clone(&e)) {
             out.push(e);
         }
     }

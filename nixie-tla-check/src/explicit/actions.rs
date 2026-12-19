@@ -30,14 +30,24 @@
 //! membership `self \in active` read one cell. The written cells come from
 //! the shapes the enumeration itself assigns: `x' = e`, `x' = [x EXCEPT ![i] = v]`, `x' =
 //! x \cup S`, `x' = x \ S`, `x' \in S`, `UNCHANGED`. A read is every
-//! unprimed occurrence of a state variable outside those shapes, and every
-//! read of a successor variable (its value is computed from the whole
-//! variable it is assigned from). A shape the analysis does not know is the
-//! whole variable; an operator it cannot see into (`Opaque`, a `RECURSIVE`
-//! call it cannot expand) is the whole state.
+//! unprimed occurrence of a state variable outside those shapes, and a
+//! read of a successor: `x'[i]` reads that cell when the action assigns
+//! `x'` – a successor nothing assigns is free, any value, a whole write –
+//! and any other successor value reads the whole variable. An assignment
+//! determines the successor only where the action asserts it, its own
+//! conjunction or an existential's body: under a negation `~(x' = x)` is a
+//! whole write. A membership of an element the analysis cannot name, in
+//! direct positive position – `m \subseteq sent`, which lowers to `\A v
+//! \in m : v \in sent` – is a **monotone read**: it conflicts with no
+//! addition to the set and with every removal or whole write. Under a
+//! negation, in the condition of an `IF`, kept as a value or ranging over
+//! the set, it is a read of the whole variable. A shape the analysis does
+//! not know is the whole variable; an operator it cannot see into
+//! (`Opaque`, a `RECURSIVE` call it cannot expand) is the whole state.
 //!
 //! Two instances are **independent** when neither writes a cell the other
-//! reads or writes. That is the read/write criterion of partial order
+//! reads or writes, nor a set the other reads only through memberships in
+//! a way that is not an addition. That is the read/write criterion of partial order
 //! reduction at cell granularity: at variable granularity every action of
 //! every process writes `pc`, and nothing is ever independent. A footprint
 //! over-approximates, so an independence it reports is a fact about every
@@ -87,6 +97,13 @@ impl Key {
         }
     }
 
+    /// The variable the key is on.
+    fn on_name(&self) -> Name {
+        match self {
+            Self::Whole(v) | Self::Cell(v, _) => v.clone(),
+        }
+    }
+
     /// Whether a write of `self` changes what `other` reads or writes.
     fn conflicts(&self, other: &Key) -> bool {
         match (self, other) {
@@ -101,6 +118,16 @@ impl Key {
 pub(crate) struct Footprint {
     reads: Vec<Key>,
     writes: Vec<Key>,
+    /// The writes that only add members to a set, `x' = x \cup S` cell by
+    /// cell. Nothing an action only reads through memberships can lose by
+    /// them.
+    adds: Vec<Key>,
+    /// The sets read only through a membership of an element the analysis
+    /// cannot name, at direct positive position: `\A v \in m : v \in x`,
+    /// which is what `m \subseteq x` lowers to. Such a read is true of a
+    /// set and stays true of everything the set grows into, so it conflicts
+    /// with a removal or a whole write and with no addition.
+    mono: Vec<Name>,
     /// An operator the analysis could not see into: every variable read and
     /// written.
     unknown: bool,
@@ -119,8 +146,22 @@ impl Footprint {
         }
     }
 
+    fn add(&mut self, k: Key) {
+        self.write(k.clone());
+        if !self.adds.contains(&k) {
+            self.adds.push(k);
+        }
+    }
+
+    fn mono(&mut self, var: &Name) {
+        if !self.mono.iter().any(|v| v == var) {
+            self.mono.push(var.clone());
+        }
+    }
+
     /// Whether this footprint's writes touch a cell the other reads or
-    /// writes.
+    /// writes, or a set the other reads only through memberships in a way
+    /// that is not an addition.
     fn interferes_with(&self, other: &Footprint) -> bool {
         self.writes.iter().any(|w| {
             other
@@ -128,7 +169,10 @@ impl Footprint {
                 .iter()
                 .chain(&other.writes)
                 .any(|k| w.conflicts(k))
-        })
+        }) || self
+            .writes
+            .iter()
+            .any(|w| other.mono.iter().any(|x| w.on(x)) && !self.adds.iter().any(|a| a == w))
     }
 
     /// The variables the footprint names.
@@ -139,6 +183,7 @@ impl Footprint {
             .map(|k| match k {
                 Key::Whole(v) | Key::Cell(v, _) => v.clone(),
             })
+            .chain(self.mono.iter().cloned())
             .collect()
     }
 }
@@ -472,6 +517,16 @@ impl Actions {
     pub(crate) fn writes(&self, i: usize) -> &[Key] {
         &self.actions[i].footprint.writes
     }
+
+    #[cfg(test)]
+    pub(crate) fn monotone(&self, i: usize) -> Vec<String> {
+        self.actions[i]
+            .footprint
+            .mono
+            .iter()
+            .map(|n| n.as_str().to_string())
+            .collect()
+    }
 }
 
 /// The state variables a term reads, or `None` when the analysis cannot
@@ -632,6 +687,22 @@ struct Analyzer<'a> {
     recursive: &'a HashMap<String, RecDef>,
     binding: &'a [(Name, Value)],
     fp: Footprint,
+    /// Whether the term is in direct positive boolean position: reached
+    /// from the action through conjunctions, disjunctions, the body of an
+    /// existential or of a universal, and the branches of an `IF` – never
+    /// under a negation, in the condition of an `IF`, or where a value is
+    /// built. A membership there is a monotone read.
+    direct: bool,
+    /// Whether an assignment here determines its variable's successor: the
+    /// action's own conjunctions, and the body of an existential. Under a
+    /// negation, a disjunction, an `IF` or a universal it constrains the
+    /// successor and leaves it free.
+    assigning: bool,
+    /// The variables an assignment in such a position determines.
+    assigned: HashSet<Name>,
+    /// Reads of a successor, resolved once the walk knows whether the
+    /// action assigns the variable: `(variable, cell, under ENABLED)`.
+    pending: Vec<(Name, Key, bool)>,
     /// The binders in scope, which shadow state variables of the same name.
     bound: Vec<Name>,
     /// The recursive definitions being expanded, which end a cycle.
@@ -657,6 +728,10 @@ impl<'a> Analyzer<'a> {
             recursive,
             binding,
             fp: Footprint::default(),
+            direct: true,
+            assigning: true,
+            assigned: HashSet::default(),
+            pending: Vec::new(),
             bound: Vec::new(),
             expanding: Vec::new(),
             expansions: 0,
@@ -664,7 +739,33 @@ impl<'a> Analyzer<'a> {
             shadow: 0,
         };
         this.term(term, ev);
+        // A read of a successor cell reads that cell when the action
+        // assigns the variable – `rcvd'[self] # {}` beside `rcvd' = […]`
+        // constrains the action's own choice. A successor the action never
+        // assigns is free: any value at all, a whole write, and the read of
+        // it a read of the whole variable.
+        let pending = std::mem::take(&mut this.pending);
+        for (v, key, shadowed) in pending {
+            if this.assigned.contains(&v) {
+                this.fp.read(key);
+            } else {
+                this.fp.read(Key::Whole(v.clone()));
+                if !shadowed {
+                    this.fp.write(Key::Whole(v));
+                }
+            }
+        }
         this.fp
+    }
+
+    /// Walk `t` from the position `(direct, assigning)`.
+    fn walk(&mut self, t: &KeraRef, ev: &mut Evaluator, direct: bool, assigning: bool) {
+        let (d, a) = (self.direct, self.assigning);
+        self.direct = direct;
+        self.assigning = assigning;
+        self.term(t, ev);
+        self.direct = d;
+        self.assigning = a;
     }
 
     fn is_state(&self, n: &Name) -> bool {
@@ -711,9 +812,11 @@ impl<'a> Analyzer<'a> {
     }
 
     /// The cells an update of `var` by `set` writes: `set`'s members when
-    /// they are known and few, else the whole variable.
-    fn cells(&mut self, var: &Name, set: &KeraRef, ev: &mut Evaluator) {
+    /// they are known and few, else the whole variable. An addition is kept
+    /// apart from a removal: a membership read survives the one.
+    fn cells(&mut self, var: &Name, set: &KeraRef, ev: &mut Evaluator, add: bool) {
         let whole = Key::Whole(var.clone());
+
         let members: Option<Vec<Value>> = match set.as_ref() {
             Kera::Var(n) => self.binder_value(n).map(|v| vec![v]),
             _ => match self.ground(set, ev) {
@@ -729,7 +832,12 @@ impl<'a> Analyzer<'a> {
             Some(m) if m.is_empty() => {}
             Some(m) => {
                 for v in m {
-                    self.write(Key::Cell(var.clone(), Rc::new(v)));
+                    let key = Key::Cell(var.clone(), Rc::new(v));
+                    if add {
+                        self.fp.add(key);
+                    } else {
+                        self.write(key);
+                    }
                 }
             }
             None => self.write(whole),
@@ -761,27 +869,40 @@ impl<'a> Analyzer<'a> {
                     self.read(Key::Whole(n.clone()));
                 }
             }
-            Kera::Prime(inner) => match inner.as_ref() {
-                // A read of the successor: its value is computed from the
-                // whole variable it is assigned from.
-                Kera::Var(n) => {
-                    if self.is_state(n) {
-                        self.read(Key::Whole(n.clone()));
+            // A read of the successor: resolved when the walk is done, once
+            // it is known whether the action assigns the variable.
+            Kera::Prime(inner) => {
+                // `x'[i]`: the cell of the successor, by its index where the
+                // index is a value. What the index reads is read.
+                let cell = match inner.as_ref() {
+                    Kera::FunApp(f, i) => match f.as_ref() {
+                        Kera::Var(n) if self.is_state(n) => {
+                            Some((n.clone(), self.index_key(n, i, ev), i.clone()))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                match cell {
+                    Some((n, key, index)) => {
+                        self.pending.push((n.clone(), key, self.shadow > 0));
+                        self.walk(&index, ev, false, false);
+                    }
+                    // Any other successor value is computed from the whole
+                    // variable it is assigned from: `x'` itself, `x' \cup
+                    // e`, `[x EXCEPT …]`.
+                    None => {
+                        for v in vars_in(inner, &self.bound, self.vars.as_ref()) {
+                            self.pending
+                                .push((v.clone(), Key::Whole(v), self.shadow > 0));
+                        }
                     }
                 }
-                _ => {
-                    // A successor value other than a variable's own: every
-                    // variable in it is read and written whole.
-                    for v in vars_in(inner, &self.bound, self.vars.as_ref()) {
-                        self.write(Key::Whole(v.clone()));
-                        self.read(Key::Whole(v));
-                    }
-                }
-            },
+            }
             Kera::Eq(l, r) => {
                 if !self.update(l, r, ev) && !self.update(r, l, ev) {
-                    self.term(l, ev);
-                    self.term(r, ev);
+                    self.walk(l, ev, false, false);
+                    self.walk(r, ev, false, false);
                 }
             }
             Kera::In(x, s) => {
@@ -789,40 +910,75 @@ impl<'a> Analyzer<'a> {
                 if let Kera::Prime(inner) = x.as_ref() {
                     for v in vars_in(inner, &self.bound, self.vars.as_ref()) {
                         self.write(Key::Whole(v.clone()));
+                        if self.assigning {
+                            self.assigned.insert(v);
+                        }
                     }
-                    self.term(s, ev);
+                    self.walk(s, ev, false, false);
                 } else if let Kera::Var(n) = s.as_ref()
                     && self.is_state(n)
                 {
-                    // A membership test reads one cell of a set-valued
-                    // variable: whether the element is in it, and nothing
-                    // else. A set the term cannot value is the whole set.
-                    let key = self.index_key(n, x, ev);
-                    self.read(key);
-                    self.term(x, ev);
+                    // A membership test of a set-valued variable. An element
+                    // the term can value reads one cell: whether the element
+                    // is in it, and nothing else. One it cannot – a bound
+                    // choice – reads the whole set, unless it stands in
+                    // direct positive position: there what it reads is only
+                    // that the set holds its members, which no addition
+                    // undoes, a monotone read.
+                    match self.ground(x, ev) {
+                        Some(v) => self.read(Key::Cell(n.clone(), v)),
+                        None if self.direct => self.fp.mono(n),
+                        None => self.read(Key::Whole(n.clone())),
+                    }
+                    self.walk(x, ev, false, false);
                 } else {
-                    self.term(x, ev);
-                    self.term(s, ev);
+                    self.walk(x, ev, false, false);
+                    self.walk(s, ev, false, false);
                 }
             }
             Kera::FunApp(f, i) => {
                 // An application reads one cell; the index reads what it
-                // reads.
-                if let Kera::Var(n) = f.as_ref()
-                    && self.is_state(n)
-                {
-                    let key = self.index_key(n, i, ev);
-                    self.read(key);
-                } else {
-                    self.term(f, ev);
+                // reads. `x'[i]` lowers as the application of `x'`: a read
+                // of the successor's cell, resolved like any other.
+                let (key, succ) = match f.as_ref() {
+                    Kera::Var(n) if self.is_state(n) => (Some(self.index_key(n, i, ev)), false),
+                    Kera::Prime(g) => match g.as_ref() {
+                        Kera::Var(n) if self.is_state(n) => (Some(self.index_key(n, i, ev)), true),
+                        _ => (None, false),
+                    },
+                    _ => (None, false),
+                };
+                match (key, succ) {
+                    (Some(key), false) => self.read(key),
+                    (Some(key), true) => self.pending.push((key.on_name(), key, self.shadow > 0)),
+                    (None, _) => self.walk(f, ev, false, false),
                 }
-                self.term(i, ev);
+                self.walk(i, ev, false, false);
+            }
+            Kera::Not(x) => self.walk(x, ev, false, false),
+            Kera::And(xs) => {
+                for c in xs {
+                    self.term(c, ev);
+                }
+            }
+            Kera::Or(xs) => {
+                // Each disjunct leaves the other's variables free.
+                let d = self.direct;
+                for c in xs {
+                    self.walk(c, ev, d, false);
+                }
+            }
+            Kera::Ite(c, a, b) => {
+                self.walk(c, ev, false, false);
+                let d = self.direct;
+                self.walk(a, ev, d, false);
+                self.walk(b, ev, d, false);
             }
             // A call of a recursive operator reads what its body reads under
             // its arguments.
             Kera::RecCall { name, args } => {
                 for a in args {
-                    self.term(a, ev);
+                    self.walk(a, ev, false, false);
                 }
                 let Some(def) = self.recursive.get(name.as_str()) else {
                     self.fp.unknown = true;
@@ -844,36 +1000,59 @@ impl<'a> Analyzer<'a> {
                 let body = nixie_tla::lower::pin_unprimed(&def.body, &map);
                 self.expansions += 1;
                 self.expanding.push(name.clone());
-                self.term(&body, ev);
+                let d = self.direct;
+                self.walk(&body, ev, d, false);
                 self.expanding.pop();
             }
             Kera::Opaque(..) => self.fp.unknown = true,
             Kera::Enabled(a) => {
                 self.shadow += 1;
-                self.term(a, ev);
+                self.walk(a, ev, false, false);
                 self.shadow -= 1;
             }
-            Kera::Forall { var, set, body }
-            | Kera::Exists { var, set, body }
-            | Kera::Choose { var, set, body }
-            | Kera::Map {
+            // A universal's body is a conjunction and keeps its position;
+            // its bound set grows the conjunction, so a read there is never
+            // monotone.
+            Kera::Forall { var, set, body } => {
+                self.walk(set, ev, false, false);
+                let d = self.direct;
+                self.bind(var, |s| s.walk(body, ev, d, false));
+            }
+            // An existential's body is the action's own choice: it keeps
+            // the position, and an assignment in it determines the
+            // successor.
+            Kera::Exists { var, set, body } => {
+                self.walk(set, ev, false, false);
+                let (d, a) = (self.direct, self.assigning);
+                self.bind(var, |s| s.walk(body, ev, d, a));
+            }
+            Kera::Choose { var, set, body } => {
+                self.walk(set, ev, false, false);
+                self.bind(var, |s| s.walk(body, ev, false, false));
+            }
+            Kera::Map {
                 var,
                 set,
                 expr: body,
             }
             | Kera::FunDef { var, set, body }
             | Kera::RecFun { var, set, body, .. } => {
-                self.term(set, ev);
-                self.bind(var, |s| s.term(body, ev));
+                self.walk(set, ev, false, false);
+                self.bind(var, |s| s.walk(body, ev, false, false));
             }
             Kera::Filter { var, set, pred } => {
-                self.term(set, ev);
-                self.bind(var, |s| s.term(pred, ev));
+                self.walk(set, ev, false, false);
+                self.bind(var, |s| s.walk(pred, ev, false, false));
             }
-            Kera::ChooseUnbounded { var, body } => self.bind(var, |s| s.term(body, ev)),
+            Kera::ChooseUnbounded { var, body } => {
+                self.bind(var, |s| s.walk(body, ev, false, false))
+            }
+            // A `LET`'s value may be read wherever its name is used, as a
+            // value; its body is where it is used.
             Kera::Let { var, value, body } => {
-                self.term(value, ev);
-                self.bind(var, |s| s.term(body, ev));
+                self.walk(value, ev, false, false);
+                let (d, a) = (self.direct, self.assigning);
+                self.bind(var, |s| s.walk(body, ev, d, a));
             }
             Kera::Fold {
                 acc,
@@ -883,17 +1062,17 @@ impl<'a> Analyzer<'a> {
                 body,
                 ..
             } => {
-                self.term(base, ev);
-                self.term(collection, ev);
+                self.walk(base, ev, false, false);
+                self.walk(collection, ev, false, false);
                 self.bound.push(acc.clone());
                 self.bound.push(elem.clone());
-                self.term(body, ev);
+                self.walk(body, ev, false, false);
                 self.bound.pop();
                 self.bound.pop();
             }
             other => {
                 for c in other.children() {
-                    self.term(c, ev);
+                    self.walk(c, ev, false, false);
                 }
             }
         }
@@ -901,7 +1080,9 @@ impl<'a> Analyzer<'a> {
 
     /// `target = rhs` as an assignment, when `target` is a successor
     /// variable or a tuple of them. `true` when it was, and nothing more of
-    /// the two terms is to be read.
+    /// the two terms is to be read. In a position that assigns – the
+    /// action's own conjunction, an existential's body – it determines the
+    /// variable's successor; elsewhere it only constrains a free one.
     fn update(&mut self, target: &KeraRef, rhs: &KeraRef, ev: &mut Evaluator) -> bool {
         let Kera::Prime(inner) = target.as_ref() else {
             return false;
@@ -911,29 +1092,39 @@ impl<'a> Analyzer<'a> {
                 let var = n.clone();
                 let same = |t: &KeraRef| matches!(t.as_ref(), Kera::Var(m) if m == n);
                 if same(rhs) {
-                    // `UNCHANGED`.
+                    // `UNCHANGED`: no read and no write. Under a negation –
+                    // `~(x' = x)` – the successor is any other value: a
+                    // whole write.
+                    if self.assigning {
+                        self.assigned.insert(n.clone());
+                    } else {
+                        self.write(Key::Whole(n.clone()));
+                    }
                     return true;
+                }
+                if self.assigning {
+                    self.assigned.insert(n.clone());
                 }
                 match rhs.as_ref() {
                     Kera::Except { fun, index, value } if same(fun) => {
                         let key = self.index_key(&var, index, ev);
                         self.write(key);
-                        self.term(index, ev);
-                        self.term(value, ev);
+                        self.walk(index, ev, false, false);
+                        self.walk(value, ev, false, false);
                     }
                     Kera::SetBin(SetOp::Union, a, s) | Kera::SetBin(SetOp::Union, s, a)
                         if same(a) =>
                     {
-                        self.cells(&var, s, ev);
-                        self.term(s, ev);
+                        self.cells(&var, s, ev, true);
+                        self.walk(s, ev, false, false);
                     }
                     Kera::SetBin(SetOp::Difference, a, s) if same(a) => {
-                        self.cells(&var, s, ev);
-                        self.term(s, ev);
+                        self.cells(&var, s, ev, false);
+                        self.walk(s, ev, false, false);
                     }
                     _ => {
                         self.write(Key::Whole(n.clone()));
-                        self.term(rhs, ev);
+                        self.walk(rhs, ev, false, false);
                     }
                 }
                 true
@@ -955,12 +1146,24 @@ impl<'a> Analyzer<'a> {
                         matches!((y.as_ref(), x.as_ref()), (Kera::Var(a), Kera::Var(b)) if a == b)
                     }));
                 if unchanged {
+                    if self.assigning {
+                        for n in vars.iter().copied() {
+                            self.assigned.insert((*n).clone());
+                        }
+                    } else {
+                        for n in vars.iter().copied() {
+                            self.write(Key::Whole((*n).clone()));
+                        }
+                    }
                     return true;
                 }
-                for n in vars {
-                    self.write(Key::Whole(n.clone()));
+                for n in &vars {
+                    if self.assigning {
+                        self.assigned.insert((*n).clone());
+                    }
+                    self.write(Key::Whole((*n).clone()));
                 }
-                self.term(rhs, ev);
+                self.walk(rhs, ev, false, false);
                 true
             }
             _ => false,
@@ -1010,6 +1213,7 @@ fn vars_in(t: &KeraRef, shadowed: &[Name], vars: &HashSet<Name>) -> Vec<Name> {
 #[cfg(test)]
 mod tests {
     use super::{Actions, Key};
+
     use nixie_tla::KeraRef;
     use std::rc::Rc;
 
@@ -1140,16 +1344,171 @@ mod tests {
         assert_eq!(shown(a.reads(0)), vec!["sent"]);
     }
 
+    /// A process receives – a set `m` chosen under one reading of `sent`,
+    /// given by `read` – against a process that writes `sent` by `rhs`. The
+    /// choice set is too large for `m` to be instantiated: it stays a bound
+    /// choice inside the action.
+    fn receive_against_a_write(read: &str, rhs: &str) -> Actions {
+        table(
+            "",
+            &format!(
+                r#"\E self \in {{n1, n2}} :
+                    \/ \E m \in SUBSET (1..10) : ({read}) /\ rcvd' = [rcvd EXCEPT ![self] = m] /\ sent' = sent
+                    \/ sent' = {rhs} /\ rcvd' = rcvd"#
+            ),
+            &["sent", "rcvd"],
+        )
+    }
+
     #[test]
-    fn a_read_of_the_successor_is_a_read_of_the_whole_variable() {
+    fn a_subset_choice_survives_the_unions_of_other_processes() {
+        // `m \subseteq sent` lowers to `\A v \in m : v \in sent`.
+        let a = receive_against_a_write(r"m \subseteq sent", r"sent \cup {self}");
+        assert_eq!(a.len(), 4);
+        // The receive writes a cell of `rcvd` and the union adds a cell of
+        // `sent`: every pair is independent, within a process too.
+        for i in 0..4 {
+            for j in 0..4 {
+                if i != j {
+                    assert!(a.independent(i, j), "{i} vs {j}");
+                }
+            }
+        }
+        // The receive reads no cell of `sent` by name: only that it holds
+        // `m`, which the other process's addition keeps true.
+        assert_eq!(shown(a.reads(0)), Vec::<String>::new());
+        assert_eq!(a.monotone(0), vec!["sent"]);
+        assert!(
+            a.monotone(2).is_empty(),
+            "the union reads nothing of `sent`"
+        );
+    }
+
+    #[test]
+    fn a_removal_breaks_a_subset_choice() {
+        // `sent' = sent \ {self}` can take a member of `m` away.
+        let a = receive_against_a_write(r"m \subseteq sent", r"sent \ {self}");
+        assert!(!a.independent(0, 2));
+        assert_eq!(a.monotone(0), vec!["sent"], "still a monotone read");
+        assert_eq!(
+            shown(a.writes(2)),
+            vec!["sent[1]"],
+            "and a removal, not an addition"
+        );
+    }
+
+    #[test]
+    fn the_same_subset_in_a_negation_is_a_whole_read() {
+        // `~(m \subseteq sent)`: an addition can make it false.
+        let a = receive_against_a_write(r"~(m \subseteq sent)", r"sent \cup {self}");
+        assert!(!a.independent(0, 2));
+        assert_eq!(shown(a.reads(0)), vec!["sent"]);
+        assert!(a.monotone(0).is_empty());
+    }
+
+    #[test]
+    fn a_subset_in_the_condition_of_an_if_is_a_whole_read() {
+        // `c => a \/ b` is read both ways: the subset stands in a condition.
+        let a = receive_against_a_write(r"(m \subseteq sent) => m # {}", r"sent \cup {self}");
+        assert!(!a.independent(0, 2));
+        assert_eq!(shown(a.reads(0)), vec!["sent"]);
+    }
+
+    #[test]
+    fn a_membership_kept_as_a_value_is_a_whole_read() {
+        // The truth of the subset is written into the state: an addition
+        // changes the successor.
+        let a = table(
+            "",
+            r#"\E self \in {n1, n2} :
+                \/ \E m \in SUBSET (1..10) : pc' = [pc EXCEPT ![self] = (m \subseteq sent)] /\ sent' = sent
+                \/ sent' = sent \cup {self} /\ pc' = pc"#,
+            &["pc", "sent"],
+        );
+        assert!(!a.independent(0, 2));
+        assert_eq!(shown(a.reads(0)), vec!["sent"]);
+    }
+
+    #[test]
+    fn ranging_over_the_set_is_a_whole_read() {
+        // `\A v \in sent : P(v)`: an addition adds an obligation.
+        let a = table(
+            "",
+            r#"\E self \in {n1, n2} :
+                \/ (\A v \in sent : v # self) /\ pc' = [pc EXCEPT ![self] = 1] /\ sent' = sent
+                \/ sent' = sent \cup {self} /\ pc' = pc"#,
+            &["pc", "sent"],
+        );
+        assert!(!a.independent(0, 2));
+        assert_eq!(shown(a.reads(0)), vec!["sent"]);
+    }
+
+    #[test]
+    fn an_if_on_a_subset_splits_into_a_half_that_survives_and_a_half_that_does_not() {
+        // `IF m \subseteq sent THEN pc[self] := 1 ELSE pc[self] := 2` is two
+        // leaves: `m \subseteq sent /\ …` and `~(m \subseteq sent) /\ …`. An
+        // addition keeps the first enabled and can end the second.
+        let a = table(
+            "",
+            r#"\E self \in {n1, n2} :
+                \/ \E m \in SUBSET (1..10) : (IF m \subseteq sent THEN pc' = [pc EXCEPT ![self] = 1] ELSE pc' = [pc EXCEPT ![self] = 2]) /\ sent' = sent
+                \/ sent' = sent \cup {self} /\ pc' = pc"#,
+            &["pc", "sent"],
+        );
+        assert_eq!(a.len(), 6);
+        assert_eq!(a.monotone(0), vec!["sent"], "the positive half");
+        assert!(a.independent(0, 4), "the positive half survives the union");
+        assert_eq!(shown(a.reads(2)), vec!["sent"], "the negative half");
+        assert!(!a.independent(2, 4), "the negative half is bound to it");
+    }
+
+    #[test]
+    fn a_read_of_a_successor_cell_reads_that_cell() {
         let a = table(
             "",
             r#"\E self \in {n1, n2} : pc' = [pc EXCEPT ![self] = "b"] /\ pc'[self] = "b" /\ sent' = sent \cup {self}"#,
             &["pc", "sent"],
         );
-        // `pc'[self]` reads the successor's whole pc, so each action reads
-        // what the other writes.
+        // `pc'[self]` constrains the action's own choice of its own cell:
+        // `rcvd'[self] # {}` beside `rcvd' = [rcvd EXCEPT ![self] = …]`. Each
+        // action reads the cell it writes, and the other's is untouched.
+        for i in 1..=2 {
+            assert_eq!(shown(a.reads(i - 1)), vec![format!("pc[{i}]")]);
+            assert_eq!(
+                shown(a.writes(i - 1)),
+                vec![format!("pc[{i}]"), format!("sent[{i}]")]
+            );
+        }
+        assert!(a.independent(0, 1));
+    }
+
+    #[test]
+    fn a_read_of_another_actions_successor_cell_is_a_dependence() {
+        let a = table(
+            "",
+            r#"\E self \in {n1, n2} : pc' = [pc EXCEPT ![self] = "b"] /\ pc'[n1] = "b""#,
+            &["pc"],
+        );
+        // The second reads the cell the first writes.
         assert!(!a.independent(0, 1));
+        assert_eq!(shown(a.reads(1)), vec!["pc[1]"]);
+    }
+
+    #[test]
+    fn a_successor_read_where_nothing_assigns_it_leaves_it_free() {
+        // `pc'[n1] = "b"` alone does not assign `pc'`: every other location
+        // takes any value, which is a whole write.
+        let a = table("", r#"pc'[n1] = "b" /\ x' = x"#, &["pc", "x"]);
+        assert_eq!(shown(a.writes(0)), vec!["pc"]);
+        assert_eq!(shown(a.reads(0)), vec!["pc"]);
+    }
+
+    #[test]
+    fn a_negated_unchanged_is_a_whole_write() {
+        // `~(x' = x)`: the successor is any other value.
+        let a = table("", r#"~(x' = x) /\ pc' = pc"#, &["pc", "x"]);
+        assert_eq!(shown(a.writes(0)), vec!["x"]);
+        assert_eq!(shown(a.reads(0)), Vec::<String>::new());
     }
 
     #[test]
