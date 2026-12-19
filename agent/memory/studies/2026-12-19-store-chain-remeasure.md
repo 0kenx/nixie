@@ -113,3 +113,90 @@ store congruence as implications.
 - The discipline of de Moura & Bjørner that the issue proposes: not started.
 - Wall clocks and the 270-cell differential with model validation: the box was
   loaded; nothing here changes a solving path, so no gate was due.
+
+## 5. The integer index, root-caused (second pass)
+
+Same day, same binaries, same loaded box; counters only. The generator's
+`--sorts uf` changed two sorts at once. Split (`outputs/s158/gen_mix/`):
+indices uninterpreted with `Int` elements, and `Int` indices with
+uninterpreted elements.
+
+| N | both `Int` | indices uf, elements `Int` | indices `Int`, elements uf | both uf |
+|---:|---:|---:|---:|---:|
+| 16 `base` | 1,045 | **1,096** | 285 | 84 |
+| 24 `base` | 7,452 | **8,201** | 702 | 135 |
+| 32 `base` | 22,037 | **18,738** | 1,277 | 102 |
+| 16 `rep` | 2,249 | **1,419** | 492 | 103 |
+| 24 `rep` | 15,353 | **9,880** | 1,460 | 228 |
+| 32 `rep` | 38,979 | **29,263** | 2,704 | 286 |
+
+It is the **elements**: arithmetic owning the values read from the chains.
+The `Int` index is a second, smaller factor (84 → 1,277 at N = 32).
+
+**Where the conflicts come from** (`base` sat, N = 16; a temporary trace at
+every place the theory manager raises a conflict, binary `nixie-s158b`):
+
+| | `Int` elements | `Int` indices, uf elements | both uf |
+|---|---:|---:|---:|
+| arithmetic at the final check | **901** | 121 | 0 |
+| theory, at assignment | 92 | 139 | 74 |
+| clause (assertion walk) | 52 | 25 | 10 |
+
+901 of the 1,045 are `ArithSolver::check` finding the *complete* assignment
+infeasible. The conflict terms are **cycles of order literals among the
+indices and the read point**: `(< i13 i14) ∧ (< i14 i15) ∧ (< i15 t) ∧
+(> i13 t)`, 2 to 10 literals, dominated by `(< i_k i_{k+1})` and `t` against
+each `i_k`. Every one runs through `t = sk(L, R)`, an application. Each
+disequality `i_a ≠ i_b` becomes `<` or `>`, the search commits orders
+freely, and the cycle is found hundreds of decisions after it closes (the
+sample conflicts sat at decision levels 79–98): 290 K decisions for 1,045
+conflicts, against 16 per conflict when both sorts are uninterpreted.
+
+**Why it is late, in the code's words.** In the general LIA mix no
+difference engine runs: the dense one "serves the pure difference-logic
+route only", the sparse one is for the declared difference logics and
+"never for the general LIA mix" (`diff_primary_check`). Order atoms go to
+the simplex, and at assignment time arithmetic runs only "a cheap
+crossed-bound probe here, full LP solve at `final_check`" – because "a full
+`arith.check()` here re-solved the LP from a stale assignment on every arith
+literal – 50%+ of runtime on the SVC `dlx` / `pp-*` goals". That is #147's
+row, and the store chains are its counter-example.
+
+**Four levers, measured inert on the conflict count** (each confirmed live):
+
+- #145's deferral at assertion time, widened to QF_AUFLIA: 1,045 → 1,051,
+  7,452 → 9,836. With no trichotomy clause the order atoms come from
+  arithmetic's own disequality handling instead.
+- The deferral extended to the equalities lemmas mint, reads included
+  (`check.rs`, the trichotomy loop after each lemma round; 1,096 → 1,035 on
+  the uf-index twin, 936 / 8,396 / 21,764 on `base`).
+- `NIXIE_SAT_RELEVANCY=1`: 1,045 → 1,183, 7,452 → 12,486.
+- The sparse difference engine forced on for QF_AUFLIA: 1,088 / 7,849 /
+  18,114. It catches more at assignment (92 → 271) and the total holds: it
+  takes "plain numeric" endpoints only, and the cycles run through `t`.
+
+**The eager LP solve, sized and not landed** (`nixie-s158d`, `-158e`).
+
+| cell | off | strict atoms, all | strict atoms, non-plain endpoint |
+|---|---|---|---|
+| `base` sat 16 | 1,045 / 290 K | 668 / 63 K | 1,018 / 124 K |
+| `base` sat 24 | 7,452 / 4.6 M | 1,930 / 322 K | 2,868 / 560 K |
+| `base` sat 32 | 22,037 / 23.0 M, 54–60 s | 28,853 / 4.4 M, **805 s** | 34,348 / 5.0 M, **588 s** |
+| `rep` sat 16 | 2,249 / 655 K | 1,123 / 81 K | 1,171 / 104 K |
+| `dlx-dmem` | 3,265 / 1.44 M | 3,565 / 215 K | 3,566 / 238 K |
+| `dlx-pc` | 5,021 / 3.4 M | 6,028 / 483 K | 5,347 / 481 K |
+| `pp-invariant` | 92 / 23 K | 2,002 / 111 K | 387 / 20 K |
+
+conflicts / decisions. The search shrinks 5–14× on the store chains and
+6–7× on `dlx`, and `pp-invariant` regresses; at N = 32 the wall goes the
+other way, tenfold, with 4.6× fewer decisions: a full simplex solve per
+strict atom is too dear once the tableau is large. Soundness spot-check of
+the first variant: `dlx-dmem`, `dlx-pc`, `pp-invariant` `unsat` as z3, the
+three `sat` models validated. The second variant's verdicts were not
+separately checked. Nothing of this is on a branch.
+
+**What would make it cheap:** a cycle test that runs at assignment time and
+takes an application-valued endpoint – the difference engine over the
+purified proxies of `Int`/`Real` applications and reads, instead of the
+simplex. That is #147's budgeted feasibility check in its cheapest form,
+and the control to hold it to is `pp-invariant` and `dlx-*`.
