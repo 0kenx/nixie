@@ -125,7 +125,10 @@ conflict-dense ones, where the seeded checks are.
    size and clear only what the run touched; then the `Rational64`
    relaxation. Measure with `dlcensus.py` and pinned instructions on the
    QF_IDL / QF_UFIDL cells of `smt_probe_cells.txt`; gate as a solving-path
-   change.
+   change. **Done the same day** –
+   [`2026-12-19-dl-engine-relaxation.md`](2026-12-19-dl-engine-relaxation.md):
+   the `Vec`s are 0.5 % of a run; the cost was the relaxation's rational
+   arithmetic, and its integer path landed with every counter identical.
 2. **The resync's vocabulary**, as an operation distinct from a reset (a
    reset may follow a recycled term manager), with `dlx-pc` as the control for
    the trajectories it moves.

@@ -18,3 +18,15 @@ QF_UFIDL/20210312-Bouvier/vlsat3_f30.smt2	--conflict-limit 3000
 QF_AUFLIA/cvc/dlx-pc.smt2	--conflict-limit 2000
 QF_IDL/20210312-Bouvier/vlsat3_c60.smt2	--conflict-limit 3000
 QF_ANIA/20211213-GrandProduct-Ozdemir/sound/diff/8.smt2	--conflict-limit 2000
+# The sparse difference engine's seeded checks (`Spfa::seed_from`).  Why a
+# third kind of cell: `vlsat3_f30` above routes to QF_UFIDL but feeds the
+# engine nothing (its atoms are single-variable bounds, which defer to the
+# simplex), and the QF_AUFLIA cells run with `NIXIE_DL_ANY_ENDPOINT` off, so
+# no cell of this list had relaxed an edge until these three.  The pete2
+# family runs about four seeded checks per decision; a budget keeps each at a
+# few seconds.  Verified 2026-12-19 (`main` b7440f2e against the integer fast
+# path in `extend_distance`): verdicts and counters identical on all three,
+# instruction ratios 0.936 / 0.731 / 0.742.
+QF_UFIDL/pete2/c7idw_s.smt2	--conflict-limit 2000
+QF_UFIDL/pete2/f7b.smt2	--conflict-limit 2000
+QF_UFIDL/pete2/c6n.smt2	--conflict-limit 2000

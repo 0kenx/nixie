@@ -11,6 +11,30 @@ use super::graph::{ConstraintGraph, DiffEdge, DiffVar};
 use crate::prelude::*;
 use num_rational::Rational64;
 
+/// Extend a distance along an edge: `distance + weight`, as the general
+/// `Ratio` sum and with no reduction.
+///
+/// Every relaxation takes this sum. `Ratio<i64>`'s `Add` with equal
+/// denominators builds `new(n₁ + n₂, d)` and then reduces it: Stein's gcd (a
+/// data-dependent loop of shifts and subtractions), two divisions and the
+/// sign checks. On an integer graph the denominator is 1 on every weight and
+/// every distance and that gcd is always 1, and it is not cheap: by a
+/// callgrind profile of QF_UFIDL `pete2/c7idw_s` (200 conflicts), `reduce`
+/// was 410 M of the difference engine's 1.56 G instructions, over 5.66 M
+/// relaxations. For two integral operands the reduced value is `n₁ + n₂`
+/// over `1` on every branch of `reduce` (numerators 0, 1 and the minimum
+/// included), which is what `from_integer` builds: the same value, and the
+/// same `n₁ + n₂` under overflow, so no search moves. A real graph (`QF_RDL`)
+/// keeps the general sum.
+#[inline]
+fn extend_distance(distance: &Rational64, weight: &Rational64) -> Rational64 {
+    if distance.is_integer() && weight.is_integer() {
+        Rational64::from_integer(*distance.numer() + *weight.numer())
+    } else {
+        distance + weight
+    }
+}
+
 /// A negative cycle detected in the constraint graph.
 #[derive(Debug, Clone)]
 pub struct NegativeCycle {
@@ -74,7 +98,7 @@ impl BellmanFord {
                     continue; // virtual-source anchors are implicit (all-0 init)
                 }
                 if let Some(dist_from) = self.distances[edge.from.id() as usize] {
-                    let new_dist = dist_from + edge.weight;
+                    let new_dist = extend_distance(&dist_from, &edge.weight);
                     let improved = match self.distances[edge.to.id() as usize] {
                         None => true,
                         Some(d) => new_dist < d,
@@ -98,7 +122,7 @@ impl BellmanFord {
                 continue;
             }
             if let Some(dist_from) = self.distances[edge.from.id() as usize] {
-                let new_dist = dist_from + edge.weight;
+                let new_dist = extend_distance(&dist_from, &edge.weight);
                 if let Some(dist_to) = self.distances[edge.to.id() as usize]
                     && new_dist < dist_to
                 {
@@ -175,7 +199,7 @@ impl Spfa {
                 if edge.from.is_source() {
                     continue;
                 }
-                let new_dist = du + edge.weight;
+                let new_dist = extend_distance(&du, &edge.weight);
                 let ti = edge.to.id() as usize;
                 let improved = match self.distances[ti] {
                     None => true,

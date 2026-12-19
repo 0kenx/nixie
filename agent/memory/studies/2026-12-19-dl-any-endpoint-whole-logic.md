@@ -74,8 +74,8 @@ z3 decided all 1,303 (760 `unsat`, 543 `sat`). No cell flips. The four the
 
 | cell | off, 60 s | off, budget | on, 60 s | on, budget |
 |---|---|---|---|---|
-| `storeinv_invalid_t1_pp_sf_ai_00008_001` | `sat` 25,387 c / 4.03 M d | — | `unknown` | **`sat` 18,892 c / 0.56 M d** |
-| `storecomm_invalid_t{1,3}_pp_nf_ai_00030_{003,005,007}` | `unknown` | **`sat` 22.1–22.5 K c / 21.3–21.6 M d** | `sat` 7.2–18.9 K c | — |
+| `storeinv_invalid_t1_pp_sf_ai_00008_001` | `sat` 25,387 c / 4.03 M d | – | `unknown` | **`sat` 18,892 c / 0.56 M d** |
+| `storecomm_invalid_t{1,3}_pp_nf_ai_00030_{003,005,007}` | `unknown` | **`sat` 22.1–22.5 K c / 21.3–21.6 M d** | `sat` 7.2–18.9 K c | – |
 
 So: **0 lost, 0 gained, 0 flipped.** The three "gains" are the same verdict
 for 100× fewer decisions; the one "loss" solves with fewer conflicts and 7×
@@ -132,7 +132,7 @@ identical to the digit; `--memory-limit 5000`):
 | `dlx-regfile` | 18.53 G | 20.04 G | 1.081 |
 | `pp-invariant` | 0.250 G | 0.936 G | **3.735** |
 | `pp-pc-s2i` | 0.007 G | 0.007 G | 1.00 |
-| `pp-dmem`, `pp-regfile`, `pp-TakenBranch-s2e` | `unknown` at 120 s | `unknown` at 120 s | — |
+| `pp-dmem`, `pp-regfile`, `pp-TakenBranch-s2e` | `unknown` at 120 s | `unknown` at 120 s | – |
 
 **The store chains** (`chains_pinned.tsv`, no memory limit):
 
@@ -258,11 +258,11 @@ check path, so the potentials are re-established as they were):
 | `storecomm_invalid_t1_np_nf_ni_00030_001` | 1,519,215 → **4,264** | 398 G → **217 G** (off: 233 G) | identical (1,676 c / 163,538 d) |
 | `pp-invariant` | 3,095 → 539 | 0.949 G → 0.901 G | identical |
 | store chain 16 | 6,720 → 1,164 | 4.64 G → 3.62 G | 735 → 571 c |
-| store chain 24 | — | 100.1 G → 55.5 G | 4,823 → 3,494 c |
+| store chain 24 | – | 100.1 G → 55.5 G | 4,823 → 3,494 c |
 | `swap_t1_pp_sf_ai_00010_009` (× 77) | 26,158 → 13,743 | 55.2 G → **58.5 G** | 11,440 → 10,428 c |
 | `storeinv_invalid_…_00008_001` | 86,089 → 31,647 | 945 G → 956 G | ≈ same |
-| `dlx-pc` | — | 46.9 G → **86.4 G** | 5,079 → 7,226 c |
-| `dlx-dmem` | — | 17.4 G → 23.8 G | 2,784 → 3,836 c |
+| `dlx-pc` | – | 46.9 G → **86.4 G** | 5,079 → 7,226 c |
+| `dlx-dmem` | – | 17.4 G → 23.8 G | 2,784 → 3,836 c |
 
 Two readings.
 
@@ -313,7 +313,11 @@ searches with many conflicts and many level-0 backtracks – §6's cells.
   the knob adds coverage there is not established; it cannot rescue the
   default.
 - **A profile.** `perf record` needs a lower `perf_event_paranoid` than this
-  box allows; §6's per-seeded-check cost is by subtraction.
+  box allows; §6's per-seeded-check cost is by subtraction. **Profiled the
+  same day, with callgrind** –
+  [`2026-12-19-dl-engine-profiled-and-relaxed.md`](2026-12-19-dl-engine-profiled-and-relaxed.md):
+  that cost is the relaxation's rational arithmetic, not the scratch `Vec`s
+  §6 ends with.
 - `pp-dmem`, `pp-regfile`, `pp-TakenBranch-s2e` beyond 120 s.
 
 ## 9. What a next version needs, in order
@@ -331,7 +335,11 @@ proofs, and both are concrete.
    `count` once per graph size and clear only what the run touched; then look at
    the `Rational64` relaxation. This is on the **default** path of QF_IDL,
    QF_UFIDL and QF_RDL, so it wants the perf gate and a differential whatever
-   the knob does.
+   the knob does. **Done the same day, in reverse order** –
+   [`2026-12-19-dl-engine-profiled-and-relaxed.md`](2026-12-19-dl-engine-profiled-and-relaxed.md):
+   the `Vec`s are 0.5 % of a run, the relaxation's `Ratio<i64>` arithmetic is
+   37–39 % of the engine, and its integer path lands with every counter
+   identical.
 3. **The stale check after every pop.** Trail the potentials per level so a pop
    restores them; and explain a cycle from the seeded run's own path instead of
    a full SPFA.
