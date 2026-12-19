@@ -10,6 +10,11 @@ use nixie_tla_syntax::{BehaviorSpec, LoadedSpec};
 /// Check `src` under the configuration `cfg` with the explicit engine.
 fn run(src: &str, cfg: &str) -> (Verdict, Stats) {
     let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(src).expect("parses"));
+    run_loaded(&spec, cfg)
+}
+
+/// A loaded specification under the configuration `cfg`.
+fn run_loaded(spec: &LoadedSpec, cfg: &str) -> (Verdict, Stats) {
     let module = spec.root_module().expect("a root module");
     let config = nixie_tla_syntax::parse_config(cfg).expect("config parses");
     let BehaviorSpec::Temporal(name) = &config.behavior else {
@@ -609,4 +614,69 @@ fn a_built_set_of_functions_holds_tuples_on_1_to_n() {
     );
     assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
     assert_eq!(st.states, 4, "TLC's count");
+}
+
+/// A model, and the module that checks it: the form of mutation testing.
+/// `<Model>Checks.tla` extends the model and writes one of its rules
+/// wrongly; a `.mutant.cfg` puts that in place of the rule, `Rule <- Mut_Rule`.
+const MODEL: &str = r"
+---- MODULE M ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Rule == x < 2 /\ x' = x + 1
+Next == Rule \/ (x' = 0)
+Inv == x < 3
+Spec == Init /\ [][Next]_x
+====
+";
+
+const CHECKS: &str = r"
+---- MODULE MChecks ----
+EXTENDS M
+Mut_Rule == x' = x + 5
+====
+";
+
+/// The modules, loaded from a directory of their own.
+fn loaded(files: &[(&str, &str)], root: &str) -> LoadedSpec {
+    let dir = std::env::temp_dir().join(format!("nixie-tla-replacement-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    for (name, body) in files {
+        std::fs::write(dir.join(format!("{name}.tla")), body).expect("a module is written");
+    }
+    let spec = nixie_tla_syntax::Loader::new()
+        .load(&dir.join(format!("{root}.tla")))
+        .expect("loads");
+    let _ = std::fs::remove_dir_all(&dir);
+    spec
+}
+
+/// A `.cfg` replacement of a definition reaches the model's own uses of
+/// it, in the module that defines it. The definition is read there in that
+/// module's table before anything the root rebinds, so a rebinding of the
+/// root's name space alone left `Next` calling the rule the configuration
+/// replaced – and a mutant of it checked nothing: the unmutated model's
+/// states, and no error.
+///
+/// TLC 2.19: the model alone, 6 states generated, 3 distinct states found,
+/// no error; with `Rule <- Mut_Rule`, `Invariant Inv is violated`.
+#[test]
+fn a_replacement_reaches_the_extended_module_s_own_uses() {
+    let model = loaded(&[("M", MODEL)], "M");
+    let (v, st) = run_loaded(&model, "SPECIFICATION Spec\nINVARIANTS Inv\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!((st.states, st.generated), (3, 6), "TLC's counts");
+
+    let checks = loaded(&[("M", MODEL), ("MChecks", CHECKS)], "MChecks");
+    let (v, st) = run_loaded(
+        &checks,
+        "CONSTANTS\n    Rule <- Mut_Rule\nSPECIFICATION Spec\nINVARIANTS Inv\n",
+    );
+    assert!(
+        matches!(&v, Verdict::Invariant { name, .. } if name == "Inv"),
+        "{v:?}"
+    );
+    assert_eq!((st.states, st.generated), (2, 2), "the mutated rule's");
 }

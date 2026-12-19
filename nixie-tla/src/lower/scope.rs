@@ -78,7 +78,31 @@ impl<'a> Lowerer<'a> {
         // The cache is keyed by name and holds the *previous* body's lowering,
         // so it has to go or the replacement silently does nothing.
         self.cache.remove(name);
-        self.defs.insert(name.to_string(), def);
+        self.defs.insert(name.to_string(), def.clone());
+        // The definition the root's name stands for may be an extended
+        // module's own, and that module's other definitions read it in its
+        // table (`module_defs`) before anything at the root: left as it was
+        // there, `Next` in the extended module goes on calling the rule the
+        // configuration replaced, and a mutant of it checks nothing. TLC's
+        // replacement is of the definition itself, wherever it is read; so
+        // is this one – in the root's own table, or the nearest module it
+        // extends that defines the name, as the root resolves it.
+        if let Some(root) = self.root {
+            let home = if self
+                .module_defs
+                .get(&root.name.name)
+                .is_some_and(|own| own.contains_key(name))
+            {
+                Some(root)
+            } else {
+                self.extends_definer(root, name)
+            };
+            if let Some(home) = home
+                && let Some(own) = self.module_defs.get_mut(&home.name.name)
+            {
+                own.insert(name.to_string(), def);
+            }
+        }
         Ok(())
     }
 
@@ -95,6 +119,9 @@ impl<'a> Lowerer<'a> {
     /// or the first lowering error.
     pub fn lower_named(&mut self, module: &'a Module, name: &str) -> Result<KeraRef> {
         self.lower_module = Some(module);
+        if self.root.is_none() {
+            self.root = Some(module);
+        }
         let found = module.units.iter().find_map(|u| match &u.kind {
             UnitKind::OpDef { name: n, body, .. } if n.name == name => Some(body),
             _ => None,

@@ -1592,6 +1592,10 @@ pub struct Lowerer<'a> {
     /// `LET`-scoped instance's implicit substitutions resolve against when
     /// no instance context is open.
     lower_module: Option<&'a Module>,
+    /// The root module, whose scope a configuration's `name <- with` is
+    /// read in: the definition the name stands for there is the one
+    /// replaced, in the module that defines it ([`Self::replace_definition`]).
+    root: Option<&'a Module>,
     fresh: usize,
     inline_depth: usize,
     max_inline_depth: usize,
@@ -1884,6 +1888,7 @@ impl<'a> Lowerer<'a> {
             missing_instances: Vec::new(),
             builtin_with: Vec::new(),
             lower_module: None,
+            root: None,
             recursive_names: std::collections::HashSet::new(),
             fresh: 0,
             inline_depth: 0,

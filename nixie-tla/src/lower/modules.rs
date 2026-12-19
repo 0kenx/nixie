@@ -255,6 +255,12 @@ impl<'a> Lowerer<'a> {
         // Only the root and what it *extends* contribute visible names.
         // `EXTENDS` re-exports, so the closure is taken transitively; an
         // `INSTANCE` target reached along the way does not join it.
+        self.root = spec
+            .modules
+            .iter()
+            .find(|(n, _)| *n == spec.root)
+            .map(|(_, m)| m)
+            .or(self.root);
         let mut visible: Vec<&str> = vec![spec.root.as_str()];
         let mut i = 0;
         while i < visible.len() {
