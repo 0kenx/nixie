@@ -48,7 +48,17 @@ mod temporal;
 pub use actions::{ActionMark, ActionMarks, Inlined as ActionInlined};
 
 /// Default maximum inlining depth.
-pub const DEFAULT_MAX_INLINE_DEPTH: usize = 64;
+///
+/// The nesting of inlined definitions along one path, and the guard against
+/// one that inlines forever. A thousand and twenty-four, not sixty-four: a
+/// model's definitions nest a hundred deep along a path from `Next` to a
+/// string, unremarkably, and read through a module that extends the model
+/// – every `<Model>Checks.tla` – each use is expanded again, where the
+/// root's own path has the earlier lowering of a definition to hand. What
+/// the guard is for still ends promptly: a definition that inlines itself
+/// reaches a thousand levels in a fraction of a second, and the step
+/// budget is behind it.
+pub const DEFAULT_MAX_INLINE_DEPTH: usize = 1024;
 /// Default budget, in steps of the lowering walk.
 ///
 /// Bounds total work rather than nesting: inlining splices a body in at every

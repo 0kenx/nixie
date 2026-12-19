@@ -727,3 +727,21 @@ fn a_large_next_lowers_and_a_blow_up_is_stopped_promptly() {
         started.elapsed()
     );
 }
+
+/// Definitions nested seventy deep along one path – a big model's path
+/// from `Next` to a string, unremarkable – lower. The limit is the guard
+/// against a definition that inlines itself, and it still stops one (the
+/// test above sets it to sixteen); at sixty-four it stopped these.
+#[test]
+fn definitions_nested_seventy_deep_lower() {
+    let src = module(&format!(
+        "Init == x = 0\nC0 == 0\n{}\nNext == x' = C69\n",
+        (1..70)
+            .map(|i| format!("C{i} == C{} + 1\n", i - 1))
+            .collect::<String>()
+    ));
+    assert!(
+        show(&lower(&src, "Next")).starts_with("x' ="),
+        "seventy deep"
+    );
+}
