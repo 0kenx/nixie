@@ -485,3 +485,97 @@ Can == ENABLED (a' = a + 1 /\ b' = b)
     // `a` alone decides it: four projections, four evaluations.
     assert_eq!(stats.invariant_evaluations, 4, "{stats:?}");
 }
+
+/// Two leaves without a binder, so each is a group of its own: `P` counts
+/// `x` to 2 and has a step that returns to the state, `Q` sets `y` once.
+const AGAIN: &str = r#"
+---- MODULE Again ----
+VARIABLE x, y
+Init == x = 0 /\ y = 0
+P == \/ (x < 2 /\ x' = x + 1 /\ y' = y)
+    \/ (x' = x /\ y' = y)
+Q == \/ (y # 1 /\ y' = 1 /\ x' = x)
+    \/ (y' = y /\ x' = x)
+Next == P \/ Q
+Spec == Init /\ [][Next]_<<x, y>>
+====
+"#;
+
+#[test]
+fn a_step_that_returns_to_the_state_leaves_the_ample_set() {
+    // Every state enables a step whose successor is the state. Kept in the
+    // ample set, it is a self-loop, a cycle with no state expanded whole on
+    // it, and the cycle condition undoes the reduction at every state.
+    // Left out, `x` climbs to 2 and only then does `y` move: a staircase.
+    let r = agree(AGAIN, "SPECIFICATION Spec\n");
+    assert!(
+        matches!(r.whole.0, Verdict::NoError { .. }),
+        "{:?}",
+        r.whole.0
+    );
+    assert_eq!(r.whole.1.states, 6, "x in 0..2 and y in 0..1");
+    assert_eq!(r.reduced.1.states, 4, "(0, 0), (1, 0), (2, 0) and (2, 1)");
+    assert_eq!(r.audited.1.states, 4);
+    assert!(r.reduced.1.not_reduced.is_none(), "{:?}", r.reduced.1);
+}
+
+#[test]
+fn a_violation_behind_a_step_that_returns_to_the_state_is_found() {
+    // `Q` writes what the invariant reads, so it is never in a proper ample
+    // set; the postponed `Q` is taken at the top of the staircase, where the
+    // loop alone is left of `P` and the state goes whole.
+    let src = r#"
+---- MODULE Behind ----
+VARIABLE x, z
+Init == x = 0 /\ z = 0
+P == \/ (x < 2 /\ x' = x + 1 /\ z' = z)
+    \/ (x' = x /\ z' = z)
+Q == z # 1 /\ z' = 1 /\ x' = x
+Next == P \/ Q
+Inv == z # 1
+Spec == Init /\ [][Next]_<<x, z>>
+====
+"#;
+    let r = agree(src, "SPECIFICATION Spec\nINVARIANT Inv\n");
+    assert_eq!(kind(&r.whole.0), "Invariant Inv", "{:?}", r.whole.0);
+    assert_eq!(kind(&r.reduced.0), "Invariant Inv", "{:?}", r.reduced.0);
+    assert_eq!(r.reduced.1.states, 4, "found at (2, 1): {:?}", r.reduced.1);
+}
+
+/// One process with a step and a loop under one binder: a group. `loop`
+/// is `loop_reads`, which reads what the step writes, or nothing.
+fn group(loop_reads: &str) -> String {
+    format!(
+        r#"
+---- MODULE Group ----
+VARIABLE x, y
+One == {{1}}
+Init == x = 0 /\ y = 0
+Next == \/ \E self \in One : \/ (x < 2 /\ x' = x + 1 /\ y' = y)
+                              \/ ({loop_reads} /\ x' = x /\ y' = y)
+        \/ (y # 1 /\ y' = 1 /\ x' = x)
+Spec == Init /\ [][Next]_<<x, y>>
+====
+"#
+    )
+}
+
+#[test]
+fn a_loop_the_moving_step_depends_on_stays_and_the_state_goes_whole() {
+    // The step writes `x` and the loop reads it: not independent. Moving
+    // the loop to the rest would break the one condition the theorem puts
+    // on every pair across that line, so the loop stays in the ample set,
+    // its self-loop closes a cycle, and the replay expands the state whole.
+    let r = agree(&group("x < 9"), "SPECIFICATION Spec\n");
+    assert_eq!(r.whole.1.states, 6);
+    assert_eq!(r.reduced.1.states, 6, "{:?}", r.reduced.1);
+    assert!(r.reduced.1.replays >= 2, "{:?}", r.reduced.1);
+}
+
+#[test]
+fn a_loop_independent_of_the_moving_step_leaves_the_group() {
+    // The same group with a loop that reads nothing of `x`.
+    let r = agree(&group("y < 9"), "SPECIFICATION Spec\n");
+    assert_eq!(r.reduced.1.states, 4, "{:?}", r.reduced.1);
+    assert_eq!(r.audited.1.states, 4);
+}

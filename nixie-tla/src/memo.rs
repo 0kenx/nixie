@@ -109,6 +109,16 @@ impl PartialEq for MemoTable {
     }
 }
 
+/// Two tables are equal exactly when they are one, so the derived `Eq` and
+/// `Hash` of a term holding one are the pointer's.
+impl Eq for MemoTable {}
+
+impl std::hash::Hash for MemoTable {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (std::ptr::from_ref(self) as usize).hash(state);
+    }
+}
+
 /// What the plan knows of a node.
 struct Facts {
     /// Free names, sorted.

@@ -264,7 +264,19 @@ rather than slipping through a catch-all.
     assigns: the cells of the state it writes and those it reads (an
     application and a membership read one cell; a shape the analysis does
     not recognise is the whole variable; an operator it cannot see into is
-    the whole state). A binder over a set-valued state variable is
+    the whole state). A read of a successor cell (`rcvd'[self] # {}`) reads
+    that cell when the action assigns the variable and the whole variable
+    when nothing does, a successor nothing assigns being free; and an
+    assignment determines the successor only where the action asserts it –
+    its own conjunction, an existential's body – never under a negation,
+    where `~(x' = x)` is a whole write. A membership of an element the
+    analysis cannot name, standing in direct positive position (`m
+    \subseteq sent`, which is `\A v \in m : v \in sent` inside an
+    existential), is a **monotone read**: it conflicts with no addition
+    (`x' = x \cup S`, cell by cell) and with every removal or whole write.
+    Under a negation, in the condition of an `IF`, kept as a value, or
+    ranging over the set (`\A v \in sent : …`) it is a read of the whole
+    variable. A binder over a set-valued state variable is
     instantiated over the variable's frame (§5.6) with the membership kept
     as a guard, and the search SHALL refuse (`Unknown`) at any state whose
     value of the variable its frame does not hold. Two actions are
@@ -273,13 +285,22 @@ rather than slipping through a catch-all.
     predicate reads. At a state, the enabled actions of one process, or one
     of them, are an ample set when each is invisible and independent of
     every other enabled action and one of them has a successor; the state is
-    expanded through them alone, and otherwise whole. The search runs on
-    that condition alone; the finished graph is then read, and every cycle
-    of it SHALL hold a state expanded whole – until it does, the states
-    that close a cycle are expanded whole in a replay, and past a budget of
-    replays the search is the unreduced one and the run says so. Under
-    those conditions every invariant violation and every deadlock of the
-    full graph is one of the reduced graph. A counterexample is a shortest
+    expanded through them alone, and otherwise whole. An action whose every
+    successor is the state itself leaves the ample set when each action that
+    stays is independent of it, and stays when one is not: a self-loop is a
+    cycle with no state expanded whole on it, and a process that can re-read
+    what it has read has one in every state. The search runs on that
+    condition alone; the finished graph is then read, and every cycle of it
+    SHALL hold a state expanded whole – until it does, the states that
+    close a cycle are expanded whole in a replay, and past a budget of
+    replays the search is the unreduced one and the run says so; and when
+    the replay has undone every ample set, the run says that nothing was
+    reduced rather than reporting a reduction. Under those conditions every
+    invariant violation and every deadlock of the full graph is one of the
+    reduced graph. What the conditions cannot do is reduce a space that
+    every interleaving reaches: where every dependence is enabling and
+    nothing is disabled but the actor's own steps (a broadcast that lets
+    the others receive), the ample orderings reach every state. A counterexample is a shortest
     path of the reduced graph, which need not be a shortest path of the
     specification. What is checked decides what the reduction may change: an
     action invariant, a `[][A]_v` conjunct, a property the graph decides,
@@ -298,6 +319,32 @@ rather than slipping through a catch-all.
     evaluation otherwise. An invariant whose read set the analysis cannot
     name is evaluated on every fresh state. The run says how many
     evaluations were made and how many kept.
+
+17. **The solver's 1-induction, asked once the search shows itself long**
+    (`--induct`, with `--engine=explicit`; not implied by `--reduce`, since
+    an invariant's evaluations cost less than its proof once the evaluator
+    is fast): when the search has found 50,000 states and still
+    goes on, each state invariant is asked of the solver alone and then all
+    together – whether one transition out of any state that satisfies it
+    and the constraints ends in one that does not. The base case is not
+    asked of the solver: the search has enumerated the initial states and
+    found them sound, by the evaluation it checks with. The query is the
+    bounded checker's own inductive step at `k = 1`, under a budget of
+    4,000 conflicts and five seconds, and asked only where that step is
+    eligible. An `Unsat` is a proof that the invariant holds of every
+    reachable state – the search walks the states reachable under the same
+    `Init`, `Next` and constraints – and from the next state on the search
+    does not check it: what it read stops keeping an action visible to the
+    reduction, and a reduction that could not apply before is replayed
+    from the first state, as a cycle condition replays it. A refutation, a
+    query the budget ends, an encoding the solver declines or cannot take
+    leave every invariant where it was, and the verdict is the search's
+    own; after a query the budget ends no other is asked, the step being
+    the same `Next` for all of them. The search is asked once a run,
+    whatever the replays, and a search that ends before the gate – a
+    verdict, a budget, the last state – pays nothing. An invariant proved
+    only with the others as hypotheses is said to be. The proof rests on
+    the bounded checker's encoder, as its own unbounded results do.
 
 ## 5. The encoding
 
