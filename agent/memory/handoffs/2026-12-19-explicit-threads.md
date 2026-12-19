@@ -2,7 +2,8 @@
 
 > **Handoff** – 2026-12-19, the session behind the follow-up to #238, from
 > `perf/tla-explicit-threads` (a branch off `2eb81dba`, the head of the
-> #238 branch `feat/tla-explicit-fast`), ten commits. Builds #242's
+> #238 branch `feat/tla-explicit-fast`, then rebased onto `main` after
+> #238 and #245 merged), twelve commits. Builds #242's
 > design. Found on the way, in the order of their importance: a
 > configuration's replacement of a definition did not reach the model's
 > own uses of it (the mutants checked the unmutated model); a recursive
@@ -13,7 +14,7 @@
 ## Read first
 
 - The study: `agent/memory/studies/2026-12-19-explicit-threads.md`.
-- The contract: `spec/system/tla.md` §4.17 (the threads).
+- The contract: `spec/system/tla.md` §4.18 (the threads).
 - The design: #242; what it said blocked the threads, and what was built.
 
 ## What landed
@@ -26,6 +27,11 @@
 - `nixie-tla-check/src/explicit.rs`: `Spec<'a>` keeps what it was lowered
   from; `Options::workers` and `Options::small_layer`; the graph phase
   apart (`graph_phase`); `Stats::shared_layers`; `NIXIE_TLA_DEBUG_FACTS`.
+  The engine runs wherever no reduction applies, except with #245's gate
+  (`--induct`) in force and a table asked for; there the loop stays, since
+  the gate may switch the reduction on and replay. In the engine the gate
+  is read before a layer (`search::layers`), and the layers carry
+  `skipped`, the invariants the solver proved.
 - `nixie-tla-check/src/bmc/prove.rs`: the liveness search's passes made
   proportional (`components_of`, `Scratch`, `entered`, `prefix_len_of`,
   the mark for `comp.contains`, the adjacency in two arrays); `Facts:
@@ -45,7 +51,7 @@
   `c \/ F` with `c` a formula of the constants is `~c => F`
   (`constant_formula`, `fairness_only`, `decompose`).
 - `spec/system/tla.md`: §4.17 (the threads); §3.4, §3.6, §3.7 (the three).
-- Tests: 9 in `tests/threads.rs` (registered in `tests/main.rs`); 3 in
+- Tests: 10 in `tests/threads.rs` (registered in `tests/main.rs`); 3 in
   `tests/explicit.rs` (`run_loaded`, `loaded`: a model and its checks);
   1 in `nixie-tla-syntax/tests/behavior.rs`; 2 in
   `nixie-tla/tests/lower.rs`; 1 in `kera.rs`; `tests/reduce.rs` lowers
@@ -54,7 +60,7 @@
 ## The gate
 
 On the tree as it stands: `cargo nextest run -p nixie-tla -p nixie-tla-check
--p nixie-tla-syntax --all-features --lib --bins --tests` – 988 passed, 1
+-p nixie-tla-syntax --all-features --lib --bins --tests` – 1,014 passed, 1
 skipped (the three TLA crates; none is in the `no_std` or wasm
 configurations); their doc tests; `cargo doc --no-deps` with warnings
 denied. `cargo clippy` on the three with the workspace flags;
@@ -75,10 +81,11 @@ The machine was at a load average above 40 throughout.
    the session: the eight-thread pass (the table), the one-thread pass in
    shards (the reference the eight-thread outputs are held to), and the
    mutants on one thread (the oracle: each must fail what its first line
-   names). At the time of writing: 160 cells at eight threads (147 of
-   them identical on one thread, no difference), 232 of the first 234
-   mutants as expected, the two others fixed by the last commit. The runner, the snapshot and the
-   logs are under `/tmp/nixie-threads/` and go with the machine; the
+   names). At the time of writing: 163 cells at eight threads (158 of
+   them identical on one thread, no difference), 312 of the first 314
+   mutants as expected, the two others fixed in the branch. The passes ran
+   on the build before the rebase onto `main`; the rebase changes no
+   default run. The runner, the snapshot and the logs are under `/tmp/nixie-threads/` and go with the machine; the
    runner is `corpus_run.py` (`--tool tlc|nixie --workers N --shard k/n
    --mutants`), the comparison `corpus_compare.py`. A process killed with
    `rc -9` was out of memory on a machine other work held two-thirds of:

@@ -189,21 +189,25 @@ a name interned on two threads being one allocation
 On the corpus snapshot:
 
 - **Eight threads against one**: identical output, the traces and the
-  counters included, on the 147 cells both passes had finished when this
+  counters included, on the 158 cells both passes had finished when this
   was written; none different.
-- **The facts audit**: 160 cells at eight threads with
+- **The facts audit**: 163 cells at eight threads with
   `NIXIE_TLA_DEBUG_FACTS=1`; no refusal.
-- **Against TLC**, on those 160 cells: 78 agree on the verdict, the
-  distinct states, the generated count and the depth; 15 differ in the
+- **Against TLC**, on those 163 cells: 79 agree on the verdict, the
+  distinct states, the generated count and the depth; 16 differ in the
   depth alone, TLC's count the larger by one or two (below); 58 differ in
-  the generated count alone; the 9 others are the composition's cells
-  (below); **no cell differs in its distinct states**.
-- **The mutants**: 232 of the first 234 run on one thread fail what their
+  the generated count alone; the 10 others are the composition's nine
+  cells (below) and one timeout, the model of 27 actions at 2,400 s;
+  **no cell differs in its distinct states**.
+- **The mutants**: 312 of the first 314 run on one thread fail what their
   first line names, as they must and as TLC finds them; the two others
   exited 75 – a checks module's *recursive* rule put in place of a rule
   the model's `Next` calls, inlined until the depth limit. Fixed in the
-  last commit of the branch (`a_recursive_rule_of_the_checks…`), after the
-  passes had started: they were run on the build without it.
+  branch (`a_recursive_rule_of_the_checks…`), after the passes had
+  started: they were run on the build without it.
+- **The solver's gate** (#245, `--induct`), rebased onto: read before a
+  layer as the loop read it before a state; the same counters on one, two,
+  four and eight threads on a 51,076-state grid.
 - **TLC's depth at eight workers is not the graph's.** On a cell of
   29,510 states TLC with 8 workers reports depth 12 and with 1 worker 11,
   which is nixie's on every thread count; on another it reports 20 against
@@ -273,8 +277,8 @@ liveness are nixie's own phase times.
   product at many temporal atoms is built whole), and 23× on the one cell
   whose model has dozens of actions (below).
 
-The eight-thread pass ran on the build of the ninth commit; the tenth
-changes two mutants only.
+The eight-thread pass ran on the build before the rebase onto `main`
+(#238 and #245 merged meanwhile); the rebase changes no default run.
 
 ## What is left
 
@@ -289,9 +293,10 @@ changes two mutants only.
    nixie 91 to 153 s). TLC's liveness check has no such product to build;
    how it reads a conjunction of ten implications is the question.
 3. **The corpus passes with the fixes** were still running when this was
-   written: 160 of 502 cells at eight threads (in the seven slow cells of
-   one model), 147 on one thread, 323 of the 1,508 mutants and plain cells
-   on one thread. The rest is to finish them (`corpus_run.py --shard`).
+   written: 163 of 502 cells at eight threads (in the slow cells of the
+   model of 27 actions), 158 on one thread, 395 of the 1,508 mutants and
+   plain cells on one thread. The rest is to finish them
+   (`corpus_run.py --shard`).
 4. **Buffers reused across the fixpoint's rounds** in the liveness search:
    each round allocates a dozen small vectors, and there are millions of
    rounds.
