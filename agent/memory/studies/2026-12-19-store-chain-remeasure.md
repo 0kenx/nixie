@@ -200,3 +200,46 @@ takes an application-valued endpoint – the difference engine over the
 purified proxies of `Int`/`Real` applications and reads, instead of the
 simplex. That is #147's budgeted feasibility check in its cheapest form,
 and the control to hold it to is `pp-invariant` and `dlx-*`.
+
+## 6. The cheap cycle test, measured and not landed (#147)
+
+The form proposed in §5, built as a two-line experiment (`outputs/s147/any_endpoint.patch`,
+binary `outputs/s215/bin/nixie-s147a`, switch `NIXIE_DL_ANY_ENDPOINT=1`): the
+sparse difference engine forced on under declared QF_AUFLIA, and any
+`Int`-sorted term accepted as an endpoint (`diff_primary_check`'s
+"plain numeric" rule relaxed). A node is a term: two terms congruence proves
+equal stay apart, which can only miss a cycle, never invent one.
+
+| cell | off | on |
+|---|---|---|
+| `base` sat 16 | 1,045 / 290 K | 735 / 73 K |
+| `base` sat 24 | 7,452 / 4.6 M | 4,823 / 756 K |
+| `base` sat 32 | 22,037 / 23.0 M, 112 s | 19,149 / 2.7 M, 91 s |
+| `rep` sat 16 | 2,249 / 655 K | 1,704 / 128 K |
+| `dlx-dmem` | 3,265 / 1.44 M | 2,784 / 970 K |
+| `dlx-pc` | 5,021 / 3.4 M | 5,079 / 2.43 M |
+| `pp-invariant` | 92 / 23 K | 284 / 60 K |
+
+conflicts / decisions; the one wall pair under load ~30. Decisions fall 4–8×
+on the chains and `dlx-dmem`; conflicts 13–35 % on the chains; N = 32 keeps
+its wall where the eager simplex solve lost it tenfold; `pp-invariant`
+regresses (still instant). `pp-dmem` is `unknown` both ways.
+
+**Soundness, everything run with the switch on:**
+
+- The 24 store-chain cells agree with z3; `dlx-dmem`, `dlx-pc`,
+  `pp-invariant` `unsat` as z3; three `sat` models validated.
+- Differential, QF_AUFLIA (30-cell sample, `--validate-models`):
+  0 disagreements, 0 invalid models; trusted 25 → 27, unknowns 5 → 3, par2
+  124.7 → 106.9 (`outputs/s147/diff_{off,on}`).
+- `repro_disjunctive_lia`: 10 of 10 – the invariant the code cites against
+  feeding the engine from a general mix holds. The `nixie-solver` suite:
+  778 + 1,917 tests pass.
+
+**Why it is not landed:** no wall on a quiet machine; no whole-logic counter
+comparison; `pp-invariant`'s regression unexplained; and the engine's cost on
+a large all-different clique inside a general mix is the hazard the code
+records ("quadratic checks over a quadratically growing tableau"). **Next:**
+land it as a knob (default off) after a quiet-box A/B on all of QF_AUFLIA with
+`pp-*` and `dlx-*` as controls and the three `storecomm_invalid_*_ai_*` cells
+as targets; a test that fails without the rule; then the #147 row.
