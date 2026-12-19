@@ -62,7 +62,13 @@ pub const DEFAULT_MAX_INLINE_DEPTH: usize = 64;
 /// definitions) still exhaust the budget. Hash-consing the kernel would close
 /// it properly; until then the budget keeps the failure to a prompt
 /// diagnostic instead of an apparent hang.
-pub const DEFAULT_STEP_BUDGET: usize = 100_000;
+///
+/// A million, not a hundred thousand: a model's `Next` is a product of a
+/// score of actions over a set of tasks, and lowered past the smaller
+/// budget. The failure stays prompt – a million steps of the walk are a
+/// fraction of a second – where the blow-up is exponential and would exhaust
+/// any budget.
+pub const DEFAULT_STEP_BUDGET: usize = 1_000_000;
 
 /// The built-in operator symbol a name denotes, if it is one that can be
 /// passed as an operator argument. The AC, unambiguously-binary set –

@@ -691,3 +691,39 @@ Nested == \A t \in {S} : t \subseteq S /\ S \subseteq t
     assert_eq!(bound.len(), 2, "{k}");
     assert_ne!(bound[0], bound[1], "{k}");
 }
+
+/// A definition calling an operator twice on arguments that are equal but
+/// lowered apart doubles at every level: the memo on an argument's identity
+/// misses both, and this is the budget's own case. A model's `Next` – a
+/// product of a score of actions over a set of tasks – takes more than a
+/// hundred thousand steps, where the budget stood; fourteen levels of the
+/// doubling take as many and lower now; sixteen are past the million, and
+/// the walk is still stopped, and promptly.
+#[test]
+fn a_large_next_lowers_and_a_blow_up_is_stopped_promptly() {
+    let doubling = |levels: usize| {
+        let mut src = String::from("Init == x = 0\nL0(x) == x + 1\n");
+        for i in 1..=levels {
+            src.push_str(&format!(
+                "L{i}(x) == L{}(x + 0) + L{}(x + 0)\n",
+                i - 1,
+                i - 1
+            ));
+        }
+        src.push_str(&format!("Next == x' = L{levels}(x)\n"));
+        module(&src)
+    };
+    let next = lower(&doubling(14), "Next");
+    assert!(show(&next).starts_with("x' ="), "{}", show(&next));
+
+    let started = std::time::Instant::now();
+    assert!(matches!(
+        lower_err(&doubling(16), "Next"),
+        LowerErrorKind::BudgetExhausted { limit: 1_000_000 }
+    ));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "the refusal took {:?}",
+        started.elapsed()
+    );
+}
