@@ -139,6 +139,31 @@ rather than slipping through a catch-all.
     an overlay equals the flat record it stands for, and hashes as it does.
     A function (`value::Pairs`) is still copied: its keys compare by value,
     and reading through its changes cost more than the copies saved.
+11. An operator's argument is bound as a `LET` when the bindings are kept
+    (`Frame::WrapLets`) and the body reads it, its evaluation allocates,
+    branches or iterates (`is_a_read`), and it is a value for certain or
+    mentions no `'` (`is_a_value`); otherwise it is spliced into the body at
+    every read of the parameter, as it always is without the bindings (the
+    encoder declines a `LET`). Inlined by re-lowering the body with the
+    argument substituted, an operator taking `[s EXCEPT …]` and reading
+    its parameter ten times evaluated the `EXCEPT` at each read; TLC
+    evaluates an argument once. A read, or arithmetic over reads, is spliced in: a handful of
+    steps wherever it stands, less than a binding costs. An argument the
+    body never reads is not bound: the binding would never be forced, and
+    its entry would be paid. A formula that mentions `'` is an action, and
+    is spliced in: the successor enumeration walks an action's conjuncts by
+    their shape to find what assigns what, and a bound one would be read as
+    one guard before the variables it assigns are assigned. The binding is
+    lazy otherwise: an argument the body never reaches is never evaluated,
+    as before. `@` in a later update of an `EXCEPT` is the function after
+    the updates before it, and is bound to that accumulator by name
+    (`build_except_lets`) where any update reads `@`: as a term, the
+    updates replayed, it was evaluated again at each read of an `@`. A
+    `LET` evaluated as a value is kept whatever it reads – its scope is one
+    evaluation, in which the successor is fixed – where one the successor
+    enumeration walks under is kept or not by its own rule (`bind_lazy`).
+    Without the bindings every argument is spliced in and every `@`
+    replayed, as before.
 
 ## 4. Bounded model checking
 

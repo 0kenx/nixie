@@ -147,9 +147,12 @@ struct LetEntry {
     /// Whether the binding is under a `'`: its value is read as it is
     /// written there, wherever it is used.
     primed: bool,
-    /// Whether the forced value may be kept in the environment: not when it
-    /// reads the successor, which the successor enumeration assigns and
-    /// takes back as it branches.
+    /// Whether the forced value may be kept in the environment. A binding
+    /// the successor enumeration walks under ([`Evaluator::bind_lazy`]) is
+    /// not, when it reads the successor: the enumeration assigns and takes
+    /// back the variables as it branches, and a value kept from one branch
+    /// would be stale in the next. A binding evaluated as a value is, whatever
+    /// it reads: its scope is one evaluation, in which the successor is fixed.
     keep: bool,
 }
 
@@ -828,12 +831,15 @@ impl Evaluator {
             // `LET var == value IN body`: the binding in scope for the body,
             // forced on its first use and kept – a call inside the body
             // that enters the same `LET` again shadows it, and is undone.
+            // Kept whatever it reads: the binding is evaluated here as a
+            // value, its scope is this one evaluation, and the successor is
+            // fixed for that (the enumeration, which changes it as it
+            // branches, walks a conjunct-level `LET` by `bind_lazy`).
             Kera::Let { var, value, body } => {
-                let keep = !self.let_mentions_prime(value);
                 let entry = LetEntry {
                     value: std::rc::Rc::clone(value),
                     primed: self.primed,
-                    keep,
+                    keep: true,
                 };
                 let prev_entry = self.lets.insert(var.clone(), entry);
                 let prev_value = env.remove(var);
@@ -1572,7 +1578,22 @@ impl Evaluator {
         for a in indices.iter().rev() {
             args.push(self.go(a, env)?);
         }
-        let Some(mut at) = self.var_ref(head, env)? else {
+        // A `LET` binding not yet forced is forced here, as the general path
+        // would, and kept: the head is then read from the environment, by
+        // reference, as a variable's value is. (An operator's argument that
+        // is a term is bound as one; `r.f` through it is a path like any
+        // other.) One the enumeration walks under is kept or not by its own
+        // rule (`bind_lazy`); not kept, it is left to the general path, which
+        // forces it once.
+        let mut head_value = self.var_ref(head, env)?;
+        if head_value.is_none()
+            && let Kera::Var(n) = head.as_ref()
+            && self.lets.get(n).is_some_and(|e| e.keep)
+        {
+            self.force_let(n, env)?;
+            head_value = self.var_ref(head, env)?;
+        }
+        let Some(mut at) = head_value else {
             return Ok(None);
         };
         for a in &args {
