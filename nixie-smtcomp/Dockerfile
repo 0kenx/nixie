@@ -58,9 +58,10 @@ COPY nixie-smtcomp ./nixie-smtcomp
 COPY nixie-ml ./nixie-ml
 COPY bench ./bench
 
-# Build the release binary with the workspace release profile
-# (opt-level=z, lto, panic=abort, strip=symbols).
-RUN cargo build --release --package nixie-smtcomp --bin smtcomp2026
+# Build the competition binary with the workspace `competition` profile:
+# the release profile (lto, one codegen unit, panic=abort, stripped) without
+# its overflow check, which the competition binaries alone drop (ADR 0032).
+RUN cargo build --profile competition --package nixie-smtcomp --bin smtcomp2026
 
 # ---- Runtime ----
 FROM debian:bookworm-slim AS runtime
@@ -69,7 +70,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /workspace/target/release/smtcomp2026 /usr/local/bin/smtcomp2026
+COPY --from=builder /workspace/target/competition/smtcomp2026 /usr/local/bin/smtcomp2026
 COPY nixie-smtcomp/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/smtcomp2026
 

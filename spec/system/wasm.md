@@ -16,9 +16,13 @@ solver underneath.
    `--no-default-features`, which the build script's two profile names map
    to. No feature of this crate gates nothing: a feature changes the set of
    compiled dependencies (ADR [0010](../ADRs/0010-wasm-features.md)).
-3. `#![forbid(unsafe_code)]`; the crate reads no environment and writes to
+3. Both builds are `release` builds and carry that profile's overflow
+   checks: an integer that overflows is a panic in the package too, as in
+   every build that ships (ADR
+   [0032](../ADRs/0032-overflow-is-a-panic-in-every-build.md)).
+4. `#![forbid(unsafe_code)]`; the crate reads no environment and writes to
    no stream; it depends on `nixie-core` and `nixie-solver` only.
-4. The TypeScript declarations are generated from the binding
+5. The TypeScript declarations are generated from the binding
    (`nixie_wasm.d.ts`, `generate_typescript_dts`), and the examples'
    worker bootstrap is generated (`generate_worker_bootstrap_js`), so the
    declarations cannot drift from the exported methods.

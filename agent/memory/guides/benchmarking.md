@@ -198,6 +198,14 @@ Corollaries:
   Unpaired or single-seed numbers may not borrow it to claim neutrality: establish the
   measurement's own noise first (§4, §5).
 
+> **Dated note (2026-12-20).** `release` checks integer overflow since ADR 0032: on the perf
+> gate's twelve cells that is a geomean of 1.13× the instructions for a bit-identical
+> trajectory, 1.08× the wall
+> ([`studies/2026-12-20-release-overflow-checks.md`](../studies/2026-12-20-release-overflow-checks.md)).
+> An instruction count recorded before that date is not comparable with one recorded after
+> at the same trajectory; the pinned gate baseline predates it, so its wall ratios carry the
+> check until it is re-pinned; the `competition` profile keeps the unchecked arithmetic.
+
 ---
 
 ## 4. The determinism trap

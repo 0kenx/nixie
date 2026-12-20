@@ -64,6 +64,7 @@ A gate is a recipe that fails on a rule violation. Each names its rule.
 | citations | `just cite-gate` | the number of distinct studies and handoffs production code cites rises above the recorded ceiling | [`engineering.md`](engineering.md) §8.4 |
 | thread state | `just state-gate` | a `thread_local!` or interior-mutable `static` in a library crate without a `// stateless:` reason | [`engineering.md`](engineering.md) §3.7, [`solver.md`](solver.md) §4.5 |
 | `unsafe` opt-outs | `just unsafe-gate` | an `unsafe_code` opt-out without a `reason`, or in a file outside the audited list of `scripts/unsafe_optouts.py` | [`engineering.md`](engineering.md) §3.6 |
+| overflow | `just overflow-gate` | rustc builds a profile that ships without `overflow_checks`, or builds `competition` with it | [`engineering.md`](engineering.md) §1.4 (ADR [0032](../ADRs/0032-overflow-is-a-panic-in-every-build.md)) |
 | unused dependencies | `cargo machete` in `just lint`; the edge count in `just doc-gate` | a third-party dependency no source of the member names; a workspace edge no production file of the dependent names | [`engineering.md`](engineering.md) §4.4 |
 | public API | `just audit-pub` | the number of public items no other crate names rises above the recorded ceiling | [`engineering.md`](engineering.md) §3.4 |
 | manifests | `just manifest-gate` | a member does not inherit `rust-version`, `version` or `edition` from `[workspace.package]` | [`engineering.md`](engineering.md) §1.5 |

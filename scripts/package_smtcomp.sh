@@ -9,10 +9,12 @@ OUT_DIR="$(mktemp -d)"
 ZIP_NAME="nixie-smtcomp-2026-${VERSION}.zip"
 
 echo "[package_smtcomp] Version: ${VERSION}"
-echo "[package_smtcomp] Building release binary..."
-cargo build --release -p nixie-smtcomp --bin smtcomp2026
+# The `competition` profile: `release` without its overflow check, for the
+# competition binaries alone (ADR 0032, spec/system/engineering.md §1.4).
+echo "[package_smtcomp] Building the competition binary..."
+cargo build --profile competition -p nixie-smtcomp --bin smtcomp2026
 
-BINARY="$ROOT/target/release/smtcomp2026"
+BINARY="$ROOT/target/competition/smtcomp2026"
 echo "[package_smtcomp] Binary: ${BINARY}"
 
 echo "[package_smtcomp] Generating submission package..."

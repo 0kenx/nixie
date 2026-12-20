@@ -22,11 +22,17 @@ documented. Each rule names the decision behind it.
    feature selection; `just t <pkg>` is the single-crate exception for a
    quick run.
 4. **Profiles**: `release` is `lto`, one codegen unit, `panic = "abort"`,
-   stripped; `server` is `release` with `panic = "unwind"`, the profile the
+   stripped, and it checks integer overflow: an integer that overflows
+   aborts the run in every build, never a wrapped number the solver goes on
+   with; `server` is `release` with `panic = "unwind"`, the profile the
    two servers are built and shipped with, because their request boundary
    turns a panic into an error response only when the panic unwinds (ADR
    [0024](../ADRs/0024-panic-policy-and-unsafe-policy.md),
-   [`cli.md`](cli.md) §5); `perf` keeps symbols; `dev` keeps line tables
+   [`cli.md`](cli.md) §5); `competition` is `release` without the overflow
+   check, for the competition binaries alone, and nothing that ships to a
+   user is built with it (ADR
+   [0032](../ADRs/0032-overflow-is-a-panic-in-every-build.md));
+   `perf` keeps symbols; `dev` keeps line tables
    only, with debug info left in the object files; third-party crates
    carry no debug info in debug builds.
 5. **Toolchain**: the MSRV is stated in `Cargo.toml` with the evidence for

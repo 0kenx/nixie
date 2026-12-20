@@ -480,6 +480,19 @@ gzip -k pkg/nixie_wasm_bg.wasm
 brotli pkg/nixie_wasm_bg.wasm
 ```
 
+Both profiles the build script ships (`just wasm`, `minimal` without the
+`nlsat` feature and `full` with it) are `release` builds, and `release`
+checks integer overflow: an integer that overflows is a panic in the
+package too, as in every build that ships (`spec/system/wasm.md` §1.3,
+ADR 0032). The setting is read from the `rustc` command cargo prints for the
+crate (`overflow-checks=on` in both), as `just overflow-gate` reads it for
+the native profiles:
+
+```bash
+cargo rustc --profile release --target wasm32-unknown-unknown -p nixie-wasm -v -- --print cfg 2>&1 | grep -o 'overflow-checks=[a-z]*' | sort -u
+cargo rustc --profile release --target wasm32-unknown-unknown -p nixie-wasm --no-default-features -v -- --print cfg 2>&1 | grep -o 'overflow-checks=[a-z]*' | sort -u
+```
+
 ---
 
 ## Deployment
