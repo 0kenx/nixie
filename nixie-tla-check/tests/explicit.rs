@@ -819,3 +819,66 @@ fn a_map_whose_element_holds_a_membership_is_a_map() {
     assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
     assert_eq!((stats.states, stats.generated, stats.depth), (6, 6, 6));
 }
+
+/// A counter that stops at 5, with properties that are conjunctions of
+/// quantified leads-to – two quantifiers of three instances each, two
+/// temporal nodes per instance.
+const LEADS: &str = r#"
+---- MODULE Leads ----
+EXTENDS Naturals
+VARIABLES n, up
+CONSTANTS Max
+Open(c) == c >= 1
+vars == <<n, up>>
+Init == n = 0 /\ up = TRUE
+Next == \/ (n < 5 /\ n' = n + 1 /\ up' = up)
+        \/ (n = 5 /\ UNCHANGED <<n, up>>)
+Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
+D == /\ \A p \in 1..Max : [](n >= p => <>(n >= p + 1 \/ ~up))
+     /\ \A p \in 1..Max : [](Open(p) => <>(n >= p + 1 \/ ~up))
+\* One conjunct violated: at `n = 5`, forever, `n = 6` never comes.
+E == /\ \A p \in 1..Max : [](n >= p => <>(n >= p + 1 \/ ~up))
+     /\ \A p \in 1..Max : [](n = 5 => <>(n = 6))
+\* A fair step that reads a successor variable before assigning it.
+Bad == n' = up' /\ up' = 1
+Taut == up \/ ~up
+BadSpec == Init /\ [][Next]_vars /\ WF_vars(Bad)
+A == \A p \in 1..Max : [](n >= p => <>(n >= p + 1 \/ ~up))
+====
+"#;
+
+/// TLC 2.19: 7 states generated, 6 distinct states found, depth 6; `D`
+/// holds, and `E` is violated by the behaviour `0, 1, 2, 3, 4, 5`.
+///
+/// A property that is a conjunction is searched for one conjunct at a
+/// time: a conjunction is violated where one of its conjuncts is, and the
+/// product graph of a conjunct is the smaller for it. `D` has twelve
+/// temporal nodes, past the ten the search is built for taken together;
+/// its conjuncts have two each. And a quantified temporal formula under a
+/// conjunction is temporal by its body: read as state-level, the
+/// conjunction was lowered whole as a state formula, and met the `<>`.
+#[test]
+fn a_conjunction_of_leads_to_is_searched_conjunct_by_conjunct() {
+    let (v, stats) = run(LEADS, "SPECIFICATION Spec\nPROPERTY D\nCONSTANTS Max = 3\n");
+    assert!(
+        matches!(&v, Verdict::NoError { proved } if proved == &["D".to_string()]),
+        "{v:?}"
+    );
+    assert_eq!((stats.states, stats.generated, stats.depth), (6, 7, 6));
+
+    let (v, _) = run(LEADS, "SPECIFICATION Spec\nPROPERTY E\nCONSTANTS Max = 3\n");
+    let Verdict::Property {
+        name,
+        trace,
+        cycle_at,
+    } = v
+    else {
+        panic!("the second conjunct is violated at 5: {v:?}");
+    };
+    assert_eq!(name, "E");
+    assert_eq!(cycle_at, 5, "{trace}");
+    assert_eq!(
+        trace.states[cycle_at][&nixie_tla::Name::from("n")].to_string(),
+        "5"
+    );
+}

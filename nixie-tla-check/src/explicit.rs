@@ -1860,36 +1860,66 @@ fn graph_phase(
                 proved.push(name.clone());
                 continue;
             };
-            let mut pstats = None;
-            let mut sstats = None;
-            let walked =
-                crate::bmc::prove::search(&graph, &facts, prop, &consts, &mut pstats, &mut sstats)
-                    .map_err(|e| match e {
-                        Stop::Unknown(w) => format!("`{name}`: {w}"),
-                        Stop::Setup(s) => format!("`{name}`: {s}"),
-                    })?;
-            times.lap(&format!("the graph's search for `{name}`"));
-            if let Some(counted) = &sstats {
-                eprintln!("[nixie-tla time] its search: {counted:?}");
+            // A conjunction is violated where one of its conjuncts is, and
+            // is searched for one conjunct at a time: the product graph of
+            // a conjunct is the smaller for it, and a property of conjoined
+            // leads-to – `\A p \in S : [](F => <>G)`, its instances – is
+            // within reach where the product of all of them was not.
+            for part in conjuncts(prop) {
+                let mut pstats = None;
+                let mut sstats = None;
+                let walked = crate::bmc::prove::search(
+                    &graph,
+                    &facts,
+                    part,
+                    &consts,
+                    &mut pstats,
+                    &mut sstats,
+                )
+                .map_err(|e| match e {
+                    Stop::Unknown(w) => format!("`{name}`: {w}"),
+                    Stop::Setup(s) => format!("`{name}`: {s}"),
+                })?;
+                times.lap(&format!("the graph's search for `{name}`"));
+                if let Some(counted) = &sstats {
+                    eprintln!("[nixie-tla time] its search: {counted:?}");
+                }
+                let Some(walk) = walked else {
+                    continue;
+                };
+                let trace = crate::bmc::prove::explicit_trace(&graph, &walk, &consts);
+                verify_lasso(spec, part, &trace, walk.cycle_at, succ)
+                    .map_err(|why| format!("`{name}`: a candidate lasso does not verify: {why}"))?;
+                return Ok(Verdict::Property {
+                    name: name.clone(),
+                    trace,
+                    cycle_at: walk.cycle_at,
+                });
             }
-            let Some(walk) = walked else {
-                proved.push(name.clone());
-                continue;
-            };
-            let trace = crate::bmc::prove::explicit_trace(&graph, &walk, &consts);
-            verify_lasso(spec, prop, &trace, walk.cycle_at, succ)
-                .map_err(|why| format!("`{name}`: a candidate lasso does not verify: {why}"))?;
-            return Ok(Verdict::Property {
-                name: name.clone(),
-                trace,
-                cycle_at: walk.cycle_at,
-            });
+            proved.push(name.clone());
         }
     }
     if !want_graph {
         proved = spec.properties.iter().map(|(n, _)| n.clone()).collect();
     }
     Ok(Verdict::NoError { proved })
+}
+
+/// The conjuncts of a property at its top level, each once, in order: a
+/// conjunction is violated where one of them is, and each is searched for
+/// alone ([`graph_phase`]).
+fn conjuncts(prop: &Temporal) -> Vec<&Temporal> {
+    let mut out: Vec<&Temporal> = Vec::new();
+    let mut stack = vec![prop];
+    while let Some(t) = stack.pop() {
+        if let Temporal::And(a, b) = t {
+            stack.push(b);
+            stack.push(a);
+        } else if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
 }
 
 /// A state's successors taken through an ample set: the actions whose

@@ -301,7 +301,12 @@ rather than slipping through a catch-all.
     on an edge when the edge's target is one of them, and on an edge past
     the enumeration (a step with more successors than its state has edges)
     by evaluating the step on it, as every edge was before – and a lasso
-    it finds is verified on its own before it is reported. The step of a
+    it finds is verified on its own before it is reported. A property that
+    is a conjunction is searched for one conjunct at a time: a conjunction
+    is violated where one of its conjuncts is, and the product graph of a
+    conjunct is the smaller for it – a property of conjoined leads-to, each
+    instance two temporal nodes, is within the ten the search is built for
+    where their product was not. The step of a
     fairness clause with a tuple subscript is read as `~(v' = v)`, one
     guard: a disjunction of the components' changes is a branch to the
     enumeration, and the same successor came out once per component
