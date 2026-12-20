@@ -37,6 +37,8 @@ pub use propagation_work::PropagationWork;
 #[cfg(test)]
 mod and_gate_tests;
 #[cfg(test)]
+mod binary_reason_tests;
+#[cfg(test)]
 mod eager_sub_tests;
 #[cfg(test)]
 mod fold_bve_skip_tests;

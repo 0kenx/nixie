@@ -41,5 +41,6 @@ tree currently does. Pages are grouped by the layer they specify.
 |---|---|
 | [`configuration.md`](configuration.md) | the typed configuration, the presets, the environment snapshot and the registry of its variables |
 | [`verification.md`](verification.md) | the bar every contribution clears, the soundness rules, the gates, the configurations, the corpora |
+| [`soundness-ledger.md`](soundness-ledger.md) | the invariants a verdict rests on, each with the tests that hold it, and the gate that keeps the names current |
 | [`measurement.md`](measurement.md) | how a search change is measured, claimed and landed |
 | [`engineering.md`](engineering.md) | workspace, module layout, lints, dependencies, conventions, landing, the documentation itself |

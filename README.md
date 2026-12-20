@@ -1,9 +1,13 @@
 # Nixie
 
-A satisfiability-modulo-theories (SMT) solver written in pure Rust: no C,
-C++ or Fortran dependency, no FFI, no linked solver. Around the CDCL(T)
-core sit a MaxSAT stack, a CHC/PDR model checker, a separation-logic API, a
-WebAssembly binding and a TLA+ front end.
+A satisfiability-modulo-theories (SMT) solver written in pure Rust: every
+library crate has no C, C++ or Fortran dependency, no FFI and no linked
+solver, and [`nixie/tests/front_page.rs`](nixie/tests/front_page.rs) holds
+this page to that. The C the workspace does compile is named: the
+allocators of its two binaries and of the examples that measure against
+them (mimalloc), and the `nixie` binary's profiling feature (pprof).
+Around the CDCL(T) core sit a MaxSAT stack, a CHC/PDR model checker, a
+separation-logic API, a WebAssembly binding and a TLA+ front end.
 
 ## Build
 
@@ -76,10 +80,11 @@ they are.
 
 **[`agent/memory/`](agent/README.md) is transient state.** It describes the
 tree as it is: [`guides/`](agent/memory/guides/) to using and working on
-it, [`handoffs/`](agent/memory/handoffs/) between sessions, and
+it, [`handoffs/`](agent/memory/handoffs/) between sessions,
 [`studies/`](agent/memory/studies/) with their measurements, including the
-negative results. A page there is expected to go stale; a page under
-`spec/` is not.
+negative results, and the [`soundness record`](agent/memory/soundness-record.md)
+with a row per wrong answer ever found. A page there is expected to go
+stale; a page under `spec/` is not.
 
 ## The crates
 

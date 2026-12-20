@@ -7,13 +7,14 @@ here is a requirement. The requirements are in [`spec/`](../spec/README.md);
 a page here that disagrees with a page there is stale, and the
 specification wins (ADR [0014](../spec/ADRs/0014-documentation-split.md)).
 
-## The three kinds
+## The four kinds
 
 | Directory | Holds | Written when | Read when |
 |---|---|---|---|
 | [`memory/guides/`](memory/guides/) | how to use and work on the tree as it is: tutorials, per-feature usage and limits, tuning advice, the corpora, the environment registry | a feature's shape changes enough that a user would be misled | before using a feature or running a harness |
 | [`memory/handoffs/`](memory/handoffs/) | the state of a piece of work between sessions: what was done, what is left, what was measured, what to read first | at the end of a session, or when a step is closed | at the start of a session that continues the work |
 | [`memory/studies/`](memory/studies/) | measurements and their evidence: a question, its method, its numbers, its verdict – including the negative ones | when an experiment is run or a measurement is recorded | before repeating an experiment, and when a decision's evidence is wanted |
+| [`memory/soundness-record.md`](memory/soundness-record.md) | a dated census of the wrong answers: a row per wrong answer with its layer, its finder and the test that pins it, and the planted-fault score of the certified gate | when a wrong answer is found, or an older one is read and dated | before a soundness fix, and when the ledger's rows are asked for |
 
 ## Rules
 
