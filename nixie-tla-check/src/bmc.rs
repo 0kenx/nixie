@@ -148,26 +148,67 @@ pub enum Outcome {
     AssumptionsUnsatisfiable,
 }
 
-/// `NIXIE_TLA_TIMES=1`: the wall-clock time of each phase of a check, on
-/// stderr – which phase a slow check spends its time in, which is what
-/// issue #45 asked of a depth-0 check. Wall-clock, so it moves with the
-/// machine's load: a pointer for a profile, never a measurement.
-pub(crate) struct Times(Option<nixie_time::Instant>);
+/// `NIXIE_TLA_TIMES=1`: the time of each phase of a check, on stderr –
+/// which phase a slow check spends its time in, which is what issue #45
+/// asked of a depth-0 check.
+///
+/// The CPU time of the process comes first, every thread's counted, so a
+/// phase run on eight threads reads as up to eight times its wall time –
+/// and as the same on a loaded machine as on an idle one. The wall time
+/// follows, and moves with the machine's load: a pointer for a profile.
+/// Where the process's CPU time cannot be read (not Linux), the wall time
+/// stands for both.
+pub(crate) struct Times(Option<Clocks>);
+
+/// A reading of both clocks.
+struct Clocks {
+    cpu: Option<std::time::Duration>,
+    wall: nixie_time::Instant,
+}
+
+/// The CPU time the process has used, every thread's. Linux's `/proc`,
+/// where a tick is a hundredth of a second; `None` elsewhere.
+#[allow(clippy::needless_return)] // the Linux block is a statement, the other the tail
+fn process_cpu() -> Option<std::time::Duration> {
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+        // The second field, the command's name, may hold spaces and
+        // parentheses: everything after its closing one is whitespace-
+        // separated, the third field first.
+        let rest = &stat[stat.rfind(')')? + 2..];
+        let mut fields = rest.split_whitespace().skip(11);
+        let user: u64 = fields.next()?.parse().ok()?;
+        let system: u64 = fields.next()?.parse().ok()?;
+        return Some(std::time::Duration::from_millis((user + system) * 10));
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
 
 impl Times {
     pub(crate) fn start() -> Self {
         Self(
             std::env::var_os("NIXIE_TLA_TIMES")
                 .is_some()
-                .then(nixie_time::Instant::now),
+                .then(|| Clocks {
+                    cpu: process_cpu(),
+                    wall: nixie_time::Instant::now(),
+                }),
         )
     }
 
-    /// Print the time since the last lap, and restart the clock.
+    /// Print the time since the last lap, and restart the clocks.
     pub(crate) fn lap(&mut self, what: &str) {
-        if let Some(t) = self.0 {
-            eprintln!("[nixie-tla time] {what}: {:?}", t.elapsed());
-            self.0 = Some(nixie_time::Instant::now());
+        if let Some(t) = &mut self.0 {
+            let cpu = process_cpu();
+            let taken = match (t.cpu, cpu) {
+                (Some(a), Some(b)) => format!("{} cpu, ", b.saturating_sub(a).as_secs_f32()),
+                _ => String::new(),
+            };
+            eprintln!("[nixie-tla time] {what}: {taken}{:?}", t.wall.elapsed());
+            t.cpu = cpu;
+            t.wall = nixie_time::Instant::now();
         }
     }
 }
