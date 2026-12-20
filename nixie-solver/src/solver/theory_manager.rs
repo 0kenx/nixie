@@ -1120,8 +1120,14 @@ impl TheoryCallback for TheoryManager<'_> {
         }
 
         // Incremental arithmetic bound propagation (the z3 `:arith-bound-prop`
-        // analogue).  Env-gated (`NIXIE_BOUND_PROP`); validated sound before
-        // default-enabling.  Fires after a successful arith assertion so that
+        // analogue).  Default `Direct` (`NIXIE_BOUND_PROP`): the derivation
+        // reads the prop tracker's bounds first and the simplex's own second,
+        // so `Tighten` differs only when the tableau bound pass STORES a
+        // row-derived bound between two assertions – which it did not once
+        // in 377 million passes over QF_UFIDL, the one logic this channel
+        // is armed in, while the pass cost most of the run on
+        // `QF_UFIDL/pete2`.  `=tight` opts back in.  Fires after a
+        // successful arith assertion so that
         // asserting `(= x k)` (which pins `x ∈ [k,k]`) immediately forces every
         // `x ◦ c` ite condition at the current decision level – the mechanism
         // that shallows conflicts on finite-domain QF_UFIDL from ~96 to ~2.

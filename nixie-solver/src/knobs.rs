@@ -19,11 +19,32 @@ use nixie_core::knobs::{self, Value};
 pub(crate) enum BoundPropMode {
     /// No assertion-time bound propagation.
     Off,
-    /// Propagate the direct bound only.
-    Direct,
-    /// Tighten the implied bounds (the default).
+    /// Propagate the direct bound only (the default since 2026-12-20).
     #[default]
+    Direct,
+    /// Run the tableau bound pass before each derivation, so a bound it
+    /// stores through a tableau row feeds it.  Opt-in: the channel that runs
+    /// the pass is armed for QF_UFIDL alone, and there it stored nothing in
+    /// 377 million calls under conflict budgets of 1,000 to 20,000; the two
+    /// modes' search counters were identical on 595 of the logic's 628
+    /// cells, and the pass was most of the run on `QF_UFIDL/pete2`
+    /// (study `2026-12-20-bound-prop-tighten-never-stores`).
     Tighten,
+}
+
+/// The `NIXIE_BOUND_PROP` row's rule: `off` (or `0`, `false`) is
+/// [`BoundPropMode::Off`], `tight` is [`BoundPropMode::Tighten`], and any
+/// other set value is [`BoundPropMode::Direct`].
+fn bound_prop_mode(v: Value<'_>) -> Option<BoundPropMode> {
+    v.map(|v| {
+        if v.eq_ignore_ascii_case("off") || v == "0" || v.eq_ignore_ascii_case("false") {
+            BoundPropMode::Off
+        } else if v.eq_ignore_ascii_case("tight") {
+            BoundPropMode::Tighten
+        } else {
+            BoundPropMode::Direct
+        }
+    })
 }
 
 /// One named value of the `NIXIE_CAPS` list (`name=value,…`), the row's
@@ -186,14 +207,10 @@ knob_table! {
         /// `pp-invariant` 92 → 284 conflicts.  `NIXIE_DL_ANY_ENDPOINT=1`
         /// opts in.
         pub dl_any_endpoint: bool = "NIXIE_DL_ANY_ENDPOINT", false, knobs::on_if_nonzero;
-        /// How bounds propagate at assertion time.
-        pub bound_prop: BoundPropMode = "NIXIE_BOUND_PROP", BoundPropMode::Tighten,
-            |v: Value<'_>| Some(match v {
-                Some(v) if v.eq_ignore_ascii_case("off") || v == "0" || v.eq_ignore_ascii_case("false") => BoundPropMode::Off,
-                Some(v) if v.eq_ignore_ascii_case("tight") => BoundPropMode::Tighten,
-                Some(v) if !v.is_empty() => BoundPropMode::Direct,
-                _ => BoundPropMode::Tighten,
-            });
+        /// How bounds propagate at assertion time: `Direct` (the default),
+        /// `Tighten` (`=tight`, the tableau bound pass before each derivation)
+        /// or `Off`.
+        pub bound_prop: BoundPropMode = "NIXIE_BOUND_PROP", BoundPropMode::Direct, bound_prop_mode;
 
         // ======== the capability caps (`NIXIE_CAPS=name=value,…`) ========
         /// Set elements derived per reduction.
@@ -220,5 +237,23 @@ knob_table! {
         pub bag_elements: usize = "NIXIE_CAPS", 24, |v: Value<'_>| cap_of(v, "bag_elements");
         /// Bag pairs examined per reduction.
         pub bag_pairs: usize = "NIXIE_CAPS", 128, |v: Value<'_>| cap_of(v, "bag_pairs");
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounds_propagate_the_direct_bound_unless_asked_to_tighten() {
+        assert_eq!(SolverKnobs::default().bound_prop, BoundPropMode::Direct);
+        assert_eq!(bound_prop_mode(None), None);
+        assert_eq!(bound_prop_mode(Some("")), Some(BoundPropMode::Direct));
+        assert_eq!(bound_prop_mode(Some("1")), Some(BoundPropMode::Direct));
+        assert_eq!(bound_prop_mode(Some("tight")), Some(BoundPropMode::Tighten));
+        assert_eq!(bound_prop_mode(Some("TIGHT")), Some(BoundPropMode::Tighten));
+        assert_eq!(bound_prop_mode(Some("off")), Some(BoundPropMode::Off));
+        assert_eq!(bound_prop_mode(Some("0")), Some(BoundPropMode::Off));
+        assert_eq!(bound_prop_mode(Some("FALSE")), Some(BoundPropMode::Off));
     }
 }

@@ -1172,10 +1172,20 @@ impl<'a> TheoryManager<'a> {
     /// recurrence eventually triggers are detected shallowly (level ~2, like
     /// z3) instead of deep (level ~96).
     ///
-    /// `tighten = true` runs [`Simplex::propagate_bounds`] first so transitive
-    /// bounds (through tableau rows, e.g. the recurrence) feed the derivation;
-    /// `tighten = false` uses only directly-asserted bounds (cheaper, catches
-    /// the first propagation level).
+    /// `tighten = true` runs [`Simplex::propagate_bounds`] first, so a bound
+    /// the pass STORES through a tableau row (e.g. a recurrence) is in the
+    /// simplex's bound store when the derivation reads it.  Both modes read
+    /// the same two stores per variable – the prop tracker's bounds first,
+    /// the simplex's own second – so they differ only when that pass stores
+    /// something, and it pays a whole-tableau scan plus a re-derivation of
+    /// every marked row on every arithmetic assertion.  Measured
+    /// 2026-12-20: this channel is armed for QF_UFIDL alone, and there the
+    /// pass stored nothing in 377 million calls, with identical search
+    /// counters in the two modes on 595 of the logic's 628 cells under a
+    /// budget; on `QF_UFIDL/pete2/c7idw_s` the pass was 52 % of the run's
+    /// instructions (study
+    /// `agent/memory/studies/2026-12-20-bound-prop-tighten-never-stores.md`).
+    /// Hence `tighten = false` is the default (`NIXIE_BOUND_PROP`).
     ///
     /// Equality atoms are EXCLUDED (the `Le`-placeholder landmine: a `not(=)`
     /// disequality is the disjunction `x<y ∨ x>y`, never a single comparison –

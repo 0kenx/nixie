@@ -7,6 +7,9 @@ first "next") and records
 Rows worked: #147 (the engine's price, found and a third of it removed). Not
 touched: #145, #148, #158, #235, the rest of #215. Issues opened:
 #260–#264; the new evidence is attached to #147, #149, #152, #215 and #246.
+Continued by
+[`2026-12-20-bound-prop-direct.md`](2026-12-20-bound-prop-direct.md): its
+first "next" landed as a default change.
 
 ## Read this first
 
@@ -154,7 +157,12 @@ all six identical.
 
 ## Next, in order
 
-1. **Profile `Simplex::propagate_bounds_in` the same way** (toggle on it,
+1. **Done 2026-12-20** – not as a profile of the pass but as its removal
+   from the assertion-time path: the passes were the atom-forcing channel's,
+   one per call, and none ever stored, so `NIXIE_BOUND_PROP` defaults to
+   `Direct` ([`2026-12-20-bound-prop-direct.md`](2026-12-20-bound-prop-direct.md)).
+   What the item said:
+   **Profile `Simplex::propagate_bounds_in` the same way** (toggle on it,
    callgrind, a `pete2` prefix): 52 % inclusive on the default path, 18 % of
    it hashbrown lookups inside the propagation loop – `int_vars.contains(..)`
    at three sites and `self.tableau.get(&var)` at one, per row and per

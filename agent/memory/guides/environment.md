@@ -67,7 +67,7 @@ Every variable is in one of three lists (`spec/system/configuration.md` §4 stat
 | `NIXIE_ATOM_SLACK_MEMO` | experiment switch | `nixie-theories/src/knobs.rs` `Knobs.atom_slack_memo` (AtomSlackMemo, default `AtomSlackMemo::All`) |
 | `NIXIE_AUDIT_NLZBS` | diagnostic | `nixie-solver/src/diagnostics.rs` `SolverDiagnostics.audit_nlzbs` (bool, default `false`) |
 | `NIXIE_BCP_STATS` | diagnostic | `nixie-sat/src/diagnostics.rs` `SatDiagnostics.bcp_stats` (bool, default `false`) |
-| `NIXIE_BOUND_PROP` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bound_prop` (BoundPropMode, default `BoundPropMode::Tighten`) |
+| `NIXIE_BOUND_PROP` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.bound_prop` (BoundPropMode, default `BoundPropMode::Direct`) |
 | `NIXIE_BT_WHERE` | diagnostic | `nixie-sat/src/diagnostics.rs` `SatDiagnostics.bt_where` (Option<u64>, default `None`) |
 | `NIXIE_BUMP_MODE_GATE` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.bump_mode_gate` (bool, default `false`) |
 | `NIXIE_BUMP_MODE_GATE_NULL` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.bump_mode_gate_null` (bool, default `false`) |
