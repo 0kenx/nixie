@@ -15,6 +15,14 @@
 //! push/pop and uninterpreted functions with congruence closure answer what
 //! they answer under `std`; `just verify` runs this so that a `no_std`
 //! configuration that merely compiles never passes for one that works.
+//!
+//! The binary also states the arithmetic of the profile it is built with.
+//! An integer that overflows is a panic in every build that ships, the
+//! competition binaries alone excepted, and this binary is never one of
+//! them (`spec/system/engineering.md` §1.4, ADR 0032).  A debug build
+//! unwinds, so the panic is caught and asserted here; a `release` build
+//! aborts on the same addition instead, which is the same decision, and
+//! `just overflow-gate` reads that setting from the compiler.
 
 use nixie_core::ast::TermManager;
 use nixie_solver::{Solver, SolverResult};
@@ -60,5 +68,22 @@ fn main() {
     assert_eq!(knobs, config.sat_knobs);
     assert!(knobs.gate_subsume && knobs.ssr_binaries && knobs.els_presearch);
 
-    println!("no_std solver: LIA push/pop and EUF congruence answer as under std");
+    // Where a panic unwinds, the profile's arithmetic is demonstrated rather
+    // than stated: an overflowing addition panics, and the panic is caught.
+    if cfg!(debug_assertions) {
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let max = std::hint::black_box(i64::MAX);
+        let wrapped = std::panic::catch_unwind(move || max + 1).is_ok();
+        std::panic::set_hook(hook);
+        assert!(
+            !wrapped,
+            "an integer that overflows must panic in this build, never wrap (ADR 0032)"
+        );
+    }
+
+    println!(
+        "no_std solver: LIA push/pop and EUF congruence answer as under std; \
+         integer overflow is a panic in every build that ships (ADR 0032)"
+    );
 }

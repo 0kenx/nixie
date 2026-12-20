@@ -91,6 +91,7 @@ lint:
     just doc-gate
     just manifest-gate
     just unsafe-gate
+    just overflow-gate
     just state-gate
     just cite-gate
     just config-gate
@@ -191,6 +192,7 @@ verify:
     just doc-gate
     just manifest-gate
     just unsafe-gate
+    just overflow-gate
     just state-gate
     just cite-gate
     just config-gate
@@ -289,6 +291,17 @@ unsafe-gate:
     #!/usr/bin/env bash
     set -uo pipefail
     python3 scripts/unsafe_optouts.py
+
+# An integer that overflows is a panic in every build, and the competition
+# binaries alone opt out (ADR 0032, spec/system/engineering.md §1.4). The
+# setting is read from the compiler invocation cargo makes, not from the
+# manifest: a nightly `rustc` alone lists `overflow_checks` among its cfg,
+# so `scripts/overflow_profiles.py` reads the `rustc` command `cargo rustc
+# -v` prints for `nixie-time`, which has no dependency, once per profile.
+overflow-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/overflow_profiles.py
 
 # Functional state is the solver's own (ADR 0025): no map, flag or cache a
 # verdict depends on lives on the thread or in a static, where two solvers

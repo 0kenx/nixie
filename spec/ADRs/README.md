@@ -44,6 +44,7 @@ commit hashes, no counts of what a change deleted or added.
 | [0029](0029-solver-fields-are-components.md) | A `Solver`'s fields are its components'; the count is a ratchet (supersedes in part 0012) | 2026-11-29 |
 | [0030](0030-theory-passes-live-with-their-theory.md) | A theory's ground passes live with the theory; a `Solver`'s state is components by concern (extends 0006, 0029; amends 0028) | 2026-11-29 |
 | [0031](0031-knobs-are-table-rows-traces-are-targets.md) | A knob is a row of a declared table carried by the configuration; a trace is a `tracing` target (amends 0028, 0007) | 2026-12-02 |
+| [0032](0032-overflow-is-a-panic-in-every-build.md) | An integer that overflows is a panic in every build; the competition binaries alone opt out (extends 0024) | 2026-12-20 |
 
 ## Writing a record
 

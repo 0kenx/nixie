@@ -24,6 +24,14 @@ the merge gate is `just verify` and `just test`, run locally. Some
 soundness pins read two gitignored corpora; [`agent/memory/guides/corpora.md`](agent/memory/guides/corpora.md)
 says how to fetch them and what a fresh clone runs without them.
 
+An integer that overflows is a panic in every build: `release` carries
+`overflow-checks`, with it every profile that inherits `release`, and only
+the competition binaries are built without them (the `competition` profile,
+[ADR 0032](spec/ADRs/0032-overflow-is-a-panic-in-every-build.md)). The check
+is a property of the build, not of the source: a workspace that depends on
+these crates resolves its own profiles, and keeps the guarantee only by
+stating `overflow-checks = true` in its optimized profile.
+
 ## Use it
 
 ```sh

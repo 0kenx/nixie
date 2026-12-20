@@ -207,6 +207,20 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+# An integer that overflows is a panic in every build, never a wrapped
+# number that a coefficient, a bound or a row goes on with: the one time it
+# wrapped (2026-09-13) the wrap was a different constraint from the one
+# asserted, and the site was found by hand through the debug build's panic.
+# Every profile that inherits this one carries the check; a build that must
+# not pay for it opts out by name, in `competition` (ADR 0032).
+overflow-checks = true
+
+# The competition binaries alone: a solve run is one process that answers or
+# ends under the runner's cap, and the runner does not read a panic.  Nothing
+# that ships to a user is built with this profile (ADR 0032).
+[profile.competition]
+inherits = "release"
+overflow-checks = false
 
 # The servers' release profile (ADR 0024): `release` with unwinding. `nixie
 # --server` and `nixie --lsp` answer a panicking request with an error and
