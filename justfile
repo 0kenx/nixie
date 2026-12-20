@@ -92,6 +92,7 @@ lint:
     just manifest-gate
     just unsafe-gate
     just overflow-gate
+    just ledger-gate
     just state-gate
     just cite-gate
     just config-gate
@@ -193,6 +194,7 @@ verify:
     just manifest-gate
     just unsafe-gate
     just overflow-gate
+    just ledger-gate
     just state-gate
     just cite-gate
     just config-gate
@@ -302,6 +304,17 @@ overflow-gate:
     #!/usr/bin/env bash
     set -uo pipefail
     python3 scripts/overflow_profiles.py
+
+# The soundness ledger names the tests that hold each invariant a verdict
+# rests on (spec/system/soundness-ledger.md), and the record under
+# agent/memory/ names the test that pins each wrong answer ever found.  A
+# name is only worth what it points at: `scripts/soundness_ledger.py` fails
+# on a row that names no test, on a name whose function is not in the tree,
+# and on a record row whose study is missing.
+ledger-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/soundness_ledger.py
 
 # Functional state is the solver's own (ADR 0025): no map, flag or cache a
 # verdict depends on lives on the thread or in a static, where two solvers

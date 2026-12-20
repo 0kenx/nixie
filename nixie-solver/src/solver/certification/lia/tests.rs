@@ -3,8 +3,10 @@
 
 use super::*;
 use nixie_core::sort::SortKind;
+use nixie_proof::farkas::Certificate;
 use num_bigint::BigUint;
 use num_traits::Zero;
+use std::collections::BTreeMap;
 
 fn setup() -> (TermManager, TermId, TermId, TermId) {
     let mut manager = TermManager::new();
@@ -625,4 +627,418 @@ fn the_sweep_every_certificate_the_search_proposes_the_checker_accepts() {
         with_cuts > 1_000,
         "the sweep verified only {with_cuts} conjunctions by cuts"
     );
+}
+
+/// The conjunctions of the sweep, for the planted-fault score below: the
+/// sweep's own generator shape (small random conjunctions over four integer
+/// variables), from its own seed.
+struct Seeded {
+    lcg: u64,
+}
+
+impl Seeded {
+    fn next(&mut self, n: u64) -> i64 {
+        self.lcg = self
+            .lcg
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.lcg >> 33) % n) as i64
+    }
+
+    fn conjunction(&mut self, m: &mut TermManager, vars: &[TermId]) -> Vec<(TermId, bool)> {
+        let zero = m.mk_int(0);
+        let nf = 2 + self.next(4);
+        let mut lemma = Vec::new();
+        for _ in 0..nf {
+            let mut terms = Vec::new();
+            for (i, &v) in vars.iter().enumerate() {
+                let c = self.next(7) - 3;
+                if c != 0 {
+                    if c == 1 {
+                        terms.push(v);
+                    } else {
+                        let coefficient = m.mk_int(c);
+                        terms.push(m.mk_mul([coefficient, v]));
+                    }
+                }
+                let _ = i;
+            }
+            let k = self.next(11) - 5;
+            terms.push(m.mk_int(k));
+            let expr = if terms.len() == 1 {
+                terms[0]
+            } else {
+                m.mk_add(terms)
+            };
+            let rel = self.next(5);
+            let pol = self.next(2) == 1;
+            let atom = match rel {
+                0 => m.mk_le(expr, zero),
+                1 => m.mk_ge(expr, zero),
+                2 => m.mk_lt(expr, zero),
+                3 => m.mk_gt(expr, zero),
+                _ => m.mk_eq(expr, zero),
+            };
+            lemma.push((atom, pol));
+        }
+        lemma
+    }
+}
+
+/// One planted fault and what the checker made of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Fault {
+    /// A multiplier set to zero.
+    Zeroed,
+    /// A multiplier raised by one.
+    Raised,
+    /// A multiplier lowered by one.
+    Lowered,
+    /// A summand naming the next row instead of its own.
+    AnotherRow,
+    /// A summand taken away.
+    Dropped,
+    /// The last summand taken twice.
+    Repeated,
+    /// A cut's multiple raised or lowered by one.
+    CutMultiple,
+    /// A cut's denominator raised or lowered by one.
+    CutDenominator,
+    /// Controls – no fault: the summands in the other order.
+    Reordered,
+    /// Controls – no fault: every multiplier doubled.
+    Doubled,
+}
+
+/// The coefficient vector of a row over the problem's variables, dense.
+fn dense_vector(coeffs: &[(u32, BigRational)], variables: usize) -> Vec<BigRational> {
+    let mut vector = vec![BigRational::zero(); variables];
+    for &(variable, ref coefficient) in coeffs {
+        vector[variable as usize] += coefficient;
+    }
+    vector
+}
+
+/// A constraint as the `≤ 0` row the sum takes: a `≥ 0` fact is negated.
+fn row_of_constraint(constraint: &Constraint, variables: usize) -> Vec<BigRational> {
+    let mut vector = dense_vector(&constraint.coeffs, variables);
+    if constraint.sense == Sense::Ge {
+        for coefficient in &mut vector {
+            *coefficient = -core::mem::take(coefficient);
+        }
+    }
+    vector
+}
+
+/// Every cut's derived row, coefficient by coefficient: `(Σ m·row) / d`,
+/// over the constraints and the cuts before it.  Exact for a certificate
+/// the checker accepted.
+fn cut_vectors(
+    problem: &Problem,
+    certificate: &Certificate,
+    variables: usize,
+) -> Vec<Vec<BigRational>> {
+    let constraints: Vec<Vec<BigRational>> = problem
+        .constraints
+        .iter()
+        .map(|c| row_of_constraint(c, variables))
+        .collect();
+    let mut cuts: Vec<Vec<BigRational>> = Vec::new();
+    for cut in &certificate.cuts {
+        let mut vector = vec![BigRational::zero(); variables];
+        for summand in &cut.terms {
+            let row = if summand.fact < constraints.len() {
+                &constraints[summand.fact]
+            } else {
+                &cuts[summand.fact - constraints.len()]
+            };
+            let multiple = BigRational::from(BigInt::from(summand.multiplier.clone()));
+            for index in 0..vector.len() {
+                vector[index] += &multiple * &row[index];
+            }
+        }
+        let denominator = BigRational::from(BigInt::from(cut.denominator.clone()));
+        for slot in &mut vector {
+            *slot /= &denominator;
+        }
+        cuts.push(vector);
+    }
+    cuts
+}
+
+fn names_a_variable(vector: &[BigRational]) -> bool {
+    vector.iter().any(|coefficient| !coefficient.is_zero())
+}
+
+/// The planted-fault score of the gate (issue #253).  The sweep above is
+/// the first law: whatever the search proposes, the checker accepts.  This
+/// is the price of the second half of that trust – a certificate changed
+/// after the search is refused, and here is how often.  Over the
+/// certificates the search proposes for a seeded sweep, each fault is
+/// planted once at every place it has; `refused / planted` is the score,
+/// fault by fault.  Two changes that are no fault are planted as controls
+/// and must be accepted, and so must every certificate as proposed.
+///
+/// A fault is planted only where it changes what the certificate claims.
+/// A summand may name the next row only when that row is another: two
+/// identical facts swapped leave the same sum.  A cut is nudged only when
+/// the final combination derives from it – through the cuts that name it,
+/// as far back as they go – and the row nudged has a variable: a cut
+/// nothing live names, or a nudge that slackens a constant the
+/// contradiction did not need, leaves a certificate that still proves the
+/// lemma, and the checker is right to take it.  The checker's rules are a
+/// proof calculus – an accepted cut is a consequence, an accepted sum a
+/// refutation – so what it accepts is a proof; the score asks the other
+/// thing: whether a change that breaks the proof ever passes.  Every fault
+/// so planted must be refused.
+///
+/// Measured 2026-12-20 (recorded in `agent/memory/soundness-record.md` §5):
+/// 1,989 certificates as proposed, all accepted; 39,528 faults planted,
+/// 39,528 refused; 1,989 re-orderings and 1,989 doublings accepted; 4 rows
+/// identical to their neighbour and 4,087 cuts no live sum derives from,
+/// skipped.  The crate denies print macros in its tests, so a failure
+/// message is the only place the table is printed.
+#[test]
+fn the_planted_fault_score_of_the_checker() {
+    let mut m = TermManager::new();
+    let vars: Vec<TermId> = (0..4)
+        .map(|i| m.mk_var(&format!("q{i}"), m.sorts.int_sort))
+        .collect();
+    let mut seeded = Seeded {
+        lcg: 0x9E37_79B9_7F4A_7C15,
+    };
+    let one = BigUint::one();
+    let two = &one + &one;
+    let mut certificates = 0usize;
+    let mut planted: BTreeMap<Fault, (usize, usize)> = BTreeMap::new(); // refused, planted
+    // Plantings skipped because they would change nothing the certificate
+    // claims: a row with no variable, a row identical to its neighbour, a
+    // cut the final combination never names.
+    let (mut skipped_no_variable, mut skipped_same_row, mut skipped_unused_cut) = (0, 0, 0);
+    let mut note = |fault: Fault, refused: bool| {
+        let entry = planted.entry(fault).or_insert((0, 0));
+        entry.1 += 1;
+        entry.0 += usize::from(refused);
+    };
+    // The first accepted fault, shown whole, so a miss can be told from a
+    // planting that changed nothing.
+    let mut shown: Vec<(Fault, String, String, String)> = Vec::new();
+    macro_rules! refuse_or_show {
+        ($fault:expr, $problem:expr, $changed:expr, $certificate:expr) => {{
+            let refusal = verify($problem, &$changed).is_err();
+            if !refusal && shown.len() < 4 {
+                shown.push((
+                    $fault,
+                    format!("{:?}", $problem),
+                    format!("{}", $certificate),
+                    format!("{}", $changed),
+                ));
+            }
+            note($fault, refusal);
+        }};
+    }
+    for _ in 0..40_000 {
+        let lemma = seeded.conjunction(&mut m, &vars);
+        let Some(decoded) = decode(&lemma, &m) else {
+            continue;
+        };
+        if decoded.disequalities.len() > 3 {
+            continue;
+        }
+        for branch in 0..(1usize << decoded.disequalities.len()) {
+            let mut facts = decoded.facts.clone();
+            for (i, d) in decoded.disequalities.iter().enumerate() {
+                let mut bound = d.clone();
+                if branch & (1 << i) == 0 {
+                    bound.constant += BigRational::one();
+                    facts.push(Fact::new(bound, Sense::Le, false));
+                } else {
+                    bound.constant -= BigRational::one();
+                    facts.push(Fact::new(bound, Sense::Ge, false));
+                }
+            }
+            let Some(certificate) = farkas_certificate(&facts, &m) else {
+                continue;
+            };
+            let problem = problem(&facts, &decoded.variables);
+            // The certificate as proposed.
+            certificates += 1;
+            if verify(&problem, &certificate).is_err() {
+                panic!("the search proposed a certificate the checker refuses");
+            }
+            // Controls.
+            let mut reordered = certificate.clone();
+            reordered.terms.reverse();
+            note(Fault::Reordered, verify(&problem, &reordered).is_err());
+            let mut doubled = certificate.clone();
+            for summand in &mut doubled.terms {
+                summand.multiplier *= &two;
+            }
+            for cut in &mut doubled.cuts {
+                for summand in &mut cut.terms {
+                    summand.multiplier *= &two;
+                }
+                cut.denominator *= &two;
+            }
+            note(Fault::Doubled, verify(&problem, &doubled).is_err());
+            // The rows of the certificate, dense over the variables.
+            let variables = decoded.variables.len();
+            let cuts = cut_vectors(&problem, &certificate, variables);
+            let constraints: Vec<Vec<BigRational>> = problem
+                .constraints
+                .iter()
+                .map(|c| row_of_constraint(c, variables))
+                .collect();
+            let row_of = |fact: usize| -> Vec<BigRational> {
+                if fact < constraints.len() {
+                    constraints[fact].clone()
+                } else {
+                    cuts[fact - constraints.len()].clone()
+                }
+            };
+            for i in 0..certificate.terms.len() {
+                let fact = certificate.terms[i].fact;
+                if !names_a_variable(&row_of(fact)) {
+                    skipped_no_variable += 1;
+                    continue;
+                }
+                for fault in [Fault::Zeroed, Fault::Raised, Fault::Lowered] {
+                    if fault == Fault::Lowered && certificate.terms[i].multiplier <= one {
+                        continue;
+                    }
+                    let mut changed = certificate.clone();
+                    match fault {
+                        Fault::Zeroed => changed.terms[i].multiplier = BigUint::zero(),
+                        Fault::Raised => changed.terms[i].multiplier += &one,
+                        _ => changed.terms[i].multiplier -= &one,
+                    }
+                    note(fault, verify(&problem, &changed).is_err());
+                }
+                // The next row, when it is another row: identical facts
+                // swapped leave the sum as it was.
+                let rows = constraints.len() + certificate.cuts.len();
+                let next = (fact + 1) % rows;
+                if next != fact {
+                    if row_of(next) == row_of(fact) {
+                        skipped_same_row += 1;
+                    } else {
+                        let mut changed = certificate.clone();
+                        changed.terms[i].fact = next;
+                        refuse_or_show!(Fault::AnotherRow, &problem, changed, certificate);
+                    }
+                }
+                if certificate.terms.len() >= 2 {
+                    let mut changed = certificate.clone();
+                    changed.terms.remove(i);
+                    note(Fault::Dropped, verify(&problem, &changed).is_err());
+                }
+            }
+            let mut repeated = certificate.clone();
+            if let Some(last) = repeated.terms.last().cloned() {
+                repeated.terms.push(last);
+                note(Fault::Repeated, verify(&problem, &repeated).is_err());
+            }
+            let n_constraints = constraints.len();
+            // Live: reachable from the final combination through the cuts
+            // it names, transitively.  A cut only dead cuts name changes
+            // nothing the final sum rests on.
+            let mut live = vec![false; certificate.cuts.len()];
+            let mut stack = Vec::new();
+            for summand in &certificate.terms {
+                if summand.fact >= n_constraints && !live[summand.fact - n_constraints] {
+                    live[summand.fact - n_constraints] = true;
+                    stack.push(summand.fact - n_constraints);
+                }
+            }
+            while let Some(k) = stack.pop() {
+                for summand in &certificate.cuts[k].terms {
+                    if summand.fact >= n_constraints && !live[summand.fact - n_constraints] {
+                        live[summand.fact - n_constraints] = true;
+                        stack.push(summand.fact - n_constraints);
+                    }
+                }
+            }
+            for k in 0..certificate.cuts.len() {
+                let cut_row = n_constraints + k;
+                if !live[k] {
+                    skipped_unused_cut += 1;
+                    continue;
+                }
+                if !names_a_variable(&cuts[k]) {
+                    skipped_no_variable += 1;
+                    continue;
+                }
+                for j in 0..certificate.cuts[k].terms.len() {
+                    let fact = certificate.cuts[k].terms[j].fact;
+                    if fact >= cut_row || !names_a_variable(&row_of(fact)) {
+                        continue;
+                    }
+                    for delta in [1i64, -1] {
+                        let mut changed = certificate.clone();
+                        if delta < 0 {
+                            if changed.cuts[k].terms[j].multiplier <= one {
+                                continue;
+                            }
+                            changed.cuts[k].terms[j].multiplier -= &one;
+                        } else {
+                            changed.cuts[k].terms[j].multiplier += &one;
+                        }
+                        refuse_or_show!(Fault::CutMultiple, &problem, changed, certificate);
+                    }
+                }
+                if certificate.cuts[k].denominator > one {
+                    let mut changed = certificate.clone();
+                    changed.cuts[k].denominator -= &one;
+                    refuse_or_show!(Fault::CutDenominator, &problem, changed, certificate);
+                }
+                let mut changed = certificate.clone();
+                changed.cuts[k].denominator += &one;
+                refuse_or_show!(Fault::CutDenominator, &problem, changed, certificate);
+            }
+        }
+    }
+    let (refused, planted_total): (usize, usize) = planted
+        .iter()
+        .filter(|(fault, _)| !matches!(fault, Fault::Reordered | Fault::Doubled))
+        .map(|(_, &(r, p))| (r, p))
+        .fold((0, 0), |(a, b), (r, p)| (a + r, b + p));
+    // The table, printed only when something below fails.
+    let table = format!(
+        "{} certificates as proposed; {refused} of {planted_total} faults refused; \
+         skipped as no change of claim: {skipped_no_variable} rows without a variable, \
+         {skipped_same_row} rows identical to their neighbour, \
+         {skipped_unused_cut} cuts no live sum derives from; fault by fault: {:?}",
+        certificates, planted
+    );
+    assert_eq!(refused, planted_total, "{table}");
+    assert!(
+        certificates >= 1_000,
+        "the sweep did little: {certificates} certificates"
+    );
+    assert!(
+        planted_total >= 10_000,
+        "too few faults planted: {planted_total}"
+    );
+    for control in [Fault::Reordered, Fault::Doubled] {
+        let (r, p) = planted[&control];
+        assert_eq!(r, 0, "{control:?} is no fault: {r} of {p} refused");
+        assert!(p >= 1_000, "{control:?} planted {p} times");
+    }
+    for (fault, (r, p)) in &planted {
+        if matches!(fault, Fault::Reordered | Fault::Doubled) {
+            continue;
+        }
+        assert!(
+            *r == *p,
+            "{fault:?}: {} of {p} planted faults were accepted; the first, whole:\n{}",
+            p - r,
+            shown
+                .iter()
+                .map(|(f, problem, certificate, changed)| format!(
+                    "\n{f:?}\nproblem {problem}\nas proposed {certificate}\nchanged {changed}"
+                ))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
 }
