@@ -5551,8 +5551,10 @@ pub(crate) fn config_value_to_kera(v: &ConfigValue) -> Option<KeraRef> {
     Some(match v {
         ConfigValue::Int(digits) => Rc::new(Kera::Int(digits.clone())),
         ConfigValue::Bool(b) => Rc::new(Kera::Bool(*b)),
-        ConfigValue::Str(text) => Rc::new(Kera::Str(text.clone())),
-        ConfigValue::ModelValue(name) => Rc::new(Kera::Str(format!("{MODEL_VALUE_PREFIX}{name}"))),
+        ConfigValue::Str(text) => Rc::new(Kera::Str(Name::from(text))),
+        ConfigValue::ModelValue(name) => {
+            Rc::new(Kera::Str(format!("{MODEL_VALUE_PREFIX}{name}").into()))
+        }
         ConfigValue::Set(items) => {
             let mut out = Vec::with_capacity(items.len());
             for i in items {

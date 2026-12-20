@@ -2383,7 +2383,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::SetEnum(_) => Kera::SetEnum(kids).rc(),
             ExprKind::Tuple(_) => Kera::Tuple(kids).rc(),
             ExprKind::Field { field, .. } => {
-                Kera::FunApp(take(0)?, Kera::Str(field.name.clone()).rc()).rc()
+                Kera::FunApp(take(0)?, Kera::Str(Name::from(&field.name)).rc()).rc()
             }
             ExprKind::FnApply { .. } => {
                 let f = take(0)?;

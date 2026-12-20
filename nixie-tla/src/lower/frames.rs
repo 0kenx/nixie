@@ -1171,7 +1171,7 @@ impl<'a> Lowerer<'a> {
                 };
                 values.push(Kera::Int(dec).rc());
             }
-            ExprKind::Str(s) => values.push(Kera::Str(s.clone()).rc()),
+            ExprKind::Str(s) => values.push(Kera::Str(Name::from(s)).rc()),
             ExprKind::Real(_) => {
                 return Err(LowerError::unsupported(
                     "a real literal",
@@ -2410,7 +2410,7 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                     ExceptSel::Field(f) => {
-                        stack.push(Frame::PushLiteral(Kera::Str(f.name.clone()).rc()));
+                        stack.push(Frame::PushLiteral(Kera::Str(Name::from(&f.name)).rc()));
                     }
                 }
             }

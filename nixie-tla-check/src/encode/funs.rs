@@ -419,7 +419,7 @@ impl Encoder {
                         "a record indexed by a non-literal field name".into(),
                     ));
                 };
-                let Some(v) = fields.get(name) else {
+                let Some(v) = fields.get(name.as_str()) else {
                     return Err(EncodeError::Unsupported(format!(
                         "field `{name}`, which the record does not have"
                     )));
@@ -492,13 +492,13 @@ impl Encoder {
                         "`EXCEPT` on a record at a non-literal field".into(),
                     ));
                 };
-                if !fields.contains_key(name) {
+                if !fields.contains_key(name.as_str()) {
                     return Err(EncodeError::Unsupported(format!(
                         "`EXCEPT` on field `{name}`, which the record does not have"
                     )));
                 }
                 let mut fields = fields.clone();
-                fields.insert(name.clone(), self.value(value, tm)?);
+                fields.insert(name.to_string(), self.value(value, tm)?);
                 Ok(Rc::new(Value::Record(fields)))
             }
             // `[f EXCEPT ![i] = v]` keeps the domain: Apalache's

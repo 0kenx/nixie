@@ -642,7 +642,7 @@ impl Evaluator {
     fn go_inner(&mut self, term: &KeraRef, env: &mut Env) -> Result<Value> {
         match term.as_ref() {
             Kera::Bool(b) => Ok(Value::Bool(*b)),
-            Kera::Str(s) => Ok(Value::str(s.as_str())),
+            Kera::Str(s) => Ok(Value::Str(s.clone())),
             Kera::Int(d) => d
                 .parse::<i128>()
                 .map(Value::Int)
@@ -1433,7 +1433,7 @@ impl Evaluator {
                 Ok(match v {
                     Value::Fun(m) => Value::set(m.keys().cloned()),
                     Value::Tuple(xs) => Value::set((1..=xs.len() as i128).map(Value::Int)),
-                    Value::Record(fs) => Value::set(fs.keys().map(|k| Value::str(k.as_str()))),
+                    Value::Record(fs) => Value::set(fs.keys().map(|k| Value::Str(k.clone()))),
                     other => {
                         return Err(EvalErrorKind::Type {
                             expected: "a function".into(),
@@ -1445,7 +1445,7 @@ impl Evaluator {
             Kera::Domain(f) => match self.go(f, env)? {
                 Value::Fun(m) => Ok(Value::set(m.keys().cloned())),
                 Value::Tuple(xs) => Ok(Value::set((1..=xs.len() as i128).map(Value::Int))),
-                Value::Record(fs) => Ok(Value::set(fs.keys().map(|k| Value::str(k.as_str())))),
+                Value::Record(fs) => Ok(Value::set(fs.keys().map(|k| Value::Str(k.clone())))),
                 other => Err(EvalErrorKind::Type {
                     expected: "a function".into(),
                     found: other.kind().into(),
@@ -2013,7 +2013,7 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
                         .collect()),
                     Value::Record(fs) => Ok(fs
                         .iter()
-                        .map(|(k, v)| (Value::str(k.as_str()), v.clone()))
+                        .map(|(k, v)| (Value::Str(k.clone()), v.clone()))
                         .collect()),
                     other => Err(EvalErrorKind::Type {
                         expected: "a function".into(),

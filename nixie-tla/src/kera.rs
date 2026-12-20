@@ -382,7 +382,7 @@ pub enum Kera {
     /// An integer literal, kept as written so that wide values stay exact.
     Int(String),
     /// A string literal.
-    Str(String),
+    Str(Name),
     /// `TRUE` / `FALSE`.
     Bool(bool),
 
@@ -682,7 +682,7 @@ pub fn value_literal(v: &crate::Value) -> Option<KeraRef> {
     Some(match v {
         Value::Bool(b) => Kera::Bool(*b).rc(),
         Value::Int(i) => Kera::Int(i.to_string()).rc(),
-        Value::Str(s) => Kera::Str(s.to_string()).rc(),
+        Value::Str(s) => Kera::Str(s.clone()).rc(),
         Value::Set(xs) => {
             let mut out = Vec::with_capacity(xs.len());
             for x in xs.iter() {

@@ -1171,7 +1171,7 @@ fn normalize_elements(elems: Vec<KeraRef>) -> Vec<KeraRef> {
 fn value_literal(v: &nixie_tla::Value) -> Option<KeraRef> {
     match v {
         nixie_tla::Value::Int(i) => Some(Kera::Int(i.to_string()).rc()),
-        nixie_tla::Value::Str(s) => Some(Kera::Str(s.to_string()).rc()),
+        nixie_tla::Value::Str(s) => Some(Kera::Str(s.clone()).rc()),
         nixie_tla::Value::Bool(b) => Some(Kera::Bool(*b).rc()),
         _ => None,
     }
@@ -1245,7 +1245,7 @@ fn dom_keys(
             // A record literal: its domain is its field names.
             Kera::Record(fields) => {
                 for (k, _) in fields {
-                    out.push(Kera::Str(k.to_string()).rc());
+                    out.push(Kera::Str(k.clone()).rc());
                 }
             }
             // A tuple literal: its domain is `1..n`.

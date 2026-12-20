@@ -1603,7 +1603,7 @@ impl Inference {
                 }
                 let row = self.fresh()?;
                 let mut fields = BTreeMap::new();
-                fields.insert(field.clone(), out);
+                fields.insert(field.to_string(), out);
                 let rec = self.mk(Ty::Rec {
                     fields,
                     tail: Some(row),

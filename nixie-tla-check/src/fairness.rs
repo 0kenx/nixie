@@ -510,7 +510,7 @@ pub(crate) fn value_literal(
     let out = match (v, &kind) {
         (Value::Bool(b), _) => Kera::Bool(*b).rc(),
         (Value::Int(i), _) => Kera::Int(i.to_string()).rc(),
-        (Value::Str(s), SortKind::String) => Kera::Str(s.to_string()).rc(),
+        (Value::Str(s), SortKind::String) => Kera::Str(s.clone()).rc(),
         // A value of an uninterpreted sort is its name, as it was when the
         // specification declared it.
         (Value::Str(name), SortKind::Uninterpreted(_)) => {

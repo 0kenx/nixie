@@ -40,7 +40,7 @@ fn show(k: &Kera) -> String {
         Kera::Var(n) => n.to_string(),
         Kera::Prime(a) => format!("{}'", show(a)),
         Kera::Int(v) => v.clone(),
-        Kera::Str(s) => format!("{s:?}"),
+        Kera::Str(s) => format!("{:?}", s.as_str()),
         Kera::Bool(b) => b.to_string(),
         Kera::Not(a) => format!("~{}", show(a)),
         Kera::And(xs) => format!("({})", join(xs, " /\\ ")),
