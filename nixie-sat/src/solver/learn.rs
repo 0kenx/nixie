@@ -2183,11 +2183,15 @@ impl Solver {
             // already converges - every healthy trajectory measured - the
             // extra pass is a pure no-op (no flips -> identical model), so
             // trajectories are unchanged; the loop only ever differs on
-            // cases that were reporting invalid models.  Bound: 64 passes
+            // cases that were reporting invalid models.  Bound: 8 passes
             // (each non-converging pass performs at least one repair;
             // pathological oscillation would need alternating groups, and
             // the bound gives oscillation up quickly rather than burning
             // wall - 2-3 passes is the observed convergence maximum).
+            // A model the bound leaves unrepaired is not published: the
+            // `Sat` exits check it against the stack
+            // (`first_unsatisfied_retired_clause`) and answer `unknown`
+            // (#226).
             let mut passes = 0usize;
             let mut repaired_any = true;
             while repaired_any && passes < 8 {
@@ -2262,6 +2266,85 @@ impl Solver {
         }
     }
 
+    /// The first clause an elimination retired that the model just saved
+    /// does not satisfy: its position on the extension stack, numbered from
+    /// the bottom, and its literals.  `None` when every retired clause holds.
+    ///
+    /// The reconstruction in [`Self::save_model`] repairs the retired clauses
+    /// in passes over the stack and gives up at a bound; a model it could not
+    /// complete leaves some of them false, and satisfies nothing – they are
+    /// the input's own clauses, deleted on the promise of the
+    /// reconstruction.  For a correct elimination this cannot happen: every
+    /// assignment of the remaining clauses extends to one of the original
+    /// formula.  It did (#226): under the crate's DRAT tracer the elimination
+    /// dropped the resolvents it could not hint, 12,743 of them on one
+    /// instance, and a `sat` went out with a model that violated 871 original
+    /// clauses – from every build, since this net was a `debug_assert!` that
+    /// the main `solve` path never ran.  So it runs in every build, at the
+    /// `Sat` exits alone: one pass over the stack.
+    ///
+    /// Reads the model as the walk does – a variable left unassigned reads
+    /// false – and skips the entries the walk skips, those whose witness was
+    /// reintroduced later: their clauses are live originals again, and the
+    /// trail check covers them.
+    pub(super) fn first_unsatisfied_retired_clause(&self) -> Option<(usize, Vec<Lit>)> {
+        let stack = &self.recon.ext_stack;
+        // The stack is walked from its top, the newest retirement first.
+        let total = stack.iter().filter(|&&c| c == u32::MAX).count();
+        let mut seen = 0usize;
+        let mut entry = total.saturating_sub(1);
+        let mut i = stack.len();
+        while i > 0 {
+            let end = i - 1;
+            if stack[end] != u32::MAX {
+                // entry layout: witness, lit, ..., lit, SENTINEL
+                return Some((entry, Vec::new()));
+            }
+            let start = stack[..end]
+                .iter()
+                .rposition(|&c| c == u32::MAX)
+                .map_or(0, |p| p + 1);
+            let lits: Vec<Lit> = stack[start + 1..end]
+                .iter()
+                .map(|&c| Lit::from_code(c))
+                .collect();
+            if !self
+                .recon
+                .ext_rementioned
+                .contains(&Lit::from_code(stack[start]).var())
+            {
+                let satisfied =
+                    lits.iter()
+                        .any(|&lit| match self.model.get(lit.var().index()).copied() {
+                            Some(LBool::True) => lit.is_pos(),
+                            _ => lit.is_neg(),
+                        });
+                if !satisfied {
+                    return Some((entry, lits));
+                }
+            }
+            seen += 1;
+            entry = total.saturating_sub(1 + seen);
+            i = start;
+        }
+        None
+    }
+
+    /// In debug builds, the loud form of a reconstruction that did not
+    /// complete; nothing in release, where the exit answers `unknown`.
+    #[cfg(debug_assertions)]
+    pub(super) fn debug_fail_reconstruction(&self, entry: usize, lits: &[Lit]) {
+        panic!(
+            "solve() reported a model that violates retired clause (extension entry {entry}): {:?}",
+            lits.iter().map(|l| l.to_dimacs()).collect::<Vec<_>>()
+        );
+    }
+
+    /// Release build: compiles away entirely.
+    #[cfg(not(debug_assertions))]
+    #[inline]
+    pub(super) fn debug_fail_reconstruction(&self, _entry: usize, _lits: &[Lit]) {}
+
     /// Safety net for the purely Boolean entry points: check that the model just
     /// saved actually satisfies the clause database.
     ///
@@ -2269,8 +2352,10 @@ impl Solver {
     /// downstream consumer an assignment they will trust. Verifying the finished
     /// model is one linear pass, so in debug builds – which covers every test and
     /// CI run – this converts such corruption into a loud, precisely localised
-    /// failure instead of a silently wrong answer. It compiles to nothing in
-    /// release, so the shipped hot path is unaffected.
+    /// failure instead of a silently wrong answer. The scan of the live database
+    /// compiles to nothing in release, so the shipped hot path is unaffected;
+    /// the retired clauses are checked in every build by
+    /// [`Self::first_unsatisfied_retired_clause`], at the exits.
     ///
     /// Deliberately **not** called from `solve_with_theory`; that path has its own
     /// narrower guard, [`Solver::debug_verify_model_input`]. There the database
@@ -2296,42 +2381,11 @@ impl Solver {
         // elimination with reconstruction).  This is the net that would have
         // caught the summle_X4053 class (63 falsified retired clauses) in
         // every debug CI run instead of only in model-checked corpus
-        // screens.
+        // screens.  Its form is the release check the exits run; here it
+        // is a panic.
         #[cfg(debug_assertions)]
-        {
-            let mut i = self.recon.ext_stack.len();
-            let mut entry = 0usize;
-            while i > 0 {
-                let end = i - 1;
-                debug_assert_eq!(self.recon.ext_stack[end], u32::MAX);
-                let start = self.recon.ext_stack[..end]
-                    .iter()
-                    .rposition(|&c| c == u32::MAX)
-                    .map_or(0, |p| p + 1);
-                let satisfied = self.recon.ext_stack[start + 1..end].iter().any(|&code| {
-                    let lit = Lit::from_code(code);
-                    match self
-                        .model
-                        .get(lit.var().index())
-                        .copied()
-                        .unwrap_or(LBool::Undef)
-                    {
-                        LBool::True => lit.is_pos(),
-                        LBool::False | LBool::Undef => lit.is_neg(),
-                    }
-                });
-                assert!(
-                    satisfied,
-                    "solve() reported Sat but the model violates retired clause \
-                     (extension entry {entry}): {:?}",
-                    self.recon.ext_stack[start + 1..end]
-                        .iter()
-                        .map(|&c| Lit::from_code(c).to_dimacs())
-                        .collect::<Vec<_>>()
-                );
-                entry += 1;
-                i = start;
-            }
+        if let Some((entry, lits)) = self.first_unsatisfied_retired_clause() {
+            self.debug_fail_reconstruction(entry, &lits);
         }
     }
 
@@ -2581,6 +2635,17 @@ impl Solver {
         let w0 = lits[0];
         let w1 = lits[1];
 
+        // Record the in-place strengthening in the proof before the clause
+        // is rewritten: the shorter clause is added (RUP-derivable – the
+        // caller proved the literal redundant) and the long one deleted, and
+        // the event reads the long one from the database.  After the rewrite
+        // it read the short one there and deleted that: under a DRAT tracer,
+        // where a deletion is by literals, the clause the solver kept was
+        // the one the checker dropped (#226).
+        if emit_proof && self.proof.is_some() {
+            let new_lits: SmallVec<[Lit; 8]> = lits.iter().copied().collect();
+            self.proof_strengthen_clause(clause_id, &new_lits);
+        }
         // Write the reordered literals back into the clause.
         self.clauses.shrink(clause_id, &lits);
         // Recompute the stored LBD over the shrunken literal set (the old
@@ -2593,14 +2658,6 @@ impl Solver {
 
         // Re-attach watches on the new positions 0 and 1.
         self.attach_watchers(clause_id, w0, w1);
-
-        // Record the in-place strengthening in the proof: add the shorter
-        // clause (RUP-derivable – vivification proved it entailed) then delete the
-        // original, keeping the proof's clause set consistent with the database.
-        if emit_proof && self.proof.is_some() {
-            let new_lits: SmallVec<[Lit; 8]> = lits.iter().copied().collect();
-            self.proof_strengthen_clause(clause_id, &new_lits);
-        }
 
         // Re-attaching watches is not enough on its own: a watch only ever
         // fires when its literal is *newly* falsified, and the literals that
@@ -2938,6 +2995,22 @@ impl Solver {
         if new_lits.len() >= lits.len() || new_lits.len() < 2 {
             return false;
         }
+        if self.proof.is_some() {
+            if self.lrat {
+                // The drop rests on the probe's own levels, not on units with
+                // ids: no chain is built for it, so the clause is left as it
+                // was found.
+                return false;
+            }
+            // Under a DRAT tracer the shortened clause is logged as an
+            // addition and the long one as a deletion.  It is RUP: under its
+            // negation the literal's own falsification is among the
+            // assumptions, and the propagation that refuted the probe
+            // refutes it again.  Unlogged, the solver kept propagating with
+            // the short clause while the checker held the long one, and the
+            // lemmas learned from it were not RUP for the checker (#226).
+            self.proof_strengthen_clause(cid, &new_lits);
+        }
         // Re-arm elimination for the shrunken clause's variables (cadical
         // marks on `shrink_clause`).
         self.mark_elim_vars(lits.iter().copied());
@@ -2946,8 +3019,10 @@ impl Solver {
     }
 
     /// Replace a clause's literals in place, re-attaching the two watched
-    /// literals. (DRAT: the caller's context logs the strengthening; here we
-    /// just keep the watched-literal invariant consistent.)
+    /// literals.  Under a tracer the caller logs the strengthening first –
+    /// an in-place edit the proof does not see leaves the checker with a
+    /// clause the solver no longer holds (#226) – and a caller that cannot
+    /// does not reach this.
     pub(super) fn replace_clause_lits(&mut self, cid: ClauseId, new_lits: &[Lit]) {
         // Detach old watches (on the current positions 0 and 1).
         let (old_w0, old_w1) = match self.clauses.get(cid) {
@@ -3103,7 +3178,9 @@ impl Solver {
             if self.has_binary_implication(r, q) {
                 continue;
             }
+            let proof_id = self.inprocessing_lemma_line(&[r.negate(), q]);
             let id = self.clauses.add_learned([r.negate(), q]);
+            self.proof_set_clause_id(id, proof_id);
             // Set the LBD this hyper-binary-resolution clause actually has.
             // Every other `add_learned` site computes and stores it (see the
             // sibling HBR path in `propagate.rs` and its design note: a stuck
@@ -3199,8 +3276,28 @@ impl Solver {
 
     /// Force a literal as a permanent level-0 fact and propagate. Assumes we
     /// are at decision level 0. Sets `trivially_unsat` if it conflicts.
+    ///
+    /// Every caller has established the literal by a refutation of its
+    /// negation that unit propagation alone carried out – a failed probe, a
+    /// strengthened binary, a literal both polarities of a probe imply.  So
+    /// under a DRAT tracer the unit is logged before it is forced, and the
+    /// line is RUP.  It was not logged at all: the fact went on the trail
+    /// with no line, every propagation that rested on it was one a checker
+    /// could not replay, and the lemma learned from that was not RUP (#226:
+    /// the last gap of `c7552`'s proof).  Under an LRAT tracer no chain is
+    /// built for a probe's refutation, and the fact is left unforced.
     pub(super) fn force_level0(&mut self, lit: Lit) {
         use crate::literal::LBool;
+        if self.proof.is_some() {
+            if self.lrat {
+                return;
+            }
+            let id = self.proof_next_id();
+            self.proof_set_unit_id(lit.to_dimacs(), id);
+            if let Some(proof) = &mut self.proof {
+                proof.add_derived_unit_clause(id, lit.to_dimacs(), &[]);
+            }
+        }
         match self.trail.lit_value(lit) {
             LBool::True => return,
             LBool::False => {

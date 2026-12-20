@@ -20,6 +20,9 @@ it on read, so the test names the `.xz` file and sees the content:
 |---|---|---|
 | `nixie-sat/tests/fixtures/constraints_17_0.4_1.sanitized.cnf.xz` | 28.8 MB | the four cadical-reduce soundness arms (`reduce_arm_soundness_*.rs`: a satisfiable instance each arm once answered `unsat`) |
 | `nixie-sat/tests/fixtures/summle_x4044.cnf.xz` | 3.9 MB | `minimizer_chrono_soundness.rs` (false `unsat` from over-strong clause minimization under chronological backtracking) and the CLI's `--preset cadical` DIMACS path |
+| `nixie-sat/tests/fixtures/c7552.cnf.xz` | 156 KB | `drat_tracer_soundness.rs` (#226): a traced solve whose proof `drat-trim` refused before the fix, verdict right |
+| `nixie-sat/tests/fixtures/sage2_bench_4683_elim_model.cnf.xz` | 147 KB | `drat_tracer_soundness.rs` (#226): a satisfiable cut on which the traced elimination published a model violating 10 clauses |
+| `nixie-sat/tests/fixtures/sage2_bench_4683_elim_false_sat.cnf.xz` | 212 KB | `drat_tracer_soundness.rs` (#226): an unsatisfiable cut the traced elimination answered `sat` |
 
 `constraints_17_0.4_1.sanitized.cnf` is byte-identical to the SAT
 Competition 2024 copy in `satcomp2024/bench/`; `summle_x4044.cnf`
@@ -27,6 +30,14 @@ Competition 2024 copy in `satcomp2024/bench/`; `summle_x4044.cnf`
 reproducer and is in no corpus on this machine. Both are tracked,
 compressed, so that these soundness pins run in a fresh clone with no
 corpus at all.
+
+`c7552.cnf.xz` is the SATCOMP 2025 copy of the ISCAS-85 circuit
+(`satcomp2025/main_2025/5c24cfeff…-c7552.cnf.xz`), tracked so the pin runs
+without the corpus. The two `sage2_bench_4683_*` fixtures are in no corpus:
+they are clause-minimized cuts of the CNF nixie blasts for
+`QF_BV/Sage2/bench_4683.smt2` after z3's `simplify` (147,543 variables,
+471,276 clauses; `NIXIE_DUMP_CNF`), each reduced while the property it pins
+held. Their content hashes are in the test.
 
 ## 2. External corpora
 

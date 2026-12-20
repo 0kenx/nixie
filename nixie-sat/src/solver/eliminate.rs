@@ -1384,12 +1384,14 @@ impl Solver {
                 bound,
                 &mut collected,
             ) {
-                self.elim_add_resolvents(ctx, &collected);
-                self.elim_retire_pivot_clauses(ctx, pivot);
-                self.recon.elim_var_flag[pivot.var().index()] = true;
-                ctx.eliminated += 1;
-                self.stats.and_gate_eliminated = self.stats.and_gate_eliminated.saturating_add(1);
-                ctx.dirty = true;
+                if self.elim_add_resolvents(ctx, &collected) {
+                    self.elim_retire_pivot_clauses(ctx, pivot);
+                    self.recon.elim_var_flag[pivot.var().index()] = true;
+                    ctx.eliminated += 1;
+                    self.stats.and_gate_eliminated =
+                        self.stats.and_gate_eliminated.saturating_add(1);
+                    ctx.dirty = true;
+                }
             }
             self.elim_backward_clauses(ctx);
             return;
@@ -1416,13 +1418,14 @@ impl Solver {
                         bound,
                         &mut collected,
                     ) {
-                        self.elim_add_resolvents(ctx, &collected);
-                        self.elim_retire_pivot_clauses(ctx, pivot);
-                        self.recon.elim_var_flag[pivot.var().index()] = true;
-                        ctx.eliminated += 1;
-                        self.stats.definition_eliminated =
-                            self.stats.definition_eliminated.saturating_add(1);
-                        ctx.dirty = true;
+                        if self.elim_add_resolvents(ctx, &collected) {
+                            self.elim_retire_pivot_clauses(ctx, pivot);
+                            self.recon.elim_var_flag[pivot.var().index()] = true;
+                            ctx.eliminated += 1;
+                            self.stats.definition_eliminated =
+                                self.stats.definition_eliminated.saturating_add(1);
+                            ctx.dirty = true;
+                        }
                     }
                     self.elim_backward_clauses(ctx);
                     return;
@@ -1442,11 +1445,12 @@ impl Solver {
                 self.elim.diag_pair_res
             );
 
-            self.elim_add_resolvents(ctx, &collected);
-            self.elim_retire_pivot_clauses(ctx, pivot);
-            self.recon.elim_var_flag[v.index()] = true;
-            ctx.eliminated += 1;
-            ctx.dirty = true;
+            if self.elim_add_resolvents(ctx, &collected) {
+                self.elim_retire_pivot_clauses(ctx, pivot);
+                self.recon.elim_var_flag[v.index()] = true;
+                ctx.eliminated += 1;
+                ctx.dirty = true;
+            }
         }
         tracing::debug!(
             target: "nixie_sat::elim",
@@ -1559,6 +1563,21 @@ impl Solver {
                         // arm, which seeds the empty-clause chain from the
                         // two unit ids.
                         let mut ok_to_assign = ctx.lit_val(u) != 1;
+                        if ok_to_assign && self.proof.is_some() && !self.lrat {
+                            // Under a DRAT tracer the unit is logged here,
+                            // while both parents are still on record: under
+                            // its negation each is unit on its pivot, a
+                            // conflict.  It was logged under an LRAT tracer
+                            // alone; under DRAT the round forced it on the
+                            // trail with no line, and every later resolvent
+                            // that dropped the literal was not RUP for a
+                            // checker (#226).
+                            let pfid = self.proof_next_id();
+                            self.proof_set_unit_id(u.to_dimacs(), pfid);
+                            if let Some(proof) = &mut self.proof {
+                                proof.add_derived_unit_clause(pfid, u.to_dimacs(), &[]);
+                            }
+                        }
                         if ok_to_assign && self.lrat {
                             let mut chain: SmallVec<[i64; 8]> = SmallVec::new();
                             'u: for parent in [cid, nid] {
@@ -1845,101 +1864,124 @@ impl Solver {
     /// (cadical `elim_add_resolvents`): each non-tautological resolvent
     /// (≥ 2 literals) becomes an original clause, connected into the
     /// occurrence lists and enqueued for backward subsumption.
+    ///
+    /// Returns `false` when a resolvent was not added – the formula was
+    /// refuted meanwhile, or the tracer could not be given the hints one
+    /// resolvent needs – and the caller then leaves the pivot where it is:
+    /// its clauses stay.  A pivot retired without one of its resolvents
+    /// leaves a model of the remaining clauses that extends to no model of
+    /// the original formula, and the reconstruction of the eliminated
+    /// variables then oscillates for good (#226).
+    ///
+    /// Proof emission: a resolvent R of C(v) and D(¬v) is RUP via its
+    /// parents – negating R falsifies every *retained* literal of both
+    /// parents except v/¬v, so unit propagation derives v from C and ¬v
+    /// from D, a conflict.  The parents are retired only *after* all
+    /// resolvents of the pivot are added, so parent hints are verifiable at
+    /// addition time.  The subtlety: the resolvent DROPS every parent
+    /// literal falsified at level 0 (unit-simplified away), and an LRAT
+    /// checker replays each addition from a fresh assignment – it does not
+    /// know those units.  Each dropped literal's level-0 unit must therefore
+    /// be a hint BEFORE the parents, or the parent clause has two
+    /// undetermined literals and the chain fails ("hint is not unit"; found
+    /// on crn_11_99_u with mid-search elimination, 2026-09-02).  Units-first
+    /// ordering: each unit hint has exactly one literal, so it propagates
+    /// immediately.
+    ///
+    /// Hints are an LRAT matter alone.  A DRAT tracer records no clause id
+    /// and no unit id ([`Solver::proof_unit_id_get_or_zero`] reads a table
+    /// only the LRAT configuration keeps), so the chain was never built
+    /// there, and the resolvent that needed it was dropped *together with
+    /// the pivot's clauses*: on `QF_BV/Sage2/bench_4683` under the crate's
+    /// tracer 12,743 resolvents went that way in one run, and the answer
+    /// was `sat` with a model that violated 871 original clauses.  Under
+    /// DRAT the clause is its own justification: the checker holds the
+    /// level-0 units, which the solve logs as it derives them.
     fn elim_add_resolvents(
         &mut self,
         ctx: &mut Eliminator,
         collected: &[(SmallVec<[Lit; 8]>, ClauseId, ClauseId)],
-    ) {
+    ) -> bool {
+        let mut complete = true;
         for (r, pid, nid) in collected {
             if self.trivially_unsat {
-                return;
+                return false;
             }
             // Satisfied resolvents are pointless (an antecedent was
             // satisfied during the scan and is being retired).
             if r.iter().any(|&l| ctx.lit_val(l) == 1) {
                 continue;
             }
-            // Proof emission: a resolvent R of C(v) and D(¬v) is RUP via
-            // its parents – negating R falsifies every *retained* literal
-            // of both parents except v/¬v, so unit propagation derives v
-            // from C and ¬v from D, a conflict. The parents are retired
-            // only *after* all resolvents of the pivot are added, so parent
-            // hints are verifiable at addition time. The subtlety: the
-            // resolvent DROPS every parent literal falsified at level 0
-            // (unit-simplified away), and an LRAT checker replays each
-            // addition from a fresh assignment – it does not know those
-            // units. Each dropped literal's level-0 unit must therefore be
-            // a hint BEFORE the parents, or the parent clause has two
-            // undetermined literals and the chain fails ("hint is not
-            // unit"; found on crn_11_99_u with mid-search elimination,
-            // 2026-09-02). Units-first ordering: each unit hint has exactly
-            // one literal, so it propagates immediately.
-            let mut proof_skip = false;
+            let mut chain: SmallVec<[i64; 8]> = SmallVec::new();
             if self.proof.is_some() {
-                let mut chain: SmallVec<[i64; 8]> = SmallVec::new();
-                for parent in [*pid, *nid] {
-                    let Some(pv) = self.clauses.get(parent) else {
-                        continue;
-                    };
-                    for &lit in pv.lits {
-                        if ctx.lit_val(lit) == -1 && !r.contains(&lit) {
-                            // Falsified at level 0 and dropped from the
-                            // resolvent: its unit must lead the chain.
-                            let uid = self.proof_unit_id_get_or_zero(lit.negate().to_dimacs());
-                            if uid == 0 {
-                                // A level-0 literal without a recorded unit:
-                                // impossible since the flush invariant holds
-                                // (see `assert_learned_clause`), but never
-                                // emit an unverifiable chain – drop this
-                                // resolvent entirely (weaker elimination,
-                                // sound proof).
-                                proof_skip = true;
-                                break;
-                            }
-                            chain.push(uid);
-                        }
-                    }
-                    if proof_skip {
-                        break;
-                    }
+                if self.lrat && !self.elim_resolvent_hints(ctx, r, *pid, *nid, &mut chain) {
+                    // Never emit an unverifiable chain, and never drop the
+                    // resolvent of a pivot that is eliminated anyway: the
+                    // pivot stays.
+                    complete = false;
+                    continue;
                 }
-                if !proof_skip {
-                    chain.push(self.proof_clause_id(*pid));
-                    chain.push(self.proof_clause_id(*nid));
-                    let dimacs: SmallVec<[i32; 8]> = r.iter().map(|l| l.to_dimacs()).collect();
-                    let pfid = self.proof_next_id();
-                    if let Some(proof) = &mut self.proof {
-                        proof.add_derived_clause(pfid, false, &dimacs, &chain);
-                    }
-                    self.mark_subsume_lits(r.iter());
-                    let rid = self.clauses.add_original(r.iter().copied());
-                    self.proof_set_clause_id(rid, pfid);
-                    for &lit in r {
-                        if ctx.lit_val(lit) == 0 {
-                            let code = lit.code() as usize;
-                            ctx.occs.push(code, rid);
-                            ctx.noccs[code] += 1;
-                        }
-                    }
-                    ctx.backward.push(rid);
-                    ctx.dirty = true;
-                    self.elim.diag_elim_added += 1;
+                let dimacs: SmallVec<[i32; 8]> = r.iter().map(|l| l.to_dimacs()).collect();
+                let pfid = self.proof_next_id();
+                if let Some(proof) = &mut self.proof {
+                    proof.add_derived_clause(pfid, false, &dimacs, &chain);
                 }
+                self.mark_subsume_lits(r.iter());
+                let rid = self.clauses.add_original(r.iter().copied());
+                self.proof_set_clause_id(rid, pfid);
+                self.elim_connect_resolvent(ctx, rid, r);
             } else {
                 let rid = self.clauses.add_original(r.iter().copied());
-                for &lit in r {
-                    if ctx.lit_val(lit) == 0 {
-                        let code = lit.code() as usize;
-                        ctx.occs.push(code, rid);
-                        ctx.noccs[code] += 1;
-                    }
-                }
-                ctx.backward.push(rid);
-                ctx.dirty = true;
-                self.elim.diag_elim_added += 1;
+                self.elim_connect_resolvent(ctx, rid, r);
             }
-            let _ = &proof_skip;
         }
+        complete
+    }
+
+    /// The LRAT hints a resolvent `r` of parents `pid` and `nid` needs:
+    /// the unit of every parent literal falsified at level 0 and dropped
+    /// from `r`, then the parents.  `false` when such a literal has no
+    /// recorded unit: the chain cannot be built.
+    fn elim_resolvent_hints(
+        &self,
+        ctx: &Eliminator,
+        r: &[Lit],
+        pid: ClauseId,
+        nid: ClauseId,
+        chain: &mut SmallVec<[i64; 8]>,
+    ) -> bool {
+        for parent in [pid, nid] {
+            let Some(pv) = self.clauses.get(parent) else {
+                continue;
+            };
+            for &lit in pv.lits {
+                if ctx.lit_val(lit) == -1 && !r.contains(&lit) {
+                    let uid = self.proof_unit_id_get_or_zero(lit.negate().to_dimacs());
+                    if uid == 0 {
+                        return false;
+                    }
+                    chain.push(uid);
+                }
+            }
+        }
+        chain.push(self.proof_clause_id(pid));
+        chain.push(self.proof_clause_id(nid));
+        true
+    }
+
+    /// A resolvent joins the database: its occurrences, the backward
+    /// subsumption queue and the round's dirty mark.
+    fn elim_connect_resolvent(&mut self, ctx: &mut Eliminator, rid: ClauseId, r: &[Lit]) {
+        for &lit in r {
+            if ctx.lit_val(lit) == 0 {
+                let code = lit.code() as usize;
+                ctx.occs.push(code, rid);
+                ctx.noccs[code] += 1;
+            }
+        }
+        ctx.backward.push(rid);
+        ctx.dirty = true;
+        self.elim.diag_elim_added += 1;
     }
 
     /// Retire every original clause containing `±pivot`: snapshot the

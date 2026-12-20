@@ -475,7 +475,9 @@ impl Solver {
                 continue;
             }
             self.mark_subsume_lits([neg_dom, q].iter());
+            let proof_id = self.inprocessing_lemma_line(&[neg_dom, q]);
             let id = self.clauses.add_learned([neg_dom, q]);
+            self.proof_set_clause_id(id, proof_id);
             let lbd = self.compute_lbd(&[neg_dom, q]);
             self.clauses.set_lbd(id, lbd);
             self.debug_check_learned_clause_lbd(id);

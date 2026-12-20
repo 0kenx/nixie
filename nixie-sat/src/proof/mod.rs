@@ -69,6 +69,14 @@ pub struct Proof {
     clause_id: i64,
     redundant: bool,
     witness: i32,
+    /// Debug builds: the clause set a checker holds, as the lines so far
+    /// leave it – how many times each literal set is on record.  A DRAT
+    /// checker knows a clause only by the line that added it, so under that
+    /// tracer the search asserts that every clause it propagates with is on
+    /// record here (#226: three passes added clauses with no line, and
+    /// vivification rewrote them in place).
+    #[cfg(debug_assertions)]
+    shadow: FxHashMap<Vec<i32>, usize>,
 }
 
 impl Proof {
@@ -81,6 +89,34 @@ impl Proof {
             clause_id: 0,
             redundant: false,
             witness: 0,
+            #[cfg(debug_assertions)]
+            shadow: FxHashMap::default(),
+        }
+    }
+
+    /// Debug builds: is the clause `c` one a checker holds, by the lines so
+    /// far?  `false` for a clause never announced, or announced and since
+    /// deleted.
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_holds(&self, c: &[i32]) -> bool {
+        let mut key = c.to_vec();
+        key.sort_unstable();
+        self.shadow.get(&key).is_some_and(|&n| n > 0)
+    }
+
+    #[cfg(debug_assertions)]
+    fn shadow_add(&mut self, clause: &[i32]) {
+        let mut key = clause.to_vec();
+        key.sort_unstable();
+        *self.shadow.entry(key).or_insert(0) += 1;
+    }
+
+    #[cfg(debug_assertions)]
+    fn shadow_remove(&mut self, clause: &[i32]) {
+        let mut key = clause.to_vec();
+        key.sort_unstable();
+        if let Some(n) = self.shadow.get_mut(&key) {
+            *n = n.saturating_sub(1);
         }
     }
 
@@ -233,6 +269,8 @@ impl Proof {
     fn fan_add_original_clause(&mut self, restore: bool) {
         let (id, redundant) = (self.clause_id, self.redundant);
         let clause = core::mem::take(&mut self.clause);
+        #[cfg(debug_assertions)]
+        self.shadow_add(&clause);
         for t in self.tracers.iter_mut() {
             t.add_original_clause(id, redundant, &clause, restore);
         }
@@ -243,6 +281,8 @@ impl Proof {
         let (id, redundant, witness) = (self.clause_id, self.redundant, self.witness);
         let clause = core::mem::take(&mut self.clause);
         let chain = core::mem::take(&mut self.proof_chain);
+        #[cfg(debug_assertions)]
+        self.shadow_add(&clause);
         for t in self.tracers.iter_mut() {
             t.add_derived_clause(id, redundant, witness, &clause, &chain);
         }
@@ -253,6 +293,8 @@ impl Proof {
     fn fan_delete_clause(&mut self) {
         let (id, redundant) = (self.clause_id, self.redundant);
         let clause = core::mem::take(&mut self.clause);
+        #[cfg(debug_assertions)]
+        self.shadow_remove(&clause);
         for t in self.tracers.iter_mut() {
             t.delete_clause(id, redundant, &clause);
         }

@@ -83,6 +83,22 @@ Rules:
    eliminated variable is reconstructed in the model.
 3. A technique that the configuration does not enable SHALL compile out or
    cost no more than an `enabled` probe per call.
+4. Under a tracer a technique keeps every obligation it keeps without one.
+   A clause it adds is logged; a clause it rewrites in place is logged as
+   the addition of its new form and the deletion of its old; a level-0 fact
+   it establishes is logged as a unit; and a step it cannot justify is not
+   taken – the variable is not eliminated, the literal is not dropped –
+   never taken and left out of the proof.  An elimination that cannot
+   justify one of a pivot's resolvents does not eliminate the pivot.
+5. A run does not depend on the process.  No pass decides what it does in
+   the iteration order of a randomly seeded container: with a tracer every
+   derived clause enters the database in event order, so an order that
+   differs from one run to the next makes the counters and the proof differ
+   with it.
+6. A model is published only after every clause an elimination retired is
+   checked against it, in every build.  A reconstruction that does not
+   complete is `unknown`, never a `sat` with a model that satisfies
+   nothing; a debug build fails loudly on the same condition.
 
 ## 4. Proofs
 
@@ -99,6 +115,13 @@ Rules:
 3. A proof SHALL be produced only from the clauses the solver was given and
    derived: a clause added by preprocessing without a proof step is a
    defect.
+4. A DRAT proof SHALL be accepted by a checker that replays it forward and
+   honours its deletions: every line is RUP on the clauses the solver holds
+   when it writes it.  The clause and unit ids are kept under either
+   tracer, a clause's id being the record that its line was written.
+5. A soundness pin under a tracer replays its proof with the checker of
+   `nixie-sat`'s integration tests, and in a debug build the search asserts
+   that every clause it propagates with or deletes is one the proof holds.
 
 ## 5. DIMACS
 
