@@ -487,6 +487,51 @@ Never == [](a = 0 ~> a = 7)
 /// the pass's over the finished graph, and a difference is a refusal.
 ///
 /// TLC: 2,501 states generated, 625 distinct states found, depth 17;
+/// A quantifier over a product whose guard reads the outer binder alone;
+/// a quantifier whose guard is false for every member with a conjunct past
+/// it that would not evaluate; and an empty domain with one.
+const HOIST: &str = r#"
+---- MODULE Hoist ----
+EXTENDS Naturals
+VARIABLES x, pc
+Init == \E v \in {0} : (x = v /\ pc = "a")
+Work(t, n, f) == /\ pc = "a" /\ x < 6 /\ t <= x
+                 /\ x' = x + t /\ pc' = IF f THEN "b" ELSE "a"
+Risky(t) == 1 \div (t - t) = 0
+Next == \/ (x < 3 /\ x' = x + 1 /\ pc' = pc)
+        \/ \E t \in {1, 2}, n \in {10, 20}, f \in BOOLEAN : Work(t, n, f)
+        \/ \E t \in {} : (1 \div 0 = 0 /\ x' = x + 100)
+        \/ \E t \in {5, 6} : (x > 100 /\ Risky(t) /\ x' = x + 100 /\ pc' = "z")
+        \/ (pc = "a" /\ x >= 6 /\ pc' = "b" /\ UNCHANGED x)
+        \/ (pc = "b" /\ UNCHANGED <<x, pc>>)
+vars == <<x, pc>>
+Spec == Init /\ [][Next]_vars
+TypeOK == x \in 0..20 /\ pc \in {"a", "b"}
+====
+"#;
+
+/// TLC 2.19: 49 states generated, 14 distinct states found, depth 6, no
+/// error.
+///
+/// The leading conjuncts of a quantifier's body that read none of the
+/// quantifiers it sits under are the quantifier's own guards, decided once
+/// rather than once per member (`Gen::hoist`). What is decided must be
+/// what each member's walk would have read: a guard on the outer binder is
+/// decided once per outer member; one false for every member ends the
+/// quantifier before the conjunct past it is read; and an empty domain
+/// decides nothing – a conjunct no member would read is not read either.
+#[test]
+fn a_quantifier_s_guards_are_decided_once_and_an_empty_domain_decides_nothing() {
+    let runs = everywhere(HOIST, "SPECIFICATION Spec\nINVARIANT TypeOK\n");
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(
+        reports[0].starts_with("NoError []; states 14 generated 49 depth 6"),
+        "{}",
+        reports[0]
+    );
+}
+
 /// `Visits` holds and `Never` is violated.
 #[test]
 fn the_fairness_facts_the_threads_read_are_the_pass_s_own() {

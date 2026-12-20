@@ -740,7 +740,7 @@ impl<'s> Thread<'s> {
             let want = edges.len() + 1;
             let out = self
                 .succ
-                .enumerate(Mode::Action, &inst.step, &mut under, &mut |a| {
+                .enumerate(Mode::Action, &inst.step, &mut under, &mut |a, _| {
                     match row_of(&spec.vars, &ex.tables, local, a) {
                         Ok(row) => {
                             // A successor reached by more branches than one is

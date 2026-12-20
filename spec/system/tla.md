@@ -285,7 +285,12 @@ rather than slipping through a catch-all.
     successors as TLC computes them – an action read left to right over a
     partial successor, `x' = e` and `x' \in S` assigning, `\/`, `\E` and
     an `IF` on what is not yet assigned branching, a formula with no `'` a
-    short-circuit guard – and each state is checked against the invariants,
+    short-circuit guard. The leading conjuncts of a `\E`'s body that read
+    none of the quantifiers it sits under are the quantifier's own guards,
+    decided once rather than once per member – on a cell of 539,453 states
+    with `\E` over a product of three sets, 70 % of the search's
+    instructions; an empty domain decides nothing – and each state is
+    checked against the invariants,
     each step against the action invariants, a state with no successor is a
     deadlock when deadlocks are checked; `CONSTRAINT` and
     `ACTION_CONSTRAINT` bound the model. A guard that reads a successor

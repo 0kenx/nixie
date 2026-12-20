@@ -69,6 +69,15 @@ pub(crate) struct Gen {
     /// The action in force: the name TLC gives the step, set as each pending
     /// conjunct is taken, and read when a successor is emitted.
     action: Option<Name>,
+    /// Whether a node reads a bound name, per node and name: what
+    /// [`Gen::hoist`] asks of a quantifier's body.
+    mentions: HashMap<(*const Kera, u32), bool>,
+    /// A quantifier's conjunction with its first conjuncts decided, per
+    /// node and count: what its members are walked with.
+    rest: HashMap<(*const Kera, usize), KeraRef>,
+    /// Per nested quantifier, for the member being walked: how many of the
+    /// conjunction's leading conjuncts the quantifier around it decided.
+    decided_above: HashMap<*const Kera, usize>,
 }
 
 /// One pending piece of the conjunction: the term; the action in force where
@@ -104,6 +113,9 @@ impl Gen {
             probe: false,
             actions: None,
             action: None,
+            mentions: HashMap::default(),
+            rest: HashMap::default(),
+            decided_above: HashMap::default(),
         }
     }
 
@@ -400,14 +412,34 @@ impl Gen {
                     {
                         inside = true;
                     }
+                    // The conjunction's leading conjuncts that read none
+                    // of the quantifiers they sit under are the
+                    // quantifier's own guards: decided once here, not once
+                    // per member. One that is false ends the quantifier.
+                    // An empty domain decides nothing: no member's walk
+                    // would read a conjunct, and neither does the
+                    // quantifier. Nor does one whose members would be
+                    // walked under a name: the rest of the conjunction is
+                    // a new node, and the role read at the term as it was
+                    // lowered would be lost with it.
+                    let Some((body, decided)) = (if members.is_empty() || self.actions.is_some() {
+                        Some((Rc::clone(body), None))
+                    } else {
+                        self.hoist(&t, var, body, mode, env, next)?
+                    }) else {
+                        return Ok(true);
+                    };
                     for m in members.iter().cloned() {
                         let mut branch = todo.clone();
                         branch.push(Pending {
-                            t: Rc::clone(body),
+                            t: Rc::clone(&body),
                             action: self.action.clone(),
                             inside,
                         });
                         let prev = env.insert(var.clone(), m);
+                        if let Some(k) = decided {
+                            self.decided_above.insert(Rc::as_ptr(&body), k);
+                        }
                         let saved = self.snapshot(mode, env, next);
                         let go_on = self.walk(mode, branch, env, next, emit);
                         self.restore(mode, env, next, saved);
@@ -512,6 +544,110 @@ impl Gen {
                 }
             }
         }
+    }
+
+    /// A quantifier's body with its leading conjuncts decided: those of
+    /// the conjunction it ends in – its own, or the one a quantifier inside
+    /// it ends in – that read none of the quantifiers from this one down,
+    /// are state predicates (`Init` assigns its variables, and nothing is
+    /// hoisted there), and are not a `LET` (forced where its body reads it)
+    /// or a recursive call (its body reads what it likes). Each is decided
+    /// once, on what is assigned here, as it would be per member; one that
+    /// is false leaves the quantifier with nothing to walk (`None`). The
+    /// second of the pair is what a quantifier inside is told was decided
+    /// here, for the member being walked.
+    ///
+    /// A conjunct that reads what is not assigned is left to the members:
+    /// nothing is decided that a member's walk would not read the same way.
+    fn hoist(
+        &mut self,
+        node: &KeraRef,
+        var: &Name,
+        body: &KeraRef,
+        mode: Mode,
+        env: &mut nixie_tla::Env,
+        next: &mut Assignment,
+    ) -> Result<Option<(KeraRef, Option<usize>)>, Stuck> {
+        if mode != Mode::Action {
+            return Ok(Some((Rc::clone(body), None)));
+        }
+        // The quantifiers from this one down to the conjunction.
+        let mut chain = vec![var.clone()];
+        let mut inner = body;
+        while let Kera::Exists {
+            var: v, body: b, ..
+        } = inner.as_ref()
+        {
+            chain.push(v.clone());
+            inner = b;
+        }
+        let Kera::And(xs) = inner.as_ref() else {
+            return Ok(Some((Rc::clone(body), None)));
+        };
+        let mut skip = self.decided_above.remove(&Rc::as_ptr(node)).unwrap_or(0);
+        while skip < xs.len() {
+            let c = &xs[skip];
+            if self.has_prime(c)
+                || matches!(
+                    c.as_ref(),
+                    Kera::Let { .. } | Kera::RecCall { .. } | Kera::Opaque(..)
+                )
+                || chain.iter().any(|b| self.mentions(c, b))
+            {
+                break;
+            }
+            match self.decided(mode, c, env, next)? {
+                Some(true) => skip += 1,
+                Some(false) => return Ok(None),
+                None => break,
+            }
+        }
+        if skip == 0 {
+            return Ok(Some((Rc::clone(body), None)));
+        }
+        if std::ptr::eq(inner.as_ref(), body.as_ref()) {
+            // This quantifier's own conjunction: its members walk the rest.
+            let key = (Rc::as_ptr(body), skip);
+            let rest = self.rest.entry(key).or_insert_with(|| {
+                if skip == xs.len() {
+                    Kera::Bool(true).rc()
+                } else {
+                    Kera::And(xs[skip..].to_vec()).rc()
+                }
+            });
+            Ok(Some((Rc::clone(rest), None)))
+        } else {
+            // A quantifier inside: its members are told, per member, what
+            // was decided here.
+            Ok(Some((Rc::clone(body), Some(skip))))
+        }
+    }
+
+    /// Whether `t` reads the name `n`: cached per node and name. A
+    /// recursive call reads what its body reads, which is not known here.
+    fn mentions(&mut self, t: &KeraRef, n: &Name) -> bool {
+        let key = (Rc::as_ptr(t), n.index());
+        if let Some(&b) = self.mentions.get(&key) {
+            return b;
+        }
+        let mut out = false;
+        let mut stack = vec![t];
+        while let Some(x) = stack.pop() {
+            match x.as_ref() {
+                Kera::Var(v) if v == n => {
+                    out = true;
+                    break;
+                }
+                Kera::RecCall { .. } => {
+                    out = true;
+                    break;
+                }
+                Kera::Var(_) => {}
+                other => stack.extend(other.children()),
+            }
+        }
+        self.mentions.insert(key, out);
+        out
     }
 
     /// `pattern = value_term` as an assignment: `pattern` is an unassigned
