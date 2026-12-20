@@ -255,6 +255,12 @@ impl<'a> Lowerer<'a> {
         // Only the root and what it *extends* contribute visible names.
         // `EXTENDS` re-exports, so the closure is taken transitively; an
         // `INSTANCE` target reached along the way does not join it.
+        self.root = spec
+            .modules
+            .iter()
+            .find(|(n, _)| *n == spec.root)
+            .map(|(_, m)| m)
+            .or(self.root);
         let mut visible: Vec<&str> = vec![spec.root.as_str()];
         let mut i = 0;
         while i < visible.len() {
@@ -448,17 +454,45 @@ impl<'a> Lowerer<'a> {
         span: Span,
         stack: &mut Vec<Frame<'a>>,
     ) -> Result<()> {
-        let target = inst.module;
+        let (subst_names, subst_ops, subst_sources) = self.instance_substitutions(inst, span)?;
+        stack.push(Frame::PopInstanceCtx);
+        stack.push(Frame::Expand(body));
+        self.push_instance_context(
+            inst,
+            subst_names,
+            subst_ops,
+            subst_sources,
+            member_params,
+            member,
+            args,
+            stack,
+        )?;
+        // Arguments last so they are on top of the value stack.
+        for a in args.iter().rev() {
+            stack.push(Frame::Expand(a));
+        }
+        Ok(())
+    }
 
-        // Every constant and variable the instantiated module declares must be
-        // substituted: explicitly by `WITH`, or implicitly by the same-named
-        // symbol at the instance's declaring scope. Leaving one unsubstituted
-        // would silently read the *wrong* module's symbol – and the old
-        // fallback here did exactly that, minting a free kernel variable for
-        // any name it could not resolve, which the solver then treated as
-        // unconstrained. test59.tla is the shape that exposed it: the
-        // `LET x == y+1` before `M == INSTANCE test59a` is the same-named
-        // symbol test59a's `VARIABLE x` implicitly substitutes to.
+    /// `inst`'s substitutions: for every declared constant and variable of
+    /// the instantiated module, explicit (`WITH`) or implicit, as the names
+    /// of the values, the operator substitutions, and the sources to lower.
+    ///
+    /// Every constant and variable the instantiated module declares must be
+    /// substituted: explicitly by `WITH`, or implicitly by the same-named
+    /// symbol at the instance's declaring scope. Leaving one unsubstituted
+    /// would silently read the *wrong* module's symbol – and an old
+    /// fallback here did exactly that, minting a free kernel variable for
+    /// any name it could not resolve, which the solver then treated as
+    /// unconstrained. `test59.tla` is the shape that exposed it: the
+    /// `LET x == y+1` before `M == INSTANCE test59a` is the same-named
+    /// symbol test59a's `VARIABLE x` implicitly substitutes to.
+    pub(crate) fn instance_substitutions(
+        &mut self,
+        inst: &Instantiation<'a>,
+        span: Span,
+    ) -> Result<(Vec<String>, Vec<(String, Def<'a>)>, Vec<SubstSource<'a>>)> {
+        let target = inst.module;
         let declared: Vec<String> = target
             .constants()
             .iter()
@@ -501,7 +535,31 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
+        Ok((subst_names, subst_ops, subst_sources))
+    }
 
+    /// The frames that enter `inst`'s context: the lowered substitutions,
+    /// then [`Frame::PushInstanceCtx`] – under which the caller expands
+    /// what it will, and leaves with [`Frame::PopInstanceCtx`].
+    ///
+    /// The context is the module's **own** when the instance substitutes
+    /// nothing and takes no parameters, and the module itself declares it
+    /// ([`InstanceCtx::identity`]): then whatever is lowered under it means
+    /// what it means in the module. What the member is marked as, for the
+    /// action names, is read here too.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_instance_context(
+        &mut self,
+        inst: &Instantiation<'a>,
+        subst_names: Vec<String>,
+        subst_ops: Vec<(String, Def<'a>)>,
+        subst_sources: Vec<SubstSource<'a>>,
+        member_params: Vec<(String, usize)>,
+        member: Member,
+        args: &[&'a Expr],
+        stack: &mut Vec<Frame<'a>>,
+    ) -> Result<()> {
+        let target = inst.module;
         // What TLC's walk of `Next` makes of the member: SANY wraps the body
         // of a member of a module that declares constants or variables in a
         // substitution node, and a substituted body is one action, named
@@ -522,19 +580,17 @@ impl<'a> Lowerer<'a> {
                 bound: self.bound_surface_names(),
             }),
         };
-        stack.push(Frame::PopInstanceCtx);
-        stack.push(Frame::Expand(body));
+        let identity = inst.with.is_empty()
+            && inst.params.is_empty()
+            && inst.source.is_some_and(|s| std::ptr::eq(s, target));
         stack.push(Frame::PushInstanceCtx {
             module: target,
             subst_names,
             subst_ops,
             member_params,
             action,
+            identity,
         });
-        // Arguments last so they are on top of the value stack.
-        for a in args.iter().rev() {
-            stack.push(Frame::Expand(a));
-        }
         for src in subst_sources.into_iter().rev() {
             match src {
                 SubstSource::Expr(e) => stack.push(Frame::Expand(e)),
@@ -546,6 +602,31 @@ impl<'a> Lowerer<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether a use of `name` through the context open now is a **call** of
+    /// the recursive operator rather than its inlining: the walk calls
+    /// recursive operators ([`Lowerer::with_recursive_calls`]), its
+    /// parameters are first-order, and the module is read in its own scope,
+    /// where a body lowered once under that scope means at this use what it
+    /// means in the module. Inlined under it, a recursive operator expands
+    /// into itself until the depth limit stops it – which is what every
+    /// `<Model>Checks.tla`, a module extending the model, did to a model
+    /// with a recursive operator.
+    pub(crate) fn call_through(&self, name: &str, def: &Def<'_>, argc: usize) -> bool {
+        self.recursive_calls
+            && self.recursive_names.contains(name)
+            && def.params.len() == argc
+            && def.params.iter().all(|(_, arity)| *arity == 0)
+            && self.ctx.last().is_some_and(|c| c.identity)
+    }
+
+    /// Queue `def` as the body of a called recursive operator, to be lowered
+    /// once ([`Lowerer::recursive_definitions`]), if it is not already.
+    pub(crate) fn queue_recursive(&mut self, name: &str, def: &Def<'a>) {
+        if !self.rec_defs.contains_key(name) && !self.rec_pending.iter().any(|(n, _)| n == name) {
+            self.rec_pending.push((name.to_string(), def.clone()));
+        }
     }
 
     /// Resolve one *implicit* substitution: a declared name of the

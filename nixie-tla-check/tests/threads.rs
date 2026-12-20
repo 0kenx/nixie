@@ -1,0 +1,867 @@
+//! The breadth-first search on several threads (`--workers=N`): what it
+//! finds is what one thread finds.
+//!
+//! A layer of the search is expanded by several threads and merged in the
+//! order the one-threaded search would have reached its states
+//! (`nixie-tla-check/src/explicit/search.rs`). Every cell below was checked
+//! against TLC 2.19 first – its verdict, its distinct states, the states it
+//! generated and its depth are TLC's – and every thread count is held to
+//! the one-threaded search's own report, the trace a violation prints
+//! included.
+
+use nixie_tla_check::bmc::SpecRoles;
+use nixie_tla_check::explicit::{self, Options, Stats, Verdict};
+use nixie_tla_syntax::{BehaviorSpec, LoadedSpec};
+
+/// A grid of `N + 1` by `N + 1` positions and three levels, each walked
+/// one way at a time, with a corner no step leaves: a deadlock, and a wide
+/// frontier at every depth.
+const GRID: &str = r#"
+---- MODULE Grid ----
+EXTENDS Naturals
+CONSTANTS N
+VARIABLES x, y, z
+Init == x = 0 /\ y = 0 /\ z = 0
+Next == \/ (x < N /\ x' = x + 1 /\ UNCHANGED <<y, z>>)
+        \/ (y < N /\ y' = y + 1 /\ UNCHANGED <<x, z>>)
+        \/ (z < 2 /\ z' = z + 1 /\ UNCHANGED <<x, y>>)
+Spec == Init /\ [][Next]_<<x, y, z>>
+TypeOK == x \in 0..N /\ y \in 0..N /\ z \in 0..2
+Kept == x <= N
+Corner == ~(x = N /\ y = N /\ z = 2)
+NoStall == [][~(x' = x /\ y' = y)]_<<x, y, z>>
+====
+"#;
+
+/// Two counters around a ring of four, under a fairness clause or without
+/// one: liveness on the full graph.
+const LOOP: &str = r#"
+---- MODULE Loop ----
+EXTENDS Naturals
+VARIABLE n
+Init == n = 0 \/ n = 1
+Next == n' = (n + 1) % 4
+Spec == Init /\ [][Next]_n
+FairSpec == Spec /\ WF_n(Next)
+TypeOK == n \in 0..3
+Visits == [](n = 0 ~> n = 2)
+Never == [](n = 0 ~> n = 5)
+====
+"#;
+
+/// Two processes with nothing in common: the reduction's smallest subject.
+const CYCLE: &str = r#"
+---- MODULE Cycle ----
+VARIABLE x, z
+Init == x = 0 /\ z = 0
+P == \/ (x = 0 /\ x' = 1 /\ z' = z)
+    \/ (x = 1 /\ x' = 0 /\ z' = z)
+Q == \/ (z = 0 /\ z' = 2 /\ x' = x)
+    \/ (z = 0 /\ z' = 1 /\ x' = x)
+    \/ (z = 1 /\ z' = 0 /\ x' = x)
+Next == P \/ Q
+Inv == z # 2
+Spec == Init /\ [][Next]_<<x, z>>
+====
+"#;
+
+const GRID_4: &str = "CONSTANTS N = 4\nSPECIFICATION Spec\nINVARIANTS TypeOK Kept\n";
+const GRID_5: &str = "CONSTANTS N = 5\nSPECIFICATION Spec\nINVARIANTS TypeOK Kept\n";
+
+/// How long a check may take before the test calls it hung: a layer that
+/// waits for a thread which never came is a defect, not a slow test.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The thread counts every cell is run on, the one-threaded search first.
+const THREADS: [usize; 6] = [1, 2, 3, 4, 5, 8];
+
+/// Check `src` under `cfg` on `workers` threads, every layer given to them
+/// whatever its size. A check that does not return in [`PATIENCE`] fails
+/// the test instead of hanging the binary.
+fn run(src: &'static str, cfg: &'static str, workers: usize) -> (Verdict, Stats) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(check(src, cfg, workers));
+    });
+    rx.recv_timeout(PATIENCE).unwrap_or_else(|e| {
+        panic!("the search on {workers} thread(s) did not return in {PATIENCE:?}: {e}")
+    })
+}
+
+fn check(src: &'static str, cfg: &'static str, workers: usize) -> (Verdict, Stats) {
+    let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(src).expect("parses"));
+    let module = spec.root_module().expect("a root module");
+    let config = nixie_tla_syntax::parse_config(cfg).expect("config parses");
+    let BehaviorSpec::Temporal(name) = &config.behavior else {
+        panic!("the configuration names a SPECIFICATION");
+    };
+    let constant = |n: &str| match config.assignments.get(n) {
+        Some(nixie_tla_syntax::ConfigValue::Bool(b)) => Some(*b),
+        _ => None,
+    };
+    let form = nixie_tla_syntax::safety_form_under(
+        &spec,
+        module,
+        &nixie_tla_syntax::check_spec(&spec),
+        name,
+        &constant,
+    )
+    .expect("decomposes");
+    let roles = SpecRoles {
+        init: form.init.clone(),
+        next: form.next.clone(),
+        inv: &[],
+        constraints: &[],
+        subscript: None,
+    };
+    let prepared = explicit::Spec::prepare(
+        &spec,
+        module,
+        &roles,
+        &config.invariants,
+        &config.properties,
+        &form.fairness,
+        &config,
+    )
+    .unwrap_or_else(|e| panic!("prepares: {e}"));
+    let opts = Options {
+        check_deadlock: config.check_deadlock.unwrap_or(true),
+        workers,
+        small_layer: 0,
+        ..Options::default()
+    };
+    let mut stats = Stats::default();
+    let v = explicit::check(&prepared, &opts, &mut stats);
+    (v, stats)
+}
+
+/// What a run says, without its timing: the verdict with the trace it
+/// prints, and the counters.
+fn report((v, s): &(Verdict, Stats)) -> String {
+    let verdict = match v {
+        Verdict::NoError { proved } => format!("NoError {proved:?}"),
+        Verdict::Invariant { name, trace } => format!("Invariant {name}\n{trace}"),
+        Verdict::ActionInvariant { name, trace } => format!("ActionInvariant {name}\n{trace}"),
+        Verdict::Deadlock { trace } => format!("Deadlock\n{trace}"),
+        Verdict::Property {
+            name,
+            trace,
+            cycle_at,
+        } => format!("Property {name} at {cycle_at}\n{trace}"),
+        Verdict::Unknown(why) => format!("Unknown {why}"),
+    };
+    format!(
+        "{verdict}; states {} generated {} depth {} evaluations {} kept {} reduced {}",
+        s.states, s.generated, s.depth, s.invariant_evaluations, s.invariant_memo_hits, s.reduced
+    )
+}
+
+/// The cell on every thread count: its report and how many of its layers
+/// were given to the threads, the one-threaded search first.
+fn everywhere(src: &'static str, cfg: &'static str) -> Vec<(String, usize)> {
+    THREADS
+        .iter()
+        .map(|&w| {
+            let out = run(src, cfg, w);
+            (report(&out), out.1.shared_layers)
+        })
+        .collect()
+}
+
+/// The reports, without the counts of shared layers.
+fn said(runs: &[(String, usize)]) -> Vec<String> {
+    runs.iter().map(|(r, _)| r.clone()).collect()
+}
+
+/// Every report is the first, which is the one-threaded search's; and the
+/// threads did take the layers, since every layer here is given to them.
+fn agree(runs: &[(String, usize)]) {
+    assert_eq!(runs[0].1, 0, "one thread shares nothing");
+    for (w, (r, shared)) in THREADS.iter().zip(runs) {
+        assert_eq!(r, &runs[0].0, "{w} thread(s) report otherwise");
+        if *w > 1 {
+            assert!(*shared > 0, "{w} thread(s) took no layer");
+        }
+    }
+}
+
+#[test]
+fn every_thread_count_finds_what_tlc_finds() {
+    // TLC: `Deadlock reached.`, 171 states generated, 75 distinct states
+    // found, depth 11.
+    let runs = everywhere(GRID, GRID_4);
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("Deadlock\n"), "{}", reports[0]);
+    assert!(
+        reports[0].ends_with("; states 75 generated 171 depth 11 evaluations 80 kept 70 reduced 0"),
+        "{}",
+        reports[0]
+    );
+
+    // TLC: `Deadlock reached.`, 253 generated, 108 distinct, depth 13.
+    let runs = everywhere(GRID, GRID_5);
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("Deadlock\n"), "{}", reports[0]);
+    assert!(
+        reports[0]
+            .ends_with("; states 108 generated 253 depth 13 evaluations 114 kept 102 reduced 0"),
+        "{}",
+        reports[0]
+    );
+}
+
+#[test]
+fn a_violated_invariant_is_reported_as_the_one_thread_reports_it() {
+    // TLC: `Invariant Corner is violated.`, 169 states generated, 75
+    // distinct states found, depth 11. The corner is found by many states
+    // of one layer at once: the lowest of them is the one named, as it is
+    // on one thread.
+    let runs = everywhere(
+        GRID,
+        "CONSTANTS N = 4\nSPECIFICATION Spec\nINVARIANTS TypeOK Kept Corner\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(
+        reports[0].starts_with("Invariant Corner\n"),
+        "{}",
+        reports[0]
+    );
+    assert!(
+        reports[0].contains("\n  /\\ x = 4\n  /\\ y = 4\n  /\\ z = 2\n"),
+        "{}",
+        reports[0]
+    );
+    assert!(
+        reports[0]
+            .ends_with("; states 75 generated 169 depth 10 evaluations 155 kept 70 reduced 0"),
+        "{}",
+        reports[0]
+    );
+}
+
+#[test]
+fn a_violated_step_property_is_reported_as_the_one_thread_reports_it() {
+    // TLC: `Action property NoStall is violated.`, 4 states generated, 4
+    // distinct states found, depth 2.
+    let runs = everywhere(
+        GRID,
+        "CONSTANTS N = 4\nSPECIFICATION Spec\nINVARIANTS TypeOK\nPROPERTIES NoStall\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(
+        reports[0].starts_with("Property NoStall at 1\n"),
+        "{}",
+        reports[0]
+    );
+    assert!(
+        reports[0].ends_with("; states 4 generated 4 depth 1 evaluations 4 kept 0 reduced 0"),
+        "{}",
+        reports[0]
+    );
+}
+
+#[test]
+fn a_liveness_property_is_decided_as_the_one_thread_decides_it() {
+    // Without fairness a behaviour may stutter in `n = 0`: the property is
+    // violated there and then. TLC: `Temporal properties were violated.`,
+    // 6 states generated, 4 distinct states found.
+    let runs = everywhere(
+        LOOP,
+        "SPECIFICATION Spec\nINVARIANTS TypeOK\nPROPERTIES Visits\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(
+        reports[0].starts_with("Property Visits at 0\n"),
+        "{}",
+        reports[0]
+    );
+    assert!(
+        reports[0].ends_with("; states 4 generated 6 depth 3 evaluations 4 kept 0 reduced 0"),
+        "{}",
+        reports[0]
+    );
+
+    // Under the fairness clause every counter goes round: TLC, `No error
+    // has been found.`, 6 states generated, 4 distinct states found, depth 3.
+    let runs = everywhere(
+        LOOP,
+        "SPECIFICATION FairSpec\nINVARIANTS TypeOK\nPROPERTIES Visits\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(
+        reports[0].starts_with("NoError [\"Visits\"]"),
+        "{}",
+        reports[0]
+    );
+    assert!(
+        reports[0].ends_with("; states 4 generated 6 depth 3 evaluations 4 kept 0 reduced 0"),
+        "{}",
+        reports[0]
+    );
+
+    // `n = 5` never comes: a fair behaviour round the ring violates it.
+    let runs = everywhere(
+        LOOP,
+        "SPECIFICATION FairSpec\nINVARIANTS TypeOK\nPROPERTIES Never\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(
+        reports[0].starts_with("Property Never at 0\n"),
+        "{}",
+        reports[0]
+    );
+}
+
+#[test]
+fn the_budget_ends_the_search_on_every_thread_count() {
+    let mut reports = Vec::new();
+    for &w in &THREADS {
+        let (v, s) = budget(GRID, GRID_4, w, 20);
+        let Verdict::Unknown(why) = &v else {
+            panic!("{w} thread(s): {v:?}");
+        };
+        assert_eq!(
+            why,
+            "the state space exceeds the budget of 20 distinct states"
+        );
+        reports.push((s.states, s.generated, s.depth));
+    }
+    // The states are given their indices in the one-threaded search's
+    // order before the budget is read, so where it ends the search is the
+    // same on every thread count: at the budget's last state.
+    for (w, r) in THREADS.iter().zip(&reports) {
+        assert_eq!(r, &reports[0], "{w} thread(s)");
+    }
+    assert_eq!(reports[0], (20, 30, 4), "{reports:?}");
+}
+
+fn budget(src: &'static str, cfg: &'static str, workers: usize, max: usize) -> (Verdict, Stats) {
+    let (v, s) = with(src, cfg, move |opts| {
+        opts.workers = workers;
+        opts.small_layer = 0;
+        opts.max_states = max;
+    });
+    (v, s)
+}
+
+/// Check under `cfg` with `tune` reading the options.
+fn with(
+    src: &'static str,
+    cfg: &'static str,
+    tune: impl FnOnce(&mut Options) + Send + 'static,
+) -> (Verdict, Stats) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(tuned(src, cfg, tune));
+    });
+    rx.recv_timeout(PATIENCE)
+        .unwrap_or_else(|e| panic!("the search did not return in {PATIENCE:?}: {e}"))
+}
+
+fn tuned(
+    src: &'static str,
+    cfg: &'static str,
+    tune: impl FnOnce(&mut Options),
+) -> (Verdict, Stats) {
+    let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(src).expect("parses"));
+    let module = spec.root_module().expect("a root module");
+    let config = nixie_tla_syntax::parse_config(cfg).expect("config parses");
+    let BehaviorSpec::Temporal(name) = &config.behavior else {
+        panic!("the configuration names a SPECIFICATION");
+    };
+    let constant = |n: &str| match config.assignments.get(n) {
+        Some(nixie_tla_syntax::ConfigValue::Bool(b)) => Some(*b),
+        _ => None,
+    };
+    let form = nixie_tla_syntax::safety_form_under(
+        &spec,
+        module,
+        &nixie_tla_syntax::check_spec(&spec),
+        name,
+        &constant,
+    )
+    .expect("decomposes");
+    let roles = SpecRoles {
+        init: form.init.clone(),
+        next: form.next.clone(),
+        inv: &[],
+        constraints: &[],
+        subscript: None,
+    };
+    let prepared = explicit::Spec::prepare(
+        &spec,
+        module,
+        &roles,
+        &config.invariants,
+        &config.properties,
+        &form.fairness,
+        &config,
+    )
+    .unwrap_or_else(|e| panic!("prepares: {e}"));
+    let mut opts = Options {
+        check_deadlock: config.check_deadlock.unwrap_or(true),
+        ..Options::default()
+    };
+    tune(&mut opts);
+    let mut stats = Stats::default();
+    let v = explicit::check(&prepared, &opts, &mut stats);
+    (v, stats)
+}
+
+#[test]
+fn the_reduction_runs_on_one_thread_whatever_the_thread_count() {
+    let cfg = "SPECIFICATION Spec\nINVARIANT Inv\n";
+    let (v, s) = with(CYCLE, cfg, |o| {
+        o.workers = 4;
+        o.reduce = true;
+        o.audit = true;
+    });
+    let reduced = s.reduced;
+    assert_eq!(
+        report(&(v, s)),
+        report(&with(CYCLE, cfg, |o| {
+            o.workers = 1;
+            o.reduce = true;
+            o.audit = true;
+        })),
+        "four threads against one"
+    );
+    assert!(reduced > 0, "nothing was reduced");
+}
+
+#[test]
+fn a_small_layer_is_the_calling_thread_s_own() {
+    // With the default `small_layer` no layer of the grid reaches the
+    // threads; the report is the one-threaded search's all the same.
+    let reports: Vec<String> = THREADS
+        .iter()
+        .map(|&w| {
+            let out = with(GRID, GRID_4, move |o| {
+                o.workers = w;
+            });
+            assert_eq!(out.1.shared_layers, 0, "{w} thread(s): a layer was shared");
+            report(&out)
+        })
+        .collect();
+    for (w, r) in THREADS.iter().zip(&reports) {
+        assert_eq!(r, &reports[0], "{w} thread(s) report otherwise");
+    }
+    assert!(
+        reports[0].ends_with("; states 75 generated 171 depth 11 evaluations 80 kept 70 reduced 0"),
+        "{}",
+        reports[0]
+    );
+}
+
+/// Four counters round a ring of five, each under its own fairness clause:
+/// liveness decided on the full graph, with layers wide enough for the
+/// threads to take. (Nothing is read on a state's stuttering step: a
+/// clause's step is `<A>_v`, and a step that changes nothing is never one.)
+const TORUS: &str = r#"
+---- MODULE Torus ----
+EXTENDS Naturals
+VARIABLES a, b, c, d
+Init == a = 0 /\ b = 0 /\ c = 0 /\ d = 0
+A == a' = (a + 1) % 5 /\ UNCHANGED <<b, c, d>>
+B == b' = (b + 1) % 5 /\ UNCHANGED <<a, c, d>>
+C == c' = (c + 1) % 5 /\ UNCHANGED <<a, b, d>>
+D == d' = (d + 1) % 5 /\ UNCHANGED <<a, b, c>>
+Next == A \/ B \/ C \/ D
+Spec == Init /\ [][Next]_<<a, b, c, d>>
+FairSpec == Spec /\ WF_a(A) /\ WF_b(B) /\ WF_c(C) /\ WF_d(D)
+TypeOK == a \in 0..4 /\ b \in 0..4 /\ c \in 0..4 /\ d \in 0..4
+Visits == [](a = 0 ~> a = 2)
+Never == [](a = 0 ~> a = 7)
+====
+"#;
+
+/// The binary on the torus, under `NIXIE_TLA_DEBUG_FACTS`: the fairness
+/// facts the threads read as they expanded the states are checked against
+/// the pass's over the finished graph, and a difference is a refusal.
+///
+/// TLC: 2,501 states generated, 625 distinct states found, depth 17;
+/// A quantifier over a product whose guard reads the outer binder alone;
+/// a quantifier whose guard is false for every member with a conjunct past
+/// it that would not evaluate; and an empty domain with one.
+const HOIST: &str = r#"
+---- MODULE Hoist ----
+EXTENDS Naturals
+VARIABLES x, pc
+Init == \E v \in {0} : (x = v /\ pc = "a")
+Work(t, n, f) == /\ pc = "a" /\ x < 6 /\ t <= x
+                 /\ x' = x + t /\ pc' = IF f THEN "b" ELSE "a"
+Risky(t) == 1 \div (t - t) = 0
+Next == \/ (x < 3 /\ x' = x + 1 /\ pc' = pc)
+        \/ \E t \in {1, 2}, n \in {10, 20}, f \in BOOLEAN : Work(t, n, f)
+        \/ \E t \in {} : (1 \div 0 = 0 /\ x' = x + 100)
+        \/ \E t \in {5, 6} : (x > 100 /\ Risky(t) /\ x' = x + 100 /\ pc' = "z")
+        \/ (pc = "a" /\ x >= 6 /\ pc' = "b" /\ UNCHANGED x)
+        \/ (pc = "b" /\ UNCHANGED <<x, pc>>)
+vars == <<x, pc>>
+Spec == Init /\ [][Next]_vars
+TypeOK == x \in 0..20 /\ pc \in {"a", "b"}
+====
+"#;
+
+/// TLC 2.19: 49 states generated, 14 distinct states found, depth 6, no
+/// error.
+///
+/// The leading conjuncts of a quantifier's body that read none of the
+/// quantifiers it sits under are the quantifier's own guards, decided once
+/// rather than once per member (`Gen::hoist`). What is decided must be
+/// what each member's walk would have read: a guard on the outer binder is
+/// decided once per outer member; one false for every member ends the
+/// quantifier before the conjunct past it is read; and an empty domain
+/// decides nothing – a conjunct no member would read is not read either.
+#[test]
+fn a_quantifier_s_guards_are_decided_once_and_an_empty_domain_decides_nothing() {
+    let runs = everywhere(HOIST, "SPECIFICATION Spec\nINVARIANT TypeOK\n");
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(
+        reports[0].starts_with("NoError []; states 14 generated 49 depth 6"),
+        "{}",
+        reports[0]
+    );
+}
+
+/// `Visits` holds and `Never` is violated.
+#[test]
+fn the_fairness_facts_the_threads_read_are_the_pass_s_own() {
+    use std::process::Command;
+    let dir = std::env::temp_dir().join(format!("nixie-tla-threads-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    std::fs::write(dir.join("Torus.tla"), TORUS).expect("the specification is written");
+    std::fs::write(
+        dir.join("Visits.cfg"),
+        "SPECIFICATION FairSpec\nINVARIANTS TypeOK\nPROPERTIES Visits\n",
+    )
+    .expect("a configuration is written");
+    std::fs::write(
+        dir.join("Never.cfg"),
+        "SPECIFICATION FairSpec\nINVARIANTS TypeOK\nPROPERTIES Never\n",
+    )
+    .expect("a configuration is written");
+    for (cfg, outcome) in [
+        (
+            "Visits",
+            "The outcome is: NoError (all 625 reachable state(s) explored; PROVED: `Visits`)",
+        ),
+        ("Never", "  `Never` is violated by a fair lasso"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_nixie-tla"))
+            .args(["check", "--engine=explicit", "--workers=4", "Torus.tla"])
+            .arg(format!("--config={cfg}.cfg"))
+            .current_dir(&dir)
+            .env("NIXIE_TLA_DEBUG_FACTS", "1")
+            .output()
+            .expect("the binary runs");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            said.contains("625 distinct state(s) found, 2501 generated, depth 17"),
+            "{said}"
+        );
+        assert!(
+            said.contains("on 4 thread(s): 9 layer(s) of 17 shared"),
+            "{said}"
+        );
+        assert!(said.contains(outcome), "{said}");
+        assert!(!said.contains("differ"), "{said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A counter under two fairness clauses: one step with two successors
+/// from a state, each changing both variables of its subscript; one with
+/// five, of which `Next` makes one an edge.
+const FAIR: &str = r#"
+---- MODULE Fair ----
+EXTENDS Naturals
+VARIABLES x, pc
+Init == x = 0 /\ pc = "go"
+Tick == pc = "go" /\ x' \in {x + 1, x + 2} /\ pc' = IF x' > 3 THEN "stop" ELSE "go"
+Wide == pc = "go" /\ x < 60 /\ x' \in {x + 10, x + 20, x + 30, x + 40, x + 50} /\ pc' = pc
+Next == \/ Tick
+        \/ (pc = "go" /\ x < 60 /\ x' = x + 50 /\ pc' = pc)
+        \/ (pc = "stop" /\ UNCHANGED <<x, pc>>)
+vars == <<x, pc>>
+Fair == WF_vars(Tick) /\ WF_vars(Wide)
+Spec == Init /\ [][Next]_vars /\ Fair
+NoFair == Init /\ [][Next]_vars
+Kept == [][x <= 161]_vars
+Stops == pc = "go" ~> pc = "stop"
+Bounded == [][x' <= 4]_vars
+====
+"#;
+
+/// TLC 2.19: 45 states generated, 24 distinct states found, depth 6;
+/// `Kept` and `Stops` hold; `Bounded` is violated on the step from
+/// `(0, "go")` to `(50, "go")`, where its sibling steps, to 1 and to 2,
+/// keep it – a fair lasso `(0, "go")`, `(50, "go")`, `(51, "stop")`; and
+/// without fairness, reported on the edge itself: `(0, "go")`, `(50, "go")`,
+/// the third edge out of its source.
+///
+/// The fairness facts the search reads are the pass's own: each step is
+/// enumerated once per instance and its edges compared to the rows, an
+/// edge past the enumeration read by evaluating the step (`Wide` has more
+/// successors than its state has edges, and one of them is an edge);
+/// `NIXIE_TLA_DEBUG_FACTS` refuses the check where the two differ. And a
+/// step property is read on each edge by the two states' values of what it
+/// reads, never by the state the step leaves alone: the edge to 50
+/// violates `Bounded` where the edges from the same state to 1 and 2 keep
+/// it.
+#[test]
+fn the_facts_of_a_step_with_more_successors_than_edges_are_the_pass_s_own() {
+    use std::process::Command;
+    let dir = std::env::temp_dir().join(format!("nixie-tla-fair-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    std::fs::write(dir.join("Fair.tla"), FAIR).expect("the specification is written");
+    std::fs::write(
+        dir.join("Fair.cfg"),
+        "SPECIFICATION Spec\nPROPERTIES Kept Stops\n",
+    )
+    .expect("a configuration is written");
+    std::fs::write(
+        dir.join("Bounded.cfg"),
+        "SPECIFICATION Spec\nPROPERTIES Bounded\n",
+    )
+    .expect("a configuration is written");
+    std::fs::write(
+        dir.join("Direct.cfg"),
+        "SPECIFICATION NoFair\nPROPERTIES Bounded\n",
+    )
+    .expect("a configuration is written");
+    for workers in ["1", "8"] {
+        let check = |cfg: &str| {
+            let out = Command::new(env!("CARGO_BIN_EXE_nixie-tla"))
+                .args(["check", "--engine=explicit", "Fair.tla"])
+                .arg(format!("--workers={workers}"))
+                .arg(format!("--config={cfg}"))
+                .current_dir(&dir)
+                .env("NIXIE_TLA_DEBUG_FACTS", "1")
+                .output()
+                .expect("the binary runs");
+            let mut said = String::from_utf8_lossy(&out.stdout).into_owned();
+            said.push_str(&String::from_utf8_lossy(&out.stderr));
+            said
+        };
+        let said = check("Fair.cfg");
+        assert!(
+            said.contains("24 distinct state(s) found, 45 generated, depth 6"),
+            "{workers} thread(s): {said}"
+        );
+        assert!(
+            said.contains("PROVED: `Kept`, `Stops`"),
+            "{workers} thread(s): {said}"
+        );
+        assert!(!said.contains("differ"), "{workers} thread(s): {said}");
+
+        let said = check("Bounded.cfg");
+        assert!(
+            said.contains("`Bounded` is violated by a fair lasso (the loop starts at state 2)"),
+            "{workers} thread(s): {said}"
+        );
+        let xs: Vec<&str> = said
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("/\\ x = "))
+            .collect();
+        assert_eq!(xs, ["0", "50", "51"], "{workers} thread(s): {said}");
+        assert!(!said.contains("differ"), "{workers} thread(s): {said}");
+
+        let said = check("Direct.cfg");
+        assert!(
+            said.contains("4 distinct state(s) found, 4 generated, depth 1"),
+            "{workers} thread(s): {said}"
+        );
+        let xs: Vec<&str> = said
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("/\\ x = "))
+            .collect();
+        assert_eq!(xs, ["0", "50"], "{workers} thread(s): {said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Fairness behind a constant, written as a disjunction: `~Flaky \/ WF`,
+/// `~On("b") \/ SF` – `Flaky => …` – the condition decided from the
+/// constants, as `Fair => WF_v(A)` is.
+const GUARDED_FAIRNESS: &str = r#"
+---- MODULE Guard ----
+EXTENDS Naturals
+CONSTANTS Flaky, Parts
+VARIABLE x
+Init == x = 0
+Step == x < 3 /\ x' = x + 1
+Next == Step \/ (x >= 3 /\ x' = 0)
+On(part) == part \in Parts
+Spec == Init /\ [][Next]_x /\ (~Flaky \/ WF_x(Step)) /\ (~On("b") \/ SF_x(Step))
+TypeOK == x \in 0..3
+Reaches == [](x = 0 ~> x = 3)
+====
+"#;
+
+/// The guarded fairness, on every thread count, as TLC 2.19 decided it:
+/// the property holds wherever either clause applies (TLC: 5 states
+/// generated, 4 distinct states found, no error) and is violated by
+/// stuttering where neither does (TLC: temporal properties violated).
+#[test]
+fn fairness_behind_a_constant_is_decided_from_the_constants_on_every_thread_count() {
+    for (constants, holds) in [
+        ("Flaky = FALSE\nParts = {\"b\"}\n", true),
+        ("Flaky = TRUE\nParts = {}\n", true),
+        ("Flaky = TRUE\nParts = {\"b\"}\n", true),
+        ("Flaky = FALSE\nParts = {}\n", false),
+    ] {
+        let cfg: &'static str = Box::leak(
+            format!("CONSTANTS\n    {constants}SPECIFICATION Spec\nINVARIANTS TypeOK\nPROPERTIES Reaches\n")
+                .into_boxed_str(),
+        );
+        let reports: Vec<String> = THREADS
+            .iter()
+            .map(|&w| report(&run(GUARDED_FAIRNESS, cfg, w)))
+            .collect();
+        for (w, r) in THREADS.iter().zip(&reports) {
+            assert_eq!(r, &reports[0], "{w} thread(s), {constants:?}");
+        }
+        let first = &reports[0];
+        assert!(first.contains("; states 4 generated 5 depth 4"), "{first}");
+        if holds {
+            assert!(first.starts_with("NoError [\"Reaches\"]"), "{first}");
+        } else {
+            assert!(first.starts_with("Property Reaches"), "{first}");
+        }
+    }
+}
+
+/// A 226 by 226 grid of positions, each coordinate walked one way at a
+/// time: 51,076 states in 450 layers of up to 226, long enough that the
+/// search asks the solver's 1-induction at its gate (`INDUCT_GATE`,
+/// 50,000 states).
+const GRID_LONG: &str = r#"
+---- MODULE GridLong ----
+EXTENDS Naturals
+VARIABLES x, y
+Init == x = 0 /\ y = 0
+Next == \/ (x < 225 /\ x' = x + 1 /\ y' = y)
+        \/ (y < 225 /\ y' = y + 1 /\ x' = x)
+        \/ (x' = x /\ y' = y)
+Spec == Init /\ [][Next]_<<x, y>>
+Bound == x <= 225 /\ y <= 225
+NonNeg == x >= 0 /\ y >= 0
+====
+"#;
+
+/// `--induct` on every thread count: the gate is read before a layer is
+/// expanded, as before a state was; what the solver proved leaves from that
+/// layer on, as from that state on; and the counters are the same as on one
+/// thread. The solver is stood in for, as `induct.rs` stands it in.
+#[test]
+fn the_solver_s_gate_fires_between_layers_with_the_same_count_on_every_thread_count() {
+    let cfg = "SPECIFICATION Spec\nINVARIANT Bound\nINVARIANT NonNeg\n";
+    let mut first: Option<(usize, usize, usize)> = None;
+    for &w in &[1, 2, 4, 8] {
+        let (v, st, asked) = tuned_induct(GRID_LONG, cfg, move |o| {
+            o.workers = w;
+            o.small_layer = 0;
+        });
+        assert!(matches!(v, Verdict::NoError { .. }), "{w}: {v:?}");
+        assert_eq!(asked, 1, "{w} thread(s)");
+        let at = nixie_tla_check::explicit::INDUCT_GATE;
+        assert_eq!(st.states, 51_076, "{w} thread(s)");
+        // The gate is read at the first layer that has the 50,000 states;
+        // `Bound` is evaluated on the states before it alone.
+        let fired = st.induction_at.unwrap_or(0);
+        assert!(fired >= at, "{w} thread(s): {st:?}");
+        let got = (fired, st.states, st.invariant_evaluations);
+        assert_eq!(got.2, 2 * fired + (51_076 - fired), "{w} thread(s): {st:?}");
+        if let Some(f) = first {
+            assert_eq!(f, got, "{w} thread(s)");
+        } else {
+            first = Some(got);
+        }
+        assert_eq!(
+            st.shared_layers > 0,
+            w > 1,
+            "{w} thread(s): {}",
+            st.shared_layers
+        );
+    }
+}
+
+/// Check under `cfg` with `tune` on the options and the solver's gate in
+/// force: the verdict, the counters, and how many times the gate asked.
+/// A check that does not return in [`PATIENCE`] fails the test.
+fn tuned_induct(
+    src: &'static str,
+    cfg: &'static str,
+    tune: impl FnOnce(&mut Options) + Send + 'static,
+) -> (Verdict, Stats, usize) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(inducted(src, cfg, tune));
+    });
+    rx.recv_timeout(PATIENCE)
+        .unwrap_or_else(|e| panic!("the search did not return in {PATIENCE:?}: {e}"))
+}
+
+type Asked = (Verdict, Stats, usize);
+
+fn inducted(src: &'static str, cfg: &'static str, tune: impl FnOnce(&mut Options)) -> Asked {
+    let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(src).expect("parses"));
+    let module = spec.root_module().expect("a root module");
+    let config = nixie_tla_syntax::parse_config(cfg).expect("config parses");
+    let BehaviorSpec::Temporal(name) = &config.behavior else {
+        panic!("the configuration names a SPECIFICATION");
+    };
+    let constant = |n: &str| match config.assignments.get(n) {
+        Some(nixie_tla_syntax::ConfigValue::Bool(b)) => Some(*b),
+        _ => None,
+    };
+    let form = nixie_tla_syntax::safety_form_under(
+        &spec,
+        module,
+        &nixie_tla_syntax::check_spec(&spec),
+        name,
+        &constant,
+    )
+    .expect("decomposes");
+    let roles = SpecRoles {
+        init: form.init.clone(),
+        next: form.next.clone(),
+        inv: &[],
+        constraints: &[],
+        subscript: None,
+    };
+    let prepared = explicit::Spec::prepare(
+        &spec,
+        module,
+        &roles,
+        &config.invariants,
+        &config.properties,
+        &form.fairness,
+        &config,
+    )
+    .unwrap_or_else(|e| panic!("prepares: {e}"));
+    let mut opts = Options {
+        check_deadlock: config.check_deadlock.unwrap_or(true),
+        ..Options::default()
+    };
+    tune(&mut opts);
+    let mut stats = Stats::default();
+    let mut asked = 0;
+    let v = explicit::check_inductively(&prepared, &opts, &mut stats, &mut |_| {
+        asked += 1;
+        vec![nixie_tla_check::explicit::Proved {
+            name: "Bound".to_string(),
+            with: Vec::new(),
+        }]
+    });
+    (v, stats, asked)
+}

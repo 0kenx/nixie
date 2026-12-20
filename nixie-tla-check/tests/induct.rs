@@ -53,14 +53,14 @@ fn with_spec<T>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prepare(
-    spec: &LoadedSpec,
-    module: &nixie_tla_syntax::Module,
-    roles: &SpecRoles<'_>,
-    fairness: &[nixie_tla_syntax::FairnessClause<'_>],
-    config: &nixie_tla_syntax::TlcConfig,
-    invariants: &[String],
-) -> explicit::Spec {
+fn prepare<'a>(
+    spec: &'a LoadedSpec,
+    module: &'a nixie_tla_syntax::Module,
+    roles: &'a SpecRoles<'a>,
+    fairness: &'a [nixie_tla_syntax::FairnessClause<'a>],
+    config: &'a nixie_tla_syntax::TlcConfig,
+    invariants: &'a [String],
+) -> explicit::Spec<'a> {
     explicit::Spec::prepare(spec, module, roles, invariants, &[], fairness, config)
         .unwrap_or_else(|e| panic!("prepares: {e}"))
 }

@@ -146,6 +146,9 @@ struct Args {
     prove: Option<Prove>,
     /// `--max-states=N`: the proof's budget, in reachable states.
     max_states: usize,
+    /// `--workers=N` with `--engine=explicit`: the threads a layer of the
+    /// search is expanded on.
+    workers: usize,
     /// `--engine=explicit`: check by explicit-state search – every
     /// reachable state enumerated, as TLC does – instead of by bounded
     /// unrolling. A complete answer for a finite configuration; `--length`
@@ -247,6 +250,11 @@ OPTIONS:
     --max-states=N      the proof's budget in reachable states   [default: 10000;
                         with --engine=explicit, 50000000]
                         (exceeded = Unknown, never a proof)
+    --workers=N         with --engine=explicit: the threads a layer of the breadth-first
+                        search is expanded on. The states found, the depth, the states
+                        generated and the trace a violation prints are those of one
+                        thread, whatever the number; --reduce runs on one thread
+                        [default: 1]
     --paranoid          probe every frame's containment obligation; refuse on
                         Sat or Unknown
     --dump=FILE         with --engine=explicit: write the state graph to FILE as TLC's
@@ -351,6 +359,7 @@ fn parse_args() -> Result<Args, String> {
         no_stutter: false,
         prove: None,
         max_states: 10_000,
+        workers: 1,
         explicit: false,
         reduce: Reduce::None,
         induct: false,
@@ -456,6 +465,14 @@ fn parse_args() -> Result<Args, String> {
                     a.max_states = need(value)?
                         .parse()
                         .map_err(|_| "`--max-states` needs a whole number".to_string())?;
+                }
+                "workers" => {
+                    a.workers = need(value)?
+                        .parse()
+                        .map_err(|_| "`--workers` needs a whole number".to_string())?;
+                    if a.workers == 0 {
+                        return Err("`--workers` needs at least one thread".to_string());
+                    }
                 }
                 // Accepted, no effect: a `.cfg` is not read by default any
                 // more (see `run`), so there is nothing left to turn off.
@@ -2037,7 +2054,18 @@ fn run_explicit(
             args.length
         );
     }
-    let lower = |inv: &[String]| -> Result<explicit::Spec, u8> {
+    // A function, not a closure: what it returns borrows its arguments (a
+    // `Spec` keeps what it was lowered from, for the threads to lower
+    // again), and a closure cannot say so.
+    fn lower<'a>(
+        spec: &'a nixie_tla_syntax::LoadedSpec,
+        module: &'a nixie_tla_syntax::Module,
+        roles: &'a SpecRoles<'a>,
+        properties: &'a [String],
+        fairness: &'a [nixie_tla_syntax::FairnessClause<'a>],
+        config: &'a nixie_tla_syntax::TlcConfig,
+        inv: &'a [String],
+    ) -> Result<explicit::Spec<'a>, u8> {
         match explicit::Spec::prepare(spec, module, roles, inv, properties, fairness, config) {
             Ok(p) => Ok(p),
             Err(e) => {
@@ -2046,8 +2074,8 @@ fn run_explicit(
                 Err(exit_for(&e))
             }
         }
-    };
-    let whole = match lower(inv) {
+    }
+    let whole = match lower(spec, module, roles, properties, fairness, config, inv) {
         Ok(p) => p,
         Err(code) => return code,
     };
@@ -2082,6 +2110,8 @@ fn run_explicit(
         } else {
             args.max_states
         },
+        workers: args.workers,
+        small_layer: explicit::Options::default().small_layer,
         reduce,
         audit: args.reduce == Reduce::Audit,
         dump: args.dump.clone(),
@@ -2170,6 +2200,12 @@ fn run_explicit(
                 .map_or_else(|| "-".to_string(), |p| p.display().to_string()),
             states,
             steps
+        );
+    }
+    if args.workers > 1 {
+        println!(
+            "  on {} thread(s): {} layer(s) of {} shared, the rest the calling thread's own",
+            args.workers, stats.shared_layers, stats.depth
         );
     }
     if stats.invariant_memo_hits > 0 {

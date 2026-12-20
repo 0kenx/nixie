@@ -10,6 +10,11 @@ use nixie_tla_syntax::{BehaviorSpec, LoadedSpec};
 /// Check `src` under the configuration `cfg` with the explicit engine.
 fn run(src: &str, cfg: &str) -> (Verdict, Stats) {
     let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(src).expect("parses"));
+    run_loaded(&spec, cfg)
+}
+
+/// A loaded specification under the configuration `cfg`.
+fn run_loaded(spec: &LoadedSpec, cfg: &str) -> (Verdict, Stats) {
     let module = spec.root_module().expect("a root module");
     let config = nixie_tla_syntax::parse_config(cfg).expect("config parses");
     let BehaviorSpec::Temporal(name) = &config.behavior else {
@@ -20,9 +25,9 @@ fn run(src: &str, cfg: &str) -> (Verdict, Stats) {
         _ => None,
     };
     let form = nixie_tla_syntax::safety_form_under(
-        &spec,
+        spec,
         module,
-        &nixie_tla_syntax::check_spec(&spec),
+        &nixie_tla_syntax::check_spec(spec),
         name,
         &constant,
     )
@@ -35,7 +40,7 @@ fn run(src: &str, cfg: &str) -> (Verdict, Stats) {
         subscript: None,
     };
     let prepared = explicit::Spec::prepare(
-        &spec,
+        spec,
         module,
         &roles,
         &config.invariants,
@@ -609,4 +614,308 @@ fn a_built_set_of_functions_holds_tuples_on_1_to_n() {
     );
     assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
     assert_eq!(st.states, 4, "TLC's count");
+}
+
+/// A model, and the module that checks it: the form of mutation testing.
+/// `<Model>Checks.tla` extends the model and writes one of its rules
+/// wrongly; a `.mutant.cfg` puts that in place of the rule, `Rule <- Mut_Rule`.
+const MODEL: &str = r"
+---- MODULE M ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Rule == x < 2 /\ x' = x + 1
+Next == Rule \/ (x' = 0)
+Inv == x < 3
+Spec == Init /\ [][Next]_x
+====
+";
+
+const CHECKS: &str = r"
+---- MODULE MChecks ----
+EXTENDS M
+Mut_Rule == x' = x + 5
+====
+";
+
+/// The modules, loaded from a directory of their own.
+fn loaded(files: &[(&str, &str)], root: &str) -> LoadedSpec {
+    let dir = std::env::temp_dir().join(format!("nixie-tla-replacement-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    for (name, body) in files {
+        std::fs::write(dir.join(format!("{name}.tla")), body).expect("a module is written");
+    }
+    let spec = nixie_tla_syntax::Loader::new()
+        .load(&dir.join(format!("{root}.tla")))
+        .expect("loads");
+    let _ = std::fs::remove_dir_all(&dir);
+    spec
+}
+
+/// A `.cfg` replacement of a definition reaches the model's own uses of
+/// it, in the module that defines it. The definition is read there in that
+/// module's table before anything the root rebinds, so a rebinding of the
+/// root's name space alone left `Next` calling the rule the configuration
+/// replaced – and a mutant of it checked nothing: the unmutated model's
+/// states, and no error.
+///
+/// TLC 2.19: the model alone, 6 states generated, 3 distinct states found,
+/// no error; with `Rule <- Mut_Rule`, `Invariant Inv is violated`.
+#[test]
+fn a_replacement_reaches_the_extended_module_s_own_uses() {
+    let model = loaded(&[("M", MODEL)], "M");
+    let (v, st) = run_loaded(&model, "SPECIFICATION Spec\nINVARIANTS Inv\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!((st.states, st.generated), (3, 6), "TLC's counts");
+
+    let checks = loaded(&[("M", MODEL), ("MChecks", CHECKS)], "MChecks");
+    let (v, st) = run_loaded(
+        &checks,
+        "CONSTANTS\n    Rule <- Mut_Rule\nSPECIFICATION Spec\nINVARIANTS Inv\n",
+    );
+    assert!(
+        matches!(&v, Verdict::Invariant { name, .. } if name == "Inv"),
+        "{v:?}"
+    );
+    assert_eq!((st.states, st.generated), (2, 2), "the mutated rule's");
+}
+
+/// A model with a recursive operator, and the module that checks it.
+const RECURSIVE_MODEL: &str = r"
+---- MODULE R ----
+EXTENDS Naturals
+VARIABLES x, h
+RECURSIVE Depth(_)
+Depth(n) == IF n <= 0 THEN 0 ELSE 1 + Depth(n - 1)
+Init == x = 0 /\ h = 0
+Next == x < 4 /\ x' = x + 1 /\ h' = Depth(x')
+Inv == h = x
+Spec == Init /\ [][Next]_<<x, h>>
+====
+";
+
+const RECURSIVE_CHECKS: &str = r"
+---- MODULE RChecks ----
+EXTENDS R
+Mut_Depth(n) == n + 1
+====
+";
+
+/// A recursive operator is called, not inlined, when its module is read
+/// through a module that extends it.
+///
+/// A definition of an extended module is lowered in that module's own
+/// scope – an instance with no substitution – where a use of a recursive
+/// operator was inlined as any definition is, and expanded into itself
+/// until the depth limit stopped it: every `<Model>Checks.tla` of a model
+/// with a recursive operator was declined as "inlining exceeded the depth
+/// limit". The context a module is read in its own scope is marked as
+/// such, and there the operator is called as it is at the root, its body
+/// lowered once under that scope.
+///
+/// TLC 2.19: the model, and the module extending it, both reach the
+/// deadlock at the top (5 states generated, 5 distinct states found); with
+/// `Depth <- Mut_Depth`, `Invariant Inv is violated`.
+#[test]
+fn a_recursive_operator_is_called_through_an_extending_module_too() {
+    let model = loaded(&[("R", RECURSIVE_MODEL)], "R");
+    let (v, st) = run_loaded(&model, "SPECIFICATION Spec\nINVARIANTS Inv\n");
+    assert!(matches!(v, Verdict::Deadlock { .. }), "{v:?}");
+    assert_eq!((st.states, st.generated), (5, 5), "TLC's counts");
+
+    let checks = loaded(
+        &[("R", RECURSIVE_MODEL), ("RChecks", RECURSIVE_CHECKS)],
+        "RChecks",
+    );
+    let (v, st) = run_loaded(&checks, "SPECIFICATION Spec\nINVARIANTS Inv\n");
+    assert!(matches!(v, Verdict::Deadlock { .. }), "{v:?}");
+    assert_eq!(
+        (st.states, st.generated),
+        (5, 5),
+        "as from the model itself"
+    );
+    let (v, st) = run_loaded(
+        &checks,
+        "CONSTANTS\n    Depth <- Mut_Depth\nSPECIFICATION Spec\nINVARIANTS Inv\n",
+    );
+    assert!(
+        matches!(&v, Verdict::Invariant { name, .. } if name == "Inv"),
+        "{v:?}"
+    );
+    assert_eq!((st.states, st.generated), (2, 2), "the mutated rule's");
+}
+
+/// The checks module's rule is recursive itself, and in place of a rule
+/// the model's own `Next` calls. The model is lowered under its own scope,
+/// and there the root's recursive operator was met on the ordinary path,
+/// which kept a call only outside any instance: inlined, it expanded into
+/// itself until the depth limit.
+///
+/// TLC 2.19: the model and its checks both deadlock at the top (5 states
+/// generated, 5 distinct); with `Rule <- Mut_Rule`, `Invariant Inv is
+/// violated`.
+#[test]
+fn a_recursive_rule_of_the_checks_is_called_from_the_model_s_own_next() {
+    const RULE: &str = r"
+---- MODULE S ----
+EXTENDS Naturals
+VARIABLES x, h
+Rule(n) == n
+Init == x = 0 /\ h = 0
+Next == x < 4 /\ x' = x + 1 /\ h' = Rule(x')
+Inv == h = x
+Spec == Init /\ [][Next]_<<x, h>>
+====
+";
+    const CHECKS: &str = r"
+---- MODULE SChecks ----
+EXTENDS S
+RECURSIVE Mut_Up(_)
+Mut_Up(n) == IF n <= 0 THEN 0 ELSE 2 + Mut_Up(n - 2)
+Mut_Rule(n) == Mut_Up(n)
+====
+";
+    let checks = loaded(&[("S", RULE), ("SChecks", CHECKS)], "SChecks");
+    let (v, st) = run_loaded(&checks, "SPECIFICATION Spec\nINVARIANTS Inv\n");
+    assert!(matches!(v, Verdict::Deadlock { .. }), "{v:?}");
+    assert_eq!((st.states, st.generated), (5, 5), "TLC's counts");
+    let (v, st) = run_loaded(
+        &checks,
+        "CONSTANTS\n    Rule <- Mut_Rule\nSPECIFICATION Spec\nINVARIANTS Inv\n",
+    );
+    assert!(
+        matches!(&v, Verdict::Invariant { name, .. } if name == "Inv"),
+        "{v:?}"
+    );
+    assert_eq!((st.states, st.generated), (2, 2), "the mutated rule's");
+}
+
+/// A set map whose element expression holds a membership of its own.
+const MAPPED: &str = r#"
+---- MODULE Mapped ----
+EXTENDS Naturals
+VARIABLES n
+Chosen == {1}
+M == {IF x \in Chosen THEN 10 ELSE x * 2 : x \in {1, 2, 3}}
+U == UNION {IF x \in Chosen THEN {10} ELSE {x * 2} : x \in {1, 2, 3}}
+W == {d \in U : d > 3}
+Init == n = 0
+Next == n < 5 /\ n' = n + 1
+Spec == Init /\ [][Next]_n
+Sum == M = {10, 4, 6} /\ U = {10, 4, 6} /\ W = {10, 4, 6}
+====
+"#;
+
+/// TLC 2.19: 6 states generated, 6 distinct states found, depth 6, no
+/// error. The module was refused before: "expected an identifier, found
+/// `IF`" – the `\in` of the map's element read as a filter's.
+#[test]
+fn a_map_whose_element_holds_a_membership_is_a_map() {
+    let (v, stats) = run(
+        MAPPED,
+        "SPECIFICATION Spec\nINVARIANT Sum\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!((stats.states, stats.generated, stats.depth), (6, 6, 6));
+}
+
+/// A counter that stops at 5, with properties that are conjunctions of
+/// quantified leads-to – two quantifiers of three instances each, two
+/// temporal nodes per instance.
+const LEADS: &str = r#"
+---- MODULE Leads ----
+EXTENDS Naturals
+VARIABLES n, up
+CONSTANTS Max
+Open(c) == c >= 1
+vars == <<n, up>>
+Init == n = 0 /\ up = TRUE
+Next == \/ (n < 5 /\ n' = n + 1 /\ up' = up)
+        \/ (n = 5 /\ UNCHANGED <<n, up>>)
+Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
+D == /\ \A p \in 1..Max : [](n >= p => <>(n >= p + 1 \/ ~up))
+     /\ \A p \in 1..Max : [](Open(p) => <>(n >= p + 1 \/ ~up))
+\* One conjunct violated: at `n = 5`, forever, `n = 6` never comes.
+E == /\ \A p \in 1..Max : [](n >= p => <>(n >= p + 1 \/ ~up))
+     /\ \A p \in 1..Max : [](n = 5 => <>(n = 6))
+\* A fair step that reads a successor variable before assigning it.
+Bad == n' = up' /\ up' = 1
+Taut == up \/ ~up
+BadSpec == Init /\ [][Next]_vars /\ WF_vars(Bad)
+A == \A p \in 1..Max : [](n >= p => <>(n >= p + 1 \/ ~up))
+====
+"#;
+
+/// TLC 2.19: 7 states generated, 6 distinct states found, depth 6; `D`
+/// holds, and `E` is violated by the behaviour `0, 1, 2, 3, 4, 5`.
+///
+/// A property that is a conjunction is searched for one conjunct at a
+/// time: a conjunction is violated where one of its conjuncts is, and the
+/// product graph of a conjunct is the smaller for it. `D` has twelve
+/// temporal nodes, past the ten the search is built for taken together;
+/// its conjuncts have two each. And a quantified temporal formula under a
+/// conjunction is temporal by its body: read as state-level, the
+/// conjunction was lowered whole as a state formula, and met the `<>`.
+#[test]
+fn a_conjunction_of_leads_to_is_searched_conjunct_by_conjunct() {
+    let (v, stats) = run(LEADS, "SPECIFICATION Spec\nPROPERTY D\nCONSTANTS Max = 3\n");
+    assert!(
+        matches!(&v, Verdict::NoError { proved } if proved == &["D".to_string()]),
+        "{v:?}"
+    );
+    assert_eq!((stats.states, stats.generated, stats.depth), (6, 7, 6));
+
+    let (v, _) = run(LEADS, "SPECIFICATION Spec\nPROPERTY E\nCONSTANTS Max = 3\n");
+    let Verdict::Property {
+        name,
+        trace,
+        cycle_at,
+    } = v
+    else {
+        panic!("the second conjunct is violated at 5: {v:?}");
+    };
+    assert_eq!(name, "E");
+    assert_eq!(cycle_at, 5, "{trace}");
+    assert_eq!(
+        trace.states[cycle_at][&nixie_tla::Name::from("n")].to_string(),
+        "5"
+    );
+}
+
+/// A record changed through `EXCEPT`s: clauses together, a field read from
+/// another, one clause alone, and clauses that change nothing.
+const REC: &str = r#"
+---- MODULE Rec ----
+EXTENDS Naturals
+VARIABLES r
+Init == r = [a |-> 0, b |-> 0, c |-> 0]
+Next == \/ r' = [r EXCEPT !.a = @ + 1, !.b = @ + 2]
+        \/ r' = [r EXCEPT !.c = r.a + r.b]
+        \/ r' = [r EXCEPT !.a = 0]
+        \/ (r.c > 1 /\ r' = [r EXCEPT !.c = @, !.b = @] /\ r' # r)
+Spec == Init /\ [][Next]_r
+Sum == r.a + r.b + r.c <= 3
+Sum9 == r.a + r.b + r.c <= 9
+Same == [r EXCEPT !.a = @] = r
+====
+"#;
+
+/// TLC 2.19: `Sum` is violated, 5 states generated, 3 distinct states
+/// found, depth 2; `Sum9`, 9 generated, 7 distinct, depth 3. An `EXCEPT` on
+/// a shared record is an overlay of it, read as the record it stands for.
+#[test]
+fn a_record_changed_through_excepts_is_explored_as_tlc_explores_it() {
+    let (v, stats) = run(REC, "SPECIFICATION Spec\nINVARIANT Sum\nINVARIANT Same\n");
+    assert!(
+        matches!(v, Verdict::Invariant { ref name, .. } if name == "Sum"),
+        "{v:?}"
+    );
+    assert_eq!((stats.states, stats.generated, stats.depth), (3, 5, 2));
+    let (v, stats) = run(REC, "SPECIFICATION Spec\nINVARIANT Sum9\nINVARIANT Same\n");
+    assert!(
+        matches!(v, Verdict::Invariant { ref name, .. } if name == "Sum9"),
+        "{v:?}"
+    );
+    assert_eq!((stats.states, stats.generated, stats.depth), (7, 9, 3));
 }

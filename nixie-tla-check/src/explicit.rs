@@ -55,16 +55,31 @@
 //! does, every step under the name of the action that took it, as TLC names
 //! it (`names`): the name a machine is held to a model through.
 //!
+//! # The threads
+//!
+//! With `--workers=N` a layer of the search is expanded by N threads and
+//! merged as the one-threaded search would have found it (`search`): the
+//! states, the counters and the trace reported are the same on every N.
+//! Each thread lowers the specification for itself, which is why [`Spec`]
+//! keeps what it was lowered from, and why a `Value` is shared through
+//! `Arc` and a name is interned in the process rather than in a thread: a
+//! successor's values cross a thread on their way to the table that keeps
+//! them. The fairness facts the graph's search reads are read by the threads
+//! as they go, in place of a pass of one thread over the finished graph.
+//!
 //! # What it does not do (yet)
 //!
-//! The values are `nixie_tla::Value`s – trees, cloned freely – and the
-//! search is one thread. TLC fingerprints states and runs many workers.
-//! `CHOOSE` is TLC's own: the least satisfying member in the order of
-//! [`nixie_tla::Value`], which is TLC's `Value.compareTo`, as TLC 2.19
-//! normalizes a set before it enumerates it.
+//! The reduction's search is one thread, and the temporal properties are
+//! decided on the graph by one thread. The values are `nixie_tla::Value`s –
+//! trees, cloned freely. The states are kept exact, not fingerprinted: a
+//! state space that does not fit in memory is `Unknown`. `CHOOSE` is TLC's
+//! own: the least satisfying member in the order of [`nixie_tla::Value`],
+//! which is TLC's `Value.compareTo`, as TLC 2.19 normalizes a set before it
+//! enumerates it.
 
 pub(crate) mod actions;
 pub(crate) mod names;
+pub(crate) mod search;
 pub(crate) mod successors;
 
 use crate::bmc::prove::{Collapsed, Constants, Envs, Facts, Graph, States, Stop};
@@ -81,11 +96,18 @@ use std::cell::RefCell;
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
 use std::rc::Rc;
+use std::sync::Arc;
 use successors::Assignment;
 use successors::{Gen, Mode};
 
 /// A specification lowered for the explicit-state engine.
-pub struct Spec {
+///
+/// It keeps what it was lowered from: a thread of the search (`search`)
+/// lowers it again for itself, its terms carrying memo tables that no two
+/// threads may write at once.
+pub struct Spec<'a> {
+    /// What the threads lower.
+    setup: search::Setup<'a>,
     /// The state variables, sorted: the order a state's values are kept in.
     vars: Vec<Name>,
     /// For each state invariant, the positions in `vars` of the variables
@@ -93,6 +115,15 @@ pub struct Spec {
     /// its evaluations are kept. `None` for an invariant the analysis
     /// cannot read in full.
     invariant_reads: Vec<Option<Vec<usize>>>,
+    /// What each property's step conjunct reads of a step's two states, by
+    /// the variables' positions in a row: the conjuncts of each property
+    /// in order, at [`Self::property_step_slots`]. `None` when not known in
+    /// full, or everything: nothing to keep a verdict by.
+    step_reads: Vec<Option<Rc<[usize]>>>,
+    /// Per property: where its step conjuncts start in [`Self::step_reads`].
+    property_step_slots: Vec<usize>,
+    /// Per step conjunct: its property's name, for a message.
+    step_names: Vec<String>,
     var_set: Rc<HashSet<Name>>,
     init: KeraRef,
     next: KeraRef,
@@ -181,13 +212,20 @@ pub struct Options {
     /// `Unknown`.
     pub max_states: usize,
     /// Expand a state through an ample set when one qualifies (the module's
-    /// _Reduction_): for the invariants and the deadlocks of a run.
+    /// _Reduction_): for the invariants and the deadlocks of a run. One
+    /// thread, whatever `workers` says.
     pub reduce: bool,
     /// With `reduce`: check, at every reduced state, that the actions taken
     /// commute with the ones postponed and disable none of them, and, at
     /// every state, that the actions' successors are `Next`'s. A failed
     /// check is `Unknown`, never a verdict.
     pub audit: bool,
+    /// The threads the search expands a layer on, the calling thread among
+    /// them. One: the search is one thread, its every counter and report
+    /// as they were. More: the states, the depth, the generated count and
+    /// the trace reported are the one-threaded search's still (`search`).
+    /// The reduction runs on one thread whatever this says.
+    pub workers: usize,
     /// For a test of the audit: two actions to call independent whatever
     /// their footprints say.
     #[cfg(test)]
@@ -197,6 +235,10 @@ pub struct Options {
     /// variables, every step generated with the name of the action that took
     /// it, in TLC's format. The whole graph, so not with `reduce`.
     pub dump: Option<std::path::PathBuf>,
+    /// The fewest states a layer must hold to be given to the threads: a
+    /// smaller one is expanded by the calling thread alone, which costs
+    /// less than waking the others.
+    pub small_layer: usize,
 }
 
 impl Default for Options {
@@ -204,11 +246,13 @@ impl Default for Options {
         Self {
             check_deadlock: true,
             max_states: 50_000_000,
+            workers: 1,
             reduce: false,
             audit: false,
             #[cfg(test)]
             pretend_independent: None,
             dump: None,
+            small_layer: search::SMALL_LAYER,
         }
     }
 }
@@ -249,6 +293,10 @@ pub struct Stats {
     /// The states and the steps of the state graph written
     /// ([`Options::dump`]); `None` when none was.
     pub dumped: Option<(usize, usize)>,
+    /// The layers of the search that were given to its threads, the calling
+    /// thread among them: 0 on one thread, and for every layer too small to
+    /// be worth waking the others.
+    pub shared_layers: usize,
 }
 
 /// The most replays the cycle condition may ask for before the search is
@@ -311,7 +359,7 @@ pub enum Verdict {
 }
 
 /// Lowering, without the solver.
-impl Spec {
+impl<'a> Spec<'a> {
     /// Lower `roles`, the invariants and the temporal properties under
     /// `config`, with recursive operators called rather than inlined.
     ///
@@ -321,15 +369,15 @@ impl Spec {
     /// wrong for its role, a `<-` replacement that names nothing, or an
     /// `ASSUME` that evaluates to `FALSE`.
     #[allow(clippy::too_many_lines)]
-    pub fn prepare<'a>(
+    pub fn prepare(
         spec: &'a LoadedSpec,
         root: &'a Module,
-        roles: &SpecRoles<'a>,
-        invariants: &[String],
-        properties: &[String],
-        fairness: &[nixie_tla_syntax::FairnessClause<'_>],
-        config: &TlcConfig,
-    ) -> Result<Self, SetupError> {
+        roles: &'a SpecRoles<'a>,
+        invariants: &'a [String],
+        properties: &'a [String],
+        fairness: &'a [nixie_tla_syntax::FairnessClause<'a>],
+        config: &'a TlcConfig,
+    ) -> Result<Spec<'a>, SetupError> {
         let mut low = Lowerer::new()
             .with_recursive_calls()
             .with_enabled()
@@ -542,6 +590,68 @@ impl Spec {
             .collect();
         let state_constraints = state_constraints.iter().map(plan).collect();
         let action_constraints = action_constraints.iter().map(plan).collect();
+        // The fairness steps and the properties' step conjuncts are read on
+        // every edge out of a state, once per instance, and a step's
+        // enabledness is probed in every state: their state-only subterms
+        // are memoised across those readings (`nixie_tla::memo::plan_state`),
+        // a recursive call keyed by every name its body reads.
+        // What each property's step conjunct reads, read before the plan
+        // wraps the term: a verdict on a step is kept by the two states'
+        // values of what the conjunct reads.
+        let projection = |k: &KeraRef| -> Option<Rc<[usize]>> {
+            let read = actions::reads_of(k, &var_set, &recursive)?;
+            let pos: Vec<usize> = vars
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| read.contains(*v))
+                .map(|(i, _)| i)
+                .collect();
+            (!(read.is_empty() || read.len() == vars.len())).then_some(pos.into())
+        };
+        let mut step_reads: Vec<Option<Rc<[usize]>>> = Vec::new();
+        let mut property_step_slots: Vec<usize> = Vec::new();
+        let mut step_names: Vec<String> = Vec::new();
+        for (name, p) in &props {
+            property_step_slots.push(step_reads.len());
+            for k in split_property(p).steps {
+                step_reads.push(projection(&k));
+                step_names.push(format!("`{name}`"));
+            }
+        }
+        let plan_state = |k: &KeraRef| nixie_tla::memo::plan_state(k, &recursive);
+        let instances: Vec<Instance> = instances
+            .into_iter()
+            .map(|mut i| {
+                // The subscript's change as one guard, `~(v' = v)`. The
+                // search enumerates a step to read its facts, and the
+                // disjunction of the components' changes is a branch to
+                // the enumerator: a branch per component changed, and the
+                // same successor emitted from each.
+                i.step = Kera::And(vec![
+                    Rc::clone(&i.action),
+                    Kera::Not(
+                        Kera::Eq(
+                            Kera::Prime(Rc::clone(&i.subscript)).rc(),
+                            Rc::clone(&i.subscript),
+                        )
+                        .rc(),
+                    )
+                    .rc(),
+                ])
+                .rc();
+                i.guards = i.guards.iter().map(&plan_state).collect();
+                i.step = plan_state(&i.step);
+                i
+            })
+            .collect();
+        let split: Vec<Split> = props
+            .iter()
+            .map(|(_, p)| {
+                let mut sp = split_property(p);
+                sp.steps = sp.steps.iter().map(&plan_state).collect();
+                sp
+            })
+            .collect();
         let recursive = Rc::new(
             recursive
                 .iter()
@@ -583,7 +693,7 @@ impl Spec {
         // TLC's names for the steps of `next` ([`names`]): the marks resolved
         // into one role per node the enumeration walks through, with SANY's
         // levels of the arguments and the evaluator for a constant bound.
-        let root = match &roles.next {
+        let step_root = match &roles.next {
             nixie_tla_syntax::RoleSource::Name { name, .. } => Name::from(name.as_str()),
             nixie_tla_syntax::RoleSource::Expr { .. } => Name::from("UnnamedAction"),
         };
@@ -594,7 +704,7 @@ impl Spec {
                 &marks,
                 &mut levels,
                 &var_set,
-                root,
+                step_root,
             ))
         };
         Ok(Self {
@@ -605,14 +715,26 @@ impl Spec {
             next,
             invariants: invs,
             action_invariants: action_invs,
-            split: props.iter().map(|(_, p)| split_property(p)).collect(),
+            split,
             properties: props,
             fairness: instances,
+            step_reads,
+            property_step_slots,
+            step_names,
             state_constraints,
             action_constraints,
             recursive,
             actions,
             notes,
+            setup: search::Setup {
+                spec,
+                root,
+                roles,
+                invariants,
+                properties,
+                fairness,
+                config,
+            },
         })
     }
 
@@ -943,9 +1065,9 @@ fn primed_outside_enabled(term: &KeraRef) -> bool {
 /// its address reused.
 #[derive(Default)]
 struct Table {
-    index: nixie_tla::Map<Rc<Value>, u32>,
+    index: nixie_tla::Map<Arc<Value>, u32>,
     by_ident: nixie_tla::Map<nixie_tla::memo::Ident, u32>,
-    values: Vec<Rc<Value>>,
+    values: Vec<Arc<Value>>,
 }
 
 impl Table {
@@ -961,8 +1083,8 @@ impl Table {
         }
         let i = u32::try_from(self.values.len())
             .map_err(|_| "more than 2^32 values of one variable".to_string())?;
-        let v = Rc::new(v.clone());
-        self.index.insert(Rc::clone(&v), i);
+        let v = Arc::new(v.clone());
+        self.index.insert(Arc::clone(&v), i);
         // The held copy shares `v`'s allocation: its identity is `ident`,
         // and the table now keeps it alive.
         if let Some(id) = ident {
@@ -977,8 +1099,8 @@ impl Table {
 /// [`States`]), a row of value indices each.
 struct Explored {
     tables: Vec<Table>,
-    rows: Vec<Rc<[u32]>>,
-    index: nixie_tla::Map<Rc<[u32]>, u32>,
+    rows: Vec<Arc<[u32]>>,
+    index: nixie_tla::Map<Arc<[u32]>, u32>,
     /// The state each was first reached from; `u32::MAX` for an initial one.
     parent: Vec<u32>,
     /// Whether each state was expanded through all it enables, rather than
@@ -1000,7 +1122,7 @@ impl Explored {
     }
 
     /// The row of a complete assignment, its values interned.
-    fn row(&mut self, vars: &[Name], a: &nixie_tla::Env) -> Result<Rc<[u32]>, String> {
+    fn row(&mut self, vars: &[Name], a: &nixie_tla::Env) -> Result<Arc<[u32]>, String> {
         let mut row = Vec::with_capacity(vars.len());
         for (v, table) in vars.iter().zip(&mut self.tables) {
             let Some(x) = a.get(v) else {
@@ -1093,18 +1215,7 @@ fn scoped<T>(spec: &Spec, f: impl FnOnce() -> T) -> T {
     let _scope = nixie_tla::RecursiveScope::enter(Rc::clone(&spec.recursive));
     // `ENABLED A`, wherever it is evaluated during the run: one successor
     // of `A` from the state, by the same enumeration `Next` gets.
-    let vars = Rc::clone(&spec.var_set);
-    let _enabled = nixie_tla::EnabledScope::enter(Rc::new(move |a, env| {
-        let mut succ = Gen::new(Rc::clone(&vars));
-        let mut env = env.clone();
-        let mut found = false;
-        succ.enumerate(Mode::Action, a, &mut env, &mut |_, _| {
-            found = true;
-            false
-        })
-        .map_err(|s| format!("`ENABLED`: {}", s.0))?;
-        Ok(found)
-    }));
+    let _enabled = nixie_tla::EnabledScope::enter(search::enabled_oracle(spec));
     f()
 }
 
@@ -1271,7 +1382,7 @@ fn search_inner(
 
     // The states the cycle condition forced whole, by their row: kept across
     // the replays, each of which re-runs the search with them whole.
-    let mut forced: HashSet<Rc<[u32]>> = HashSet::default();
+    let mut forced: HashSet<Arc<[u32]>> = HashSet::default();
     let mut fallback = false;
     // A new state: interned, constrained, checked.
     let admit = |ex: &mut Explored,
@@ -1313,8 +1424,8 @@ fn search_inner(
                 opts.max_states
             ));
         }
-        ex.index.insert(Rc::clone(&row), i);
-        ex.rows.push(Rc::clone(&row));
+        ex.index.insert(Arc::clone(&row), i);
+        ex.rows.push(Arc::clone(&row));
         ex.parent.push(parent);
         ex.whole.push(false);
         if let Some(out) = ex.out.as_mut() {
@@ -1389,7 +1500,28 @@ fn search_inner(
     // ======== the initial states ========
     let inits = initial_states(spec, &mut succ)?;
 
-    // ======== the search, replayed until the cycle condition holds ========
+    // ======== the search ========
+    // Every state expanded whole: layer by layer, on `opts.workers` threads,
+    // each merged as the one-threaded search would have found it. The one
+    // exception: reduction was asked for and the solver's gate is in force
+    // – an invariant it proves may leave room for the reduction, and the
+    // search is then replayed with it, which the loop below does; and so
+    // does a table that is reducing from the start.
+    let mut times = crate::bmc::Times::start();
+    // Nor with `--dump`: the graph is written with the name of the action
+    // that took each step, which the loop reads as it generates the step
+    // and the threads keep no record of; the whole graph, on one thread.
+    if (built.is_none() || (!reducing && gate.is_none())) && opts.dump.is_none() {
+        let (ex, failed, facts) =
+            match search::run(spec, opts, stats, &inits, want_graph, &spec.setup, gate)? {
+                search::End::Done(x) => x,
+                search::End::Verdict(v) => return Ok(v),
+            };
+        times.lap("the explicit search");
+        return graph_phase(spec, &mut succ, ex, failed, want_graph, &mut times, facts);
+    }
+    let mut times = crate::bmc::Times::start();
+    // ======== the reduced search, replayed until the cycle condition holds ========
     // A state is expanded through an ample set on independence alone. When
     // the breadth-first search is done, the reduced graph is read: a cycle
     // of it holds a state expanded whole, or the states that close a cycle
@@ -1668,14 +1800,53 @@ fn search_inner(
             stats.replays
         ));
     }
-    // ======== the temporal properties, on the full graph ========
+    times.lap("the explicit search");
+    graph_phase(spec, &mut succ, ex, failed, want_graph, &mut times, None)
+}
+
+/// ======== the temporal properties, on the full graph ========
+///
+/// Every temporal property is decided on the graph the search recorded:
+/// the search alone settles those made of safety conjuncts alone, under no
+/// fairness; the rest is `--prove`'s search.
+fn graph_phase(
+    spec: &Spec<'_>,
+    succ: &mut Gen,
+    ex: Explored,
+    failed: Vec<bool>,
+    want_graph: bool,
+    times: &mut crate::bmc::Times,
+    facts: Option<Vec<Facts>>,
+) -> Result<Verdict, String> {
     let mut proved = Vec::new();
     if want_graph {
         // The search's record is not needed past this point: the graph is
         // its copy.
-        let graph = to_graph(ex, vars.clone());
+        let graph = to_graph(ex, spec.vars.clone());
+        times.lap("the graph, from the search's record");
         let consts: Constants = HashMap::default();
-        let facts = fairness_facts(spec, &graph, &mut succ)?;
+        // Read by the threads as they expanded the states; by a pass over
+        // the graph where they did not (the reduction), or could not.
+        let facts = match facts {
+            Some(f) => {
+                // `NIXIE_TLA_DEBUG_FACTS=1`: the pass's facts too, and a
+                // refusal where the two differ – that what the threads read
+                // is what the pass over the graph reads.
+                if std::env::var_os("NIXIE_TLA_DEBUG_FACTS").is_some() {
+                    let pass = fairness_facts(spec, &graph, succ)?;
+                    if pass != f {
+                        return Err(
+                            "the fairness facts the threads read differ from the pass's over the \
+                             graph"
+                                .to_string(),
+                        );
+                    }
+                }
+                f
+            }
+            None => fairness_facts(spec, &graph, succ)?,
+        };
+        times.lap("the graph's fairness facts");
         for ((name, whole), (sp, &fails)) in
             spec.properties.iter().zip(spec.split.iter().zip(&failed))
         {
@@ -1689,32 +1860,66 @@ fn search_inner(
                 proved.push(name.clone());
                 continue;
             };
-            let mut pstats = None;
-            let mut sstats = None;
-            let walked =
-                crate::bmc::prove::search(&graph, &facts, prop, &consts, &mut pstats, &mut sstats)
-                    .map_err(|e| match e {
-                        Stop::Unknown(w) => format!("`{name}`: {w}"),
-                        Stop::Setup(s) => format!("`{name}`: {s}"),
-                    })?;
-            let Some(walk) = walked else {
-                proved.push(name.clone());
-                continue;
-            };
-            let trace = crate::bmc::prove::explicit_trace(&graph, &walk, &consts);
-            verify_lasso(spec, prop, &trace, walk.cycle_at, &mut succ)
-                .map_err(|why| format!("`{name}`: a candidate lasso does not verify: {why}"))?;
-            return Ok(Verdict::Property {
-                name: name.clone(),
-                trace,
-                cycle_at: walk.cycle_at,
-            });
+            // A conjunction is violated where one of its conjuncts is, and
+            // is searched for one conjunct at a time: the product graph of
+            // a conjunct is the smaller for it, and a property of conjoined
+            // leads-to – `\A p \in S : [](F => <>G)`, its instances – is
+            // within reach where the product of all of them was not.
+            for part in conjuncts(prop) {
+                let mut pstats = None;
+                let mut sstats = None;
+                let walked = crate::bmc::prove::search(
+                    &graph,
+                    &facts,
+                    part,
+                    &consts,
+                    &mut pstats,
+                    &mut sstats,
+                )
+                .map_err(|e| match e {
+                    Stop::Unknown(w) => format!("`{name}`: {w}"),
+                    Stop::Setup(s) => format!("`{name}`: {s}"),
+                })?;
+                times.lap(&format!("the graph's search for `{name}`"));
+                if let Some(counted) = &sstats {
+                    eprintln!("[nixie-tla time] its search: {counted:?}");
+                }
+                let Some(walk) = walked else {
+                    continue;
+                };
+                let trace = crate::bmc::prove::explicit_trace(&graph, &walk, &consts);
+                verify_lasso(spec, part, &trace, walk.cycle_at, succ)
+                    .map_err(|why| format!("`{name}`: a candidate lasso does not verify: {why}"))?;
+                return Ok(Verdict::Property {
+                    name: name.clone(),
+                    trace,
+                    cycle_at: walk.cycle_at,
+                });
+            }
+            proved.push(name.clone());
         }
     }
     if !want_graph {
         proved = spec.properties.iter().map(|(n, _)| n.clone()).collect();
     }
     Ok(Verdict::NoError { proved })
+}
+
+/// The conjuncts of a property at its top level, each once, in order: a
+/// conjunction is violated where one of them is, and each is searched for
+/// alone ([`graph_phase`]).
+fn conjuncts(prop: &Temporal) -> Vec<&Temporal> {
+    let mut out: Vec<&Temporal> = Vec::new();
+    let mut stack = vec![prop];
+    while let Some(t) = stack.pop() {
+        if let Temporal::And(a, b) = t {
+            stack.push(b);
+            stack.push(a);
+        } else if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
 }
 
 /// A state's successors taken through an ample set: the actions whose
@@ -1981,13 +2186,13 @@ fn successors(
 ///
 /// A state an ample set expanded whose successors were all left out by a
 /// `CONSTRAINT` has no edges and closes nothing.
-fn cycle_closures(ex: &Explored) -> Vec<Rc<[u32]>> {
+fn cycle_closures(ex: &Explored) -> Vec<Arc<[u32]>> {
     let Some(out) = &ex.out else {
         return Vec::new();
     };
     // 0: unseen, 1: on the depth-first stack, 2: done.
     let mut color = vec![0u8; ex.rows.len()];
-    let mut shut: Vec<Rc<[u32]>> = Vec::new();
+    let mut shut: Vec<Arc<[u32]>> = Vec::new();
     let mut seen: HashSet<usize> = HashSet::default();
     for root in 0..ex.rows.len() {
         if color[root] != 0 {
@@ -2003,7 +2208,7 @@ fn cycle_closures(ex: &Explored) -> Vec<Rc<[u32]>> {
                     // A back edge, a self-loop included.
                     1 => {
                         if !ex.whole[u] && seen.insert(u) {
-                            shut.push(Rc::clone(&ex.rows[u]));
+                            shut.push(Arc::clone(&ex.rows[u]));
                         }
                     }
                     0 => {

@@ -66,18 +66,79 @@ rather than slipping through a catch-all.
    TLC's are, rather than inlined at every use. `ENABLED A` is likewise a kernel node,
    `Kera::Enabled`, for a consumer that answers it by enumerating `A`'s
    successors (`Lowerer::with_enabled`). The SMT encoder declines both by
-   name.
+   name. The call is kept through a module that extends the operator's own
+   as well: a definition of an extended module is lowered in that module's
+   scope (`Lowerer::lower_extended`), an instance with no substitution,
+   and there a recursive operator is called as at the root, its body
+   lowered once under the scope of the module that defines it. Under an
+   instance's substitution (`WITH`) it is inlined, as the body would have
+   to mean something else.
 5. A temporal property's structure (`Temporal`) is read as TLC reads it:
    `F ~> G` is `[](F => <>G)`, and a bounded quantifier around a temporal
    formula, over a set the constants decide, is the conjunction
    (disjunction) of its instances. A quantifier over a set that depends on
-   the state is refused by name.
+   the state is refused by name. A bounded quantifier, or a `LET`, around a
+   temporal formula is temporal by its body wherever it stands – as a
+   conjunct of the property as at its top – and is expanded there: read as
+   state-level, a conjunction holding one was lowered whole as a state
+   formula, and met the `<>`.
 6. A `SPECIFICATION` conjunct guarded by the configuration's constants –
    `Fair => WF_v(A)`, `IF Fair THEN … ELSE …` – is settled before it is
    classified (`safety_form_under`): the conjunct a true guard leaves, or
    nothing. Inside a quantified fairness clause a condition on the bound
    values (`IF p \in Leaders THEN WF_v(A(p)) ELSE WF_v(B(p))`) is decided
-   per instance; one that reads the state is refused.
+   per instance; one that reads the state is refused. A guard written as a
+   disjunction with a formula of the constants – `~On \/ (WF … /\ SF …)`,
+   `Flaky \/ WF_v(A)` – is the same clause (`c \/ F` is `~c => F`), its
+   condition decided per instance; a left side with a fairness operator in
+   it, or one that reads the state, is refused by name.
+7. A configuration's `CONSTANT name <- with` replaces a definition
+   wherever it is read, as TLC's does: at the root, and in the table of
+   the module that defines the name as the root resolves it, so that the
+   model's own `Next` calls the replacement (`Lowerer::replace_definition`).
+   A model's checks are written that way – `<Model>Checks.tla` extends the
+   model and a `.mutant.cfg` puts a rule written wrongly in place of the
+   rule – and a rebinding of the root's name space alone had the model
+   checking itself unmutated. The inlining depth limit is 1,024 and the
+   step budget a million (`lower.rs`): the guards against a definition
+   that inlines itself, which reach both in a fraction of a second, and
+   room for a model's definitions, which nest past a hundred and lower
+   past a hundred thousand steps.
+8. A name in the kernel (`Name`) is an index into the process's table of
+   names, with the hash of its text: equal names are one entry, a clone
+   copies the index, and a lookup hashes by the hash taken once at
+   interning. A counted pointer cost an atomic change of a cache line
+   every thread of a search held, once per clone, and the search clones a
+   name with every assignment; at eight threads a third of the search's
+   cycles were spent counting names and values. The table is kept in chunks
+   set once and never moved, so reading a name's text takes no lock and
+   writes nothing. A string literal is interned when it is lowered
+   (`Kera::Str`), not each time it is evaluated. A value's identity for a
+   memo key (`Ident`) is its name's index for a string and its allocation
+   for a set, a tuple, a record or a function.
+9. A term read again and again from one state has its heavy subterms that
+   read the current state alone memoised, wherever they stand
+   (`memo::plan_state`), each keyed by the identities of the values of the
+   names it reads. A fairness step is read on every edge out of a state and
+   in the probe of its enabledness, and its LET-bound sums and
+   comprehensions are a function of the state alone. A recursive call is
+   among them, keyed by the names its arguments show **and** those its
+   definition's body reads beyond its parameters, transitively through the
+   operators it calls – to a fixed point, two operators being able to call
+   one another. Inside loops alone (`memo::plan`) a call is left alone, as
+   before. Nothing is memoised under a `'` or `ENABLED`, nor the set
+   operand of a membership test.
+10. A record that an `EXCEPT` changes while another holder keeps it is
+    overlaid, not copied (`value::Fields`): the base shared, the fields
+    changed since kept apart from it, flattened when they grow to the
+    base's size or two overlays deep; a record of three fields or fewer is
+    copied at once. One reference count, where a copy paid one per field,
+    each a change to a cache line every thread of a search holds – the
+    fields of a state's record being what all of its successors share.
+    Read, ordered, compared and hashed as its fields, whichever its shape:
+    an overlay equals the flat record it stands for, and hashes as it does.
+    A function (`value::Pairs`) is still copied: its keys compare by value,
+    and reading through its changes cost more than the copies saved.
 
 ## 4. Bounded model checking
 
@@ -235,7 +296,12 @@ rather than slipping through a catch-all.
     successors as TLC computes them – an action read left to right over a
     partial successor, `x' = e` and `x' \in S` assigning, `\/`, `\E` and
     an `IF` on what is not yet assigned branching, a formula with no `'` a
-    short-circuit guard – and each state is checked against the invariants,
+    short-circuit guard. The leading conjuncts of a `\E`'s body that read
+    none of the quantifiers it sits under are the quantifier's own guards,
+    decided once rather than once per member – on a cell of 539,453 states
+    with `\E` over a product of three sets, 70 % of the search's
+    instructions; an empty domain decides nothing – and each state is
+    checked against the invariants,
     each step against the action invariants, a state with no successor is a
     deadlock when deadlocks are checked; `CONSTRAINT` and
     `ACTION_CONSTRAINT` bound the model. A guard that reads a successor
@@ -246,9 +312,21 @@ rather than slipping through a catch-all.
     as the path to the failure followed by stuttering; one that fails under
     fairness is decided with the rest of its property, since the failing
     step may lie on no fair behaviour. The rest is decided on the full
-    state graph by the search of (11), its fairness facts exact – `ENABLED`
-    by enumerating the step's successors – and a lasso it finds is verified
-    on its own before it is reported. The states are kept collapsed (each
+    state graph by the search of (11), its fairness facts exact – a step
+    enabled in a state by enumerating its successors from the state, taken
+    on an edge when the edge's target is one of them, and on an edge past
+    the enumeration (a step with more successors than its state has edges)
+    by evaluating the step on it, as every edge was before – and a lasso
+    it finds is verified on its own before it is reported. A property that
+    is a conjunction is searched for one conjunct at a time: a conjunction
+    is violated where one of its conjuncts is, and the product graph of a
+    conjunct is the smaller for it – a property of conjoined leads-to, each
+    instance two temporal nodes, is within the ten the search is built for
+    where their product was not. The step of a
+    fairness clause with a tuple subscript is read as `~(v' = v)`, one
+    guard: a disjunction of the components' changes is a branch to the
+    enumeration, and the same successor came out once per component
+    changed. The states are kept collapsed (each
     variable's distinct values once, a state the row of their indices),
     and the index from states to their rows is exact: no fingerprint. The outcome `NoError` is a proof for the
     configuration: the reachable states were exhausted. It rests on the
@@ -371,6 +449,45 @@ rather than slipping through a catch-all.
     verdict, a budget, the last state – pays nothing. An invariant proved
     only with the others as hypotheses is said to be. The proof rests on
     the bounded checker's encoder, as its own unbounded results do.
+18. **The threads of the search** (`--workers=N`, with `--engine=explicit`):
+    a layer of the breadth-first search – the states at one depth – is a
+    frontier of states expanded independently of one another, so it is
+    given to N threads, the calling thread among them, and **merged** once
+    they are all done; a layer of fewer than 32 states is the calling
+    thread's own, a wake-up costing more than its expansion. Each thread
+    lowers the specification for itself (its terms carry memo tables),
+    keeps its own enumerator and evaluators, and reads the search's tables
+    without a lock, nothing writing them meanwhile: a successor whose row
+    the index holds is known at once, and any other is a candidate, its
+    values in the thread's own tables until the merge. The merge takes the
+    candidates in order of frontier position, then successor position –
+    the order the one-threaded search would have reached them in – and
+    gives each its index, its parent and its place in the next frontier as
+    that search would have. The states found, the depth, the states
+    generated, the edges and the trace a violation prints SHALL therefore be
+    those of the one-threaded search on every N, and the invariants'
+    evaluations and hits are counted as that search counted them. A
+    violation or an error found in a layer is the least by that order: a
+    thread that finds one publishes its state's position, the states before
+    it are still expanded in full and the ones after it are left. The
+    fairness facts the graph's search reads (14) are read by the threads as
+    they expand the states – assumed and enabled per state, taken per edge,
+    and nothing on a stuttering step, a clause's step being `<A>_v`; a fact
+    that cannot be read is reported once the search is complete, as a pass
+    over the graph would have reported it. The reduction (15) runs on one
+    thread whatever N is. The default is one thread.
+    `NIXIE_TLA_DEBUG_FACTS=1` reads the facts by a pass over the finished
+    graph as well and refuses (`Unknown`) where the two differ.
+19. **The memo of the properties' step conjuncts**: an `[A]_v` conjunct of
+    a temporal property is read on every step as the search goes (14), and
+    its truth on a step depends on the two states' values of the variables
+    it reads alone; it SHALL be evaluated once per distinct pair of the
+    projections of a layer's steps onto them and kept from that evaluation
+    otherwise: the states of a layer share their values, and most steps
+    settle as one before them. A conjunct whose read set the analysis
+    cannot name, or that is every variable, is evaluated on every step.
+    The table is the layer's own and the thread's own, and nothing of it
+    is reported: which thread sees which step is not a thing a run says.
 
 ## 5. The encoding
 

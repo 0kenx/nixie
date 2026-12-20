@@ -160,6 +160,13 @@ fn decompose<'a>(clause: &FairnessClause<'a>) -> Result<Vec<Raw<'a>>, String> {
                 c.push((lhs, true));
                 stack.push((home, rhs, binders, c));
             }
+            // `c \/ F` is `~c => F`: fairness behind a constant, written
+            // as a disjunction (`~On \/ (WF … /\ SF …)`).
+            ExprKind::Infix { op, lhs, rhs, .. } if op == "\\/" => {
+                let mut c = conditions;
+                c.push((lhs, false));
+                stack.push((home, rhs, binders, c));
+            }
             ExprKind::Quant {
                 kind: QuantKind::Forall,
                 bounds,
@@ -503,7 +510,7 @@ pub(crate) fn value_literal(
     let out = match (v, &kind) {
         (Value::Bool(b), _) => Kera::Bool(*b).rc(),
         (Value::Int(i), _) => Kera::Int(i.to_string()).rc(),
-        (Value::Str(s), SortKind::String) => Kera::Str(s.to_string()).rc(),
+        (Value::Str(s), SortKind::String) => Kera::Str(s.clone()).rc(),
         // A value of an uninterpreted sort is its name, as it was when the
         // specification declared it.
         (Value::Str(name), SortKind::Uninterpreted(_)) => {

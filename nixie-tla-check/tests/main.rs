@@ -90,6 +90,8 @@ mod structs;
 mod stuttering;
 #[path = "temporal_props.rs"]
 mod temporal_props;
+#[path = "threads.rs"]
+mod threads;
 #[path = "tlc_operators.rs"]
 mod tlc_operators;
 #[path = "trace_invariants.rs"]

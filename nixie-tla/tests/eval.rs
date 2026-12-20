@@ -1279,3 +1279,52 @@ fn a_kept_let_binding_is_lazy_and_scoped() {
     let out = Evaluator::new().eval(&k).map(|v| v.to_string());
     assert_eq!(out.as_deref(), Ok("TRUE"));
 }
+
+/// A record another holder keeps, so that an `EXCEPT` on it finds it shared.
+fn shared(pairs: &[(&str, i128)]) -> (Evaluator, nixie_tla::Env, Value) {
+    let flat = record(pairs);
+    let mut env: nixie_tla::Env = Default::default();
+    env.insert(nixie_tla::Name::from("s"), flat.clone());
+    (Evaluator::new(), env, flat)
+}
+
+fn record(pairs: &[(&str, i128)]) -> Value {
+    let mut fields = nixie_tla::Fields::new();
+    for (k, v) in pairs {
+        fields.insert(nixie_tla::Name::from(*k), Value::Int(*v));
+    }
+    Value::record(fields)
+}
+
+/// An `EXCEPT` on a record the environment shares is kept as an overlay of
+/// it; what the evaluator returns is the record it stands for – equal to
+/// the copy, by every reading: value, hash, order, print, entries.
+#[test]
+fn an_except_on_a_shared_record_evaluates_as_the_record_it_stands_for() {
+    use std::collections::HashSet;
+    let term = lower_action("A == [s EXCEPT !.a = 10, !.b = 20]");
+    let (mut ev, mut env, flat) = shared(&[("a", 1), ("b", 2), ("c", 3), ("d", 4)]);
+    let vars: std::rc::Rc<nixie_tla::Set<nixie_tla::Name>> = std::rc::Rc::default();
+    let r = ev.eval_in(&term, &mut env, None, &vars).expect("evaluates");
+    let copy = record(&[("a", 10), ("b", 20), ("c", 3), ("d", 4)]);
+    assert_eq!(r, copy);
+    assert_eq!(r.to_string(), copy.to_string());
+    assert_eq!(format!("{r:?}"), format!("{copy:?}"));
+    assert_eq!(r.cmp(&copy), std::cmp::Ordering::Equal);
+    let set: HashSet<Value> = [copy.clone()].into_iter().collect();
+    assert!(set.contains(&r), "hashed as the copy is");
+    assert_eq!(Value::function_entries(&r), Value::function_entries(&copy));
+    assert_ne!(r, flat);
+    // The field the `EXCEPT` reads is the new one, and the others the base's.
+    let Value::Record(fields) = &r else {
+        panic!("a record")
+    };
+    assert_eq!(
+        fields.get(&nixie_tla::Name::from("b")),
+        Some(&Value::Int(20))
+    );
+    assert_eq!(
+        fields.get(&nixie_tla::Name::from("d")),
+        Some(&Value::Int(4))
+    );
+}

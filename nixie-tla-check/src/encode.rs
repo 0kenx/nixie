@@ -930,7 +930,7 @@ impl Encoder {
     /// dynamic field access, and picking one would be a guess.
     fn field_name(&self, index: &KeraRef) -> Option<String> {
         match index.as_ref() {
-            Kera::Str(name) => Some(crate::sorts::record_field(name)),
+            Kera::Str(name) => Some(crate::sorts::record_field(name.as_str())),
             // Anything else is tried as a tuple index, which is an integer –
             // and one that need not be written as a literal, since a `.cfg`
             // substitution leaves arithmetic behind. A term that is not a
@@ -2515,7 +2515,7 @@ impl Encoder {
             // A TLA+ string is an atom: it is only ever compared for equality
             // and never taken apart. `StringLit` gives that exactly, and the
             // string theory is already in Nelson-Oppen.
-            Kera::Str(text) => scalar(tm.mk_string_lit(text)),
+            Kera::Str(text) => scalar(tm.mk_string_lit(text.as_str())),
             // A standard infinite set reaching here is being used as a
             // *value* rather than in a membership test – `s = Nat`, say. It
             // has no finite representation, and making it an opaque set

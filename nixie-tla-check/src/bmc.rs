@@ -148,26 +148,85 @@ pub enum Outcome {
     AssumptionsUnsatisfiable,
 }
 
-/// `NIXIE_TLA_TIMES=1`: the wall-clock time of each phase of a check, on
-/// stderr – which phase a slow check spends its time in, which is what
-/// issue #45 asked of a depth-0 check. Wall-clock, so it moves with the
-/// machine's load: a pointer for a profile, never a measurement.
-struct Times(Option<nixie_time::Instant>);
+/// `NIXIE_TLA_TIMES=1`: the time of each phase of a check, on stderr –
+/// which phase a slow check spends its time in, which is what issue #45
+/// asked of a depth-0 check.
+///
+/// The CPU time of the process comes first, every thread's counted, so a
+/// phase run on eight threads reads as up to eight times its wall time –
+/// and as the same on a loaded machine as on an idle one. The wall time
+/// follows, and moves with the machine's load: a pointer for a profile.
+/// Then the memory the process holds at the lap, which says which phase
+/// holds it. Where the process's CPU time or memory cannot be read (not
+/// Linux), the wall time stands alone.
+pub(crate) struct Times(Option<Clocks>);
+
+/// A reading of the clocks and the memory.
+struct Clocks {
+    cpu: Option<std::time::Duration>,
+    wall: nixie_time::Instant,
+}
+
+/// The CPU time the process has used, every thread's, and the memory it
+/// holds: Linux's `/proc`, where a tick is a hundredth of a second and the
+/// resident size is in kilobytes; `None` elsewhere.
+#[allow(clippy::type_complexity)]
+#[allow(clippy::needless_return)] // the Linux block is a statement, the other the tail
+fn process_clocks() -> Option<(std::time::Duration, u64)> {
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+        // The second field, the command's name, may hold spaces and
+        // parentheses: everything after its closing one is whitespace-
+        // separated, the third field first.
+        let rest = &stat[stat.rfind(')')? + 2..];
+        let mut fields = rest.split_whitespace().skip(11);
+        let user: u64 = fields.next()?.parse().ok()?;
+        let system: u64 = fields.next()?.parse().ok()?;
+        // The resident size, in kilobytes, from the status file.
+        let resident = std::fs::read_to_string("/proc/self/status")
+            .ok()?
+            .lines()
+            .find_map(|l| l.strip_prefix("VmRSS:"))
+            .and_then(|r| r.split_whitespace().next())
+            .and_then(|kb| kb.parse().ok());
+        return resident.map(|kb| (std::time::Duration::from_millis((user + system) * 10), kb));
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
 
 impl Times {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         Self(
             std::env::var_os("NIXIE_TLA_TIMES")
                 .is_some()
-                .then(nixie_time::Instant::now),
+                .then(|| Clocks {
+                    cpu: process_clocks().map(|c| c.0),
+                    wall: nixie_time::Instant::now(),
+                }),
         )
     }
 
-    /// Print the time since the last lap, and restart the clock.
-    fn lap(&mut self, what: &str) {
-        if let Some(t) = self.0 {
-            eprintln!("[nixie-tla time] {what}: {:?}", t.elapsed());
-            self.0 = Some(nixie_time::Instant::now());
+    /// Print the time since the last lap, and the memory held; restart the
+    /// clocks.
+    pub(crate) fn lap(&mut self, what: &str) {
+        if let Some(t) = &mut self.0 {
+            let now = process_clocks();
+            let taken = match (t.cpu, now.as_ref().map(|c| c.0)) {
+                (Some(a), Some(b)) => format!("{} cpu, ", b.saturating_sub(a).as_secs_f32()),
+                _ => String::new(),
+            };
+            let held = match now {
+                Some((_, kb)) if kb >= 1024 => format!(", {} MB held", kb / 1024),
+                _ => String::new(),
+            };
+            eprintln!(
+                "[nixie-tla time] {what}: {taken}{:?}{held}",
+                t.wall.elapsed()
+            );
+            t.cpu = now.map(|c| c.0);
+            t.wall = nixie_time::Instant::now();
         }
     }
 }
@@ -5510,8 +5569,10 @@ pub(crate) fn config_value_to_kera(v: &ConfigValue) -> Option<KeraRef> {
     Some(match v {
         ConfigValue::Int(digits) => Rc::new(Kera::Int(digits.clone())),
         ConfigValue::Bool(b) => Rc::new(Kera::Bool(*b)),
-        ConfigValue::Str(text) => Rc::new(Kera::Str(text.clone())),
-        ConfigValue::ModelValue(name) => Rc::new(Kera::Str(format!("{MODEL_VALUE_PREFIX}{name}"))),
+        ConfigValue::Str(text) => Rc::new(Kera::Str(Name::from(text))),
+        ConfigValue::ModelValue(name) => {
+            Rc::new(Kera::Str(format!("{MODEL_VALUE_PREFIX}{name}").into()))
+        }
         ConfigValue::Set(items) => {
             let mut out = Vec::with_capacity(items.len());
             for i in items {

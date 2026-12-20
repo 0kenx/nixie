@@ -29,9 +29,9 @@
 //! [`EvalErrorKind::DepthLimit`], never a crash.
 
 use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp};
-use crate::value::Value;
+use crate::value::{Fields, Value};
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// The hasher of the evaluator's maps and sets: foldhash, with a fixed
 /// seed. SipHash was a sixth of an explicit-state run; Fx, cheaper still,
@@ -642,7 +642,7 @@ impl Evaluator {
     fn go_inner(&mut self, term: &KeraRef, env: &mut Env) -> Result<Value> {
         match term.as_ref() {
             Kera::Bool(b) => Ok(Value::Bool(*b)),
-            Kera::Str(s) => Ok(Value::str(s.as_str())),
+            Kera::Str(s) => Ok(Value::Str(s.clone())),
             Kera::Int(d) => d
                 .parse::<i128>()
                 .map(Value::Int)
@@ -1160,7 +1160,7 @@ impl Evaluator {
                 let items: Vec<Value> = match over {
                     FoldOver::Set => self.set_of(collection, env)?.iter().cloned().collect(),
                     FoldOver::SeqLeft => match self.go(collection, env)? {
-                        Value::Tuple(items) => Rc::unwrap_or_clone(items),
+                        Value::Tuple(items) => Arc::unwrap_or_clone(items),
                         other => {
                             return Err(EvalErrorKind::Type {
                                 expected: "a sequence".into(),
@@ -1433,7 +1433,7 @@ impl Evaluator {
                 Ok(match v {
                     Value::Fun(m) => Value::set(m.keys().cloned()),
                     Value::Tuple(xs) => Value::set((1..=xs.len() as i128).map(Value::Int)),
-                    Value::Record(fs) => Value::set(fs.keys().map(|k| Value::str(k.as_str()))),
+                    Value::Record(fs) => Value::set(fs.keys().map(|k| Value::Str(k.clone()))),
                     other => {
                         return Err(EvalErrorKind::Type {
                             expected: "a function".into(),
@@ -1445,7 +1445,7 @@ impl Evaluator {
             Kera::Domain(f) => match self.go(f, env)? {
                 Value::Fun(m) => Ok(Value::set(m.keys().cloned())),
                 Value::Tuple(xs) => Ok(Value::set((1..=xs.len() as i128).map(Value::Int))),
-                Value::Record(fs) => Ok(Value::set(fs.keys().map(|k| Value::str(k.as_str())))),
+                Value::Record(fs) => Ok(Value::set(fs.keys().map(|k| Value::Str(k.clone())))),
                 other => Err(EvalErrorKind::Type {
                     expected: "a function".into(),
                     found: other.kind().into(),
@@ -1620,7 +1620,11 @@ impl Evaluator {
         }
     }
 
-    fn set_of(&mut self, t: &KeraRef, env: &mut Env) -> Result<Rc<crate::value::Members>> {
+    fn set_of(
+        &mut self,
+        t: &KeraRef,
+        env: &mut Env,
+    ) -> Result<std::sync::Arc<crate::value::Members>> {
         match self.go(t, env)? {
             Value::Set(s) => Ok(s),
             other => Err(EvalErrorKind::Type {
@@ -2009,7 +2013,7 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
                         .collect()),
                     Value::Record(fs) => Ok(fs
                         .iter()
-                        .map(|(k, v)| (Value::str(k.as_str()), v.clone()))
+                        .map(|(k, v)| (Value::Str(k.clone()), v.clone()))
                         .collect()),
                     other => Err(EvalErrorKind::Type {
                         expected: "a function".into(),
@@ -2182,7 +2186,7 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
             if !m.contains_key(&at) {
                 return Err(EvalErrorKind::OutOfDomain(format!("{at}")));
             }
-            Rc::make_mut(&mut m).insert(at, to);
+            Arc::make_mut(&mut m).insert(at, to);
             Ok(Value::Fun(m))
         }
         Value::Tuple(mut xs) => {
@@ -2196,7 +2200,7 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
                 .ok()
                 .filter(|i| *i >= 1 && *i <= xs.len())
                 .ok_or_else(|| EvalErrorKind::OutOfDomain(format!("{i}")))?;
-            Rc::make_mut(&mut xs)[idx - 1] = to;
+            Arc::make_mut(&mut xs)[idx - 1] = to;
             Ok(Value::Tuple(xs))
         }
         Value::Record(mut fs) => {
@@ -2209,8 +2213,15 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
             if !fs.contains_key(&k) {
                 return Err(EvalErrorKind::OutOfDomain(k.to_string()));
             }
-            Rc::make_mut(&mut fs).insert(k, to);
-            Ok(Value::Record(fs))
+            // Unique, the record is changed in place; shared, it is kept
+            // and the one change laid over it (`Fields::over`).
+            match Arc::get_mut(&mut fs) {
+                Some(fields) => {
+                    fields.insert(k, to);
+                    Ok(Value::Record(fs))
+                }
+                None => Ok(Value::Record(Arc::new(Fields::over(&fs, k, to)))),
+            }
         }
         other => Err(EvalErrorKind::Type {
             expected: "a function".into(),

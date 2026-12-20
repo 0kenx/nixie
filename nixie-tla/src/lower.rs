@@ -48,7 +48,17 @@ mod temporal;
 pub use actions::{ActionMark, ActionMarks, Inlined as ActionInlined};
 
 /// Default maximum inlining depth.
-pub const DEFAULT_MAX_INLINE_DEPTH: usize = 64;
+///
+/// The nesting of inlined definitions along one path, and the guard against
+/// one that inlines forever. A thousand and twenty-four, not sixty-four: a
+/// model's definitions nest a hundred deep along a path from `Next` to a
+/// string, unremarkably, and read through a module that extends the model
+/// – every `<Model>Checks.tla` – each use is expanded again, where the
+/// root's own path has the earlier lowering of a definition to hand. What
+/// the guard is for still ends promptly: a definition that inlines itself
+/// reaches a thousand levels in a fraction of a second, and the step
+/// budget is behind it.
+pub const DEFAULT_MAX_INLINE_DEPTH: usize = 1024;
 /// Default budget, in steps of the lowering walk.
 ///
 /// Bounds total work rather than nesting: inlining splices a body in at every
@@ -62,7 +72,13 @@ pub const DEFAULT_MAX_INLINE_DEPTH: usize = 64;
 /// definitions) still exhaust the budget. Hash-consing the kernel would close
 /// it properly; until then the budget keeps the failure to a prompt
 /// diagnostic instead of an apparent hang.
-pub const DEFAULT_STEP_BUDGET: usize = 100_000;
+///
+/// A million, not a hundred thousand: a model's `Next` is a product of a
+/// score of actions over a set of tasks, and lowered past the smaller
+/// budget. The failure stays prompt – a million steps of the walk are a
+/// fraction of a second – where the blow-up is exponential and would exhaust
+/// any budget.
+pub const DEFAULT_STEP_BUDGET: usize = 1_000_000;
 
 /// The built-in operator symbol a name denotes, if it is one that can be
 /// passed as an operator argument. The AC, unambiguously-binary set –
@@ -161,6 +177,14 @@ struct InstanceCtx<'a> {
     /// The operator substitutions of this instance, by the declared name
     /// they replace (see [`SubstSource::Op`]).
     ops: HashMap<String, Def<'a>>,
+    /// Whether the module is read in its own scope: an instance with no
+    /// substitution and no parameters, declared by the module itself
+    /// ([`Lowerer::lower_extended`]) – how a definition of a module the
+    /// root extends is lowered. Under such a context a recursive operator
+    /// is called rather than inlined, as it is at the root: its body, lowered
+    /// once under the module's own context, means at this use what it means
+    /// there, which is not so under a substitution.
+    identity: bool,
 }
 
 /// What an installed lexical environment put aside until its body is lowered.
@@ -1586,6 +1610,10 @@ pub struct Lowerer<'a> {
     /// `LET`-scoped instance's implicit substitutions resolve against when
     /// no instance context is open.
     lower_module: Option<&'a Module>,
+    /// The root module, whose scope a configuration's `name <- with` is
+    /// read in: the definition the name stands for there is the one
+    /// replaced, in the module that defines it ([`Self::replace_definition`]).
+    root: Option<&'a Module>,
     fresh: usize,
     inline_depth: usize,
     max_inline_depth: usize,
@@ -1839,6 +1867,8 @@ pub(crate) enum Frame<'a> {
         /// What to mark the member's lowered body as, for the action names
         /// ([`Lowerer::with_action_names`]).
         action: Option<ActionInlined<'a>>,
+        /// The module read in its own scope ([`InstanceCtx::identity`]).
+        identity: bool,
     },
     /// Leave an instance.
     PopInstanceCtx,
@@ -1878,6 +1908,7 @@ impl<'a> Lowerer<'a> {
             missing_instances: Vec::new(),
             builtin_with: Vec::new(),
             lower_module: None,
+            root: None,
             recursive_names: std::collections::HashSet::new(),
             fresh: 0,
             inline_depth: 0,
@@ -1979,11 +2010,63 @@ impl<'a> Lowerer<'a> {
                     closed: true,
                 },
             );
-            let stack: Vec<Frame<'a>> = vec![
-                Frame::PopScope,
-                Frame::Expand(def.body),
-                Frame::PushScope { scope, env: None },
-            ];
+            // The body is lowered in the scope of the module that defines the
+            // operator: the root's own, or – for one a module the root
+            // extends – under that module's context, as its other
+            // definitions are lowered (`lower_extended`), so a name in it
+            // means there what it means in the module.
+            let home = self.root.and_then(|root| {
+                if self
+                    .module_defs
+                    .get(&root.name.name)
+                    .is_some_and(|own| own.contains_key(&name))
+                {
+                    Some(root)
+                } else {
+                    self.extends_definer(root, &name)
+                }
+            });
+            let under_home = match home {
+                Some(home) if self.root.is_some_and(|r| !std::ptr::eq(r, home)) => Some(home),
+                _ => None,
+            };
+            let stack: Vec<Frame<'a>> = match under_home {
+                None => vec![
+                    Frame::PopScope,
+                    Frame::Expand(def.body),
+                    Frame::PushScope { scope, env: None },
+                ],
+                Some(home) => {
+                    let inst = Instantiation {
+                        module: home,
+                        source: Some(home),
+                        with: Vec::new(),
+                        params: Vec::new(),
+                        builtin: false,
+                    };
+                    let mut stack = vec![
+                        Frame::PopInstanceCtx,
+                        Frame::PopScope,
+                        Frame::Expand(def.body),
+                        Frame::PushScope { scope, env: None },
+                    ];
+                    let (names, ops, sources) =
+                        self.instance_substitutions(&inst, def.body.span)?;
+                    // No member to name: a recursive definition's body is no
+                    // step of `Next`.
+                    self.push_instance_context(
+                        &inst,
+                        names,
+                        ops,
+                        sources,
+                        Vec::new(),
+                        Member::Inline,
+                        &[],
+                        &mut stack,
+                    )?;
+                    stack
+                }
+            };
             let body = self.run_frames(stack, def.body.span)?;
             self.rec_defs.insert(
                 name.clone(),
@@ -2300,7 +2383,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::SetEnum(_) => Kera::SetEnum(kids).rc(),
             ExprKind::Tuple(_) => Kera::Tuple(kids).rc(),
             ExprKind::Field { field, .. } => {
-                Kera::FunApp(take(0)?, Kera::Str(field.name.clone()).rc()).rc()
+                Kera::FunApp(take(0)?, Kera::Str(Name::from(&field.name)).rc()).rc()
             }
             ExprKind::FnApply { .. } => {
                 let f = take(0)?;

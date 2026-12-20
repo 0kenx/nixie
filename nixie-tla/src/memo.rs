@@ -48,11 +48,13 @@ pub enum Ident {
     Bool(bool),
     /// An integer, by itself.
     Int(i128),
-    /// The address of a shared value: a string, a set, a tuple, a record,
-    /// a function.
+    /// A string, by its interned name's index: one no other name takes
+    /// while the process runs.
+    Name(u32),
+    /// The address of a shared value: a set, a tuple, a record, a
+    /// function.
     At(usize),
 }
-
 impl Ident {
     /// The identity of `v`; `None` for a value with no identity to key by
     /// (a variant, which is not shared).
@@ -61,11 +63,11 @@ impl Ident {
         Some(match v {
             Value::Bool(b) => Self::Bool(*b),
             Value::Int(i) => Self::Int(*i),
-            Value::Str(n) => Self::At(n.addr()),
-            Value::Set(s) => Self::At(Rc::as_ptr(s).cast::<u8>() as usize),
-            Value::Tuple(t) => Self::At(Rc::as_ptr(t).cast::<u8>() as usize),
-            Value::Record(r) => Self::At(Rc::as_ptr(r).cast::<u8>() as usize),
-            Value::Fun(f) => Self::At(Rc::as_ptr(f).cast::<u8>() as usize),
+            Value::Str(n) => Self::Name(n.index()),
+            Value::Set(s) => Self::At(std::sync::Arc::as_ptr(s).cast::<u8>() as usize),
+            Value::Tuple(t) => Self::At(std::sync::Arc::as_ptr(t).cast::<u8>() as usize),
+            Value::Record(r) => Self::At(std::sync::Arc::as_ptr(r).cast::<u8>() as usize),
+            Value::Fun(f) => Self::At(std::sync::Arc::as_ptr(f).cast::<u8>() as usize),
             Value::Variant(..) => return None,
         })
     }
@@ -145,7 +147,7 @@ pub fn plan(term: &KeraRef) -> KeraRef {
 /// ([`crate::Folder::rewritten`]).
 #[must_use]
 pub fn plan_mapped(term: &KeraRef) -> (KeraRef, Rewrites) {
-    let facts = facts(term);
+    let facts = facts(term, None);
     let mut marked: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     // Each loop: the subterms of its body that do not read its variables.
     let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
@@ -177,6 +179,93 @@ impl Rewrites {
     #[must_use]
     pub fn get(&self, at: *const Kera) -> Option<KeraRef> {
         self.0.get(&at).cloned()
+    }
+}
+
+/// `term` with its heavy subterms that read the current state alone wrapped
+/// in [`Kera::Memo`], wherever they stand – not only inside a loop.
+///
+/// For a term read again and again from one state: a fairness step, read
+/// on every edge out of the state and in the probe of its enabledness.
+/// Its LET-bound sums and comprehensions are a function of the state
+/// alone, and are evaluated once per distinct state, not once per edge.
+///
+/// A recursive call is read here where [`plan`] leaves it: a call's node
+/// has as its free names those its arguments show **and** those its
+/// definition's body reads beyond its parameters – `Sum(f, S) == LET
+/// RECURSIVE Add(_) Add(T) == … f[x] … IN Add(S)` reads `f` – so the
+/// key holds every name the value depends on. `recursive` are the
+/// definitions in scope; a call of one that is not there stays untaken.
+///
+/// Nothing is wrapped under a `'` or `ENABLED`, nor the set operand of a
+/// membership test, for the reasons [`plan`] gives.
+#[must_use]
+pub fn plan_state(term: &KeraRef, recursive: &Map<String, crate::kera::RecDef>) -> KeraRef {
+    let reads = reads_of(recursive);
+    let facts = facts(term, Some(&reads));
+    let mut marked: crate::eval::Set<*const Kera> = crate::eval::Set::default();
+    // Every node that can be memoised, the outermost first: what is marked
+    // is not descended into.
+    let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
+    let mut stack = vec![term];
+    while let Some(t) = stack.pop() {
+        if !seen.insert(Rc::as_ptr(t)) {
+            continue;
+        }
+        let Some(f) = facts.get(&Rc::as_ptr(t)) else {
+            continue;
+        };
+        if f.heavy
+            && !f.impure
+            && !f.free.is_empty()
+            && f.free.len() <= MAX_INPUTS
+            && !structural(t)
+            && !matches!(t.as_ref(), Kera::In(..))
+        {
+            marked.insert(Rc::as_ptr(t));
+            continue;
+        }
+        if let Kera::In(x, _) = t.as_ref() {
+            stack.push(x);
+            continue;
+        }
+        stack.extend(t.children());
+    }
+    if marked.is_empty() {
+        return Rc::clone(term);
+    }
+    wrap(term, &facts, &marked).0
+}
+
+/// Per recursive operator: the names its body reads that its parameters do
+/// not bind, and those of every operator it calls – to a fixed point, as
+/// two operators may call one another.
+fn reads_of(recursive: &Map<String, crate::kera::RecDef>) -> Map<String, Rc<[Name]>> {
+    let mut reads: Map<String, Rc<[Name]>> = recursive
+        .keys()
+        .map(|k| (k.clone(), Rc::<[Name]>::from(vec![])))
+        .collect();
+    loop {
+        let mut changed = false;
+        for (name, def) in recursive {
+            let facts = facts(&def.body, Some(&reads));
+            let mut extra: Vec<Name> = facts
+                .get(&Rc::as_ptr(&def.body))
+                .map(|f| f.free.to_vec())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|n| !def.params.contains(n))
+                .collect();
+            extra.sort();
+            extra.dedup();
+            if reads.get(name).is_none_or(|old| old[..] != extra[..]) {
+                reads.insert(name.clone(), Rc::from(extra));
+                changed = true;
+            }
+        }
+        if !changed {
+            return reads;
+        }
     }
 }
 
@@ -264,7 +353,11 @@ fn structural(t: &KeraRef) -> bool {
 }
 
 /// Free names, purity and weight of every node, bottom-up.
-fn facts(term: &KeraRef) -> Map<*const Kera, Facts> {
+///
+/// With `reads`, a recursive call is pure and reads what its definition's
+/// body reads beyond its parameters; without it, a call is impure: its
+/// reads are not known here, and nothing containing it is memoised.
+fn facts(term: &KeraRef, reads: Option<&Map<String, Rc<[Name]>>>) -> Map<*const Kera, Facts> {
     let mut out: Map<*const Kera, Facts> = Map::default();
     let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
     while let Some((t, expanded)) = stack.pop() {
@@ -282,10 +375,12 @@ fn facts(term: &KeraRef) -> Map<*const Kera, Facts> {
             Kera::Var(n) => vec![n.clone()],
             _ => Vec::new(),
         };
-        let mut impure = matches!(
-            t.as_ref(),
-            Kera::Prime(_) | Kera::Enabled(_) | Kera::RecCall { .. }
-        );
+        let call_reads = match t.as_ref() {
+            Kera::RecCall { name, .. } => reads.and_then(|r| r.get(name.as_str())),
+            _ => None,
+        };
+        let mut impure = matches!(t.as_ref(), Kera::Prime(_) | Kera::Enabled(_))
+            || matches!(t.as_ref(), Kera::RecCall { .. }) && call_reads.is_none();
         let mut heavy = matches!(
             t.as_ref(),
             Kera::Except { .. }
@@ -305,6 +400,7 @@ fn facts(term: &KeraRef) -> Map<*const Kera, Facts> {
                 | Kera::Domain(_)
                 | Kera::Fold { .. }
                 | Kera::Let { .. }
+                | Kera::RecCall { .. }
                 | Kera::Opaque(..)
         );
         for c in kids {
@@ -313,6 +409,9 @@ fn facts(term: &KeraRef) -> Map<*const Kera, Facts> {
                 impure |= f.impure;
                 heavy |= f.heavy;
             }
+        }
+        if let Some(extra) = call_reads {
+            free.extend(extra.iter().cloned());
         }
         let bound = t.binders();
         free.retain(|n| !bound.contains(&n));
@@ -390,4 +489,165 @@ fn wrap(
         .map_or_else(|| Rc::clone(term), |(_, n)| Rc::clone(n));
     let rewrites = Rewrites(done.into_iter().map(|(at, (_, new))| (at, new)).collect());
     (root, rewrites)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{plan, plan_state};
+    use crate::eval::{Env, Evaluator, Map, RecursiveScope};
+    use crate::kera::{ArithOp, Kera, KeraRef, Name, RecDef};
+    use crate::value::Value;
+    use std::rc::Rc;
+
+    fn var(n: &str) -> KeraRef {
+        Kera::Var(Name::from(n)).rc()
+    }
+
+    fn int(n: i64) -> KeraRef {
+        Kera::Int(n.to_string()).rc()
+    }
+
+    fn def(name: &str, params: &[&str], body: KeraRef) -> (String, RecDef) {
+        (
+            name.to_string(),
+            RecDef {
+                name: Name::from(name),
+                params: params.iter().map(|p| Name::from(*p)).collect(),
+                body,
+                closed: false,
+            },
+        )
+    }
+
+    /// `Twice(T) == IF T = 0 THEN 0 ELSE x + Twice(T - 1)`, with `x` read
+    /// from the scope around the recursive `LET` (so not `closed`), and
+    /// its call `Twice(2)`.
+    fn sum() -> (KeraRef, Map<String, RecDef>) {
+        let d = def(
+            "Twice",
+            &["T"],
+            Kera::Ite(
+                Kera::Eq(var("T"), int(0)).rc(),
+                int(0),
+                Kera::Arith(
+                    ArithOp::Add,
+                    var("x"),
+                    Kera::RecCall {
+                        name: Name::from("Twice"),
+                        args: vec![Kera::Arith(ArithOp::Sub, var("T"), int(1)).rc()],
+                    }
+                    .rc(),
+                )
+                .rc(),
+            )
+            .rc(),
+        );
+        let term = Kera::RecCall {
+            name: Name::from("Twice"),
+            args: vec![int(2)],
+        }
+        .rc();
+        (term, [d].into_iter().collect())
+    }
+
+    /// The call `Twice(t)` in a state where `x` is `x` and `t` is `t`.
+    fn eval(term: &KeraRef, recursive: Map<String, RecDef>, x: i64, t: i64) -> i128 {
+        let _scope = RecursiveScope::enter(Rc::new(recursive));
+        let mut env: Env = [
+            (Name::from("x"), Value::Int(i128::from(x))),
+            (Name::from("t"), Value::Int(i128::from(t))),
+        ]
+        .into_iter()
+        .collect();
+        let vars = Rc::new([Name::from("x"), Name::from("t")].into_iter().collect());
+        match Evaluator::new().eval_in(term, &mut env, None, &vars) {
+            Ok(Value::Int(i)) => i,
+            other => panic!("an integer, not {other:?}"),
+        }
+    }
+
+    /// What a term was planned into: `None` where no memo was placed, else
+    /// the names its key is built from.
+    fn keyed(planned: &KeraRef) -> Option<Vec<String>> {
+        match planned.as_ref() {
+            Kera::Memo { vars, .. } => {
+                assert!(
+                    matches!(planned.as_ref(), Kera::Memo { body, .. } if matches!(body.as_ref(), Kera::RecCall { .. })),
+                    "the call itself"
+                );
+                Some(vars.iter().map(|n| n.to_string()).collect())
+            }
+            _ => None,
+        }
+    }
+
+    /// A call whose body reads a name its argument does not show is
+    /// memoised by [`plan_state`] with that name in its key, and by [`plan`]
+    /// not at all.
+    #[test]
+    fn a_recursive_call_is_keyed_by_what_its_body_reads_beyond_its_arguments() {
+        let (term, recursive) = sum();
+        assert_eq!(keyed(&plan(&term)), None, "`plan` leaves a call alone");
+        assert_eq!(
+            keyed(&plan_state(&term, &recursive)),
+            Some(vec!["x".into()])
+        );
+    }
+
+    /// And the key is what the value depends on: another `x` is another
+    /// value, the same `x` the one kept – with an argument of its own, as
+    /// without one.
+    #[test]
+    fn the_memoised_call_reads_the_name_only_its_body_reads() {
+        let (call, recursive) = sum();
+        let planned = plan_state(&call, &recursive);
+        assert_eq!(eval(&planned, recursive.clone(), 5, 0), 10);
+        assert_eq!(eval(&planned, recursive.clone(), 7, 0), 14);
+        assert_eq!(eval(&planned, recursive.clone(), 5, 0), 10);
+        let arg = Kera::RecCall {
+            name: Name::from("Twice"),
+            args: vec![var("t")],
+        }
+        .rc();
+        let planned = plan_state(&arg, &recursive);
+        assert_eq!(keyed(&planned), Some(vec!["t".into(), "x".into()]));
+        assert_eq!(eval(&planned, recursive.clone(), 5, 3), 15);
+        assert_eq!(eval(&planned, recursive.clone(), 7, 3), 21);
+    }
+
+    /// Three operators in a chain of calls, the last reading `q`: what it
+    /// reads is what the first reads. A single pass over the table answers
+    /// right only if it happens to visit them last first; over six triples
+    /// of names it does not.
+    #[test]
+    fn a_chain_of_recursive_calls_reads_what_its_last_reads() {
+        for n in 0..6 {
+            let (a, b, c) = (format!("A{n}"), format!("B{n}"), format!("C{n}"));
+            let call = |name: &str| {
+                Kera::RecCall {
+                    name: Name::from(name),
+                    args: vec![],
+                }
+                .rc()
+            };
+            let recursive: Map<String, RecDef> = [
+                def(&a, &[], call(&b)),
+                def(&b, &[], call(&c)),
+                def(&c, &[], var("q")),
+            ]
+            .into_iter()
+            .collect();
+            let term = Kera::RecCall {
+                name: Name::from(&a),
+                args: vec![var("b")],
+            }
+            .rc();
+            let keys = keyed(&plan_state(&term, &recursive)).expect("memoised");
+            assert_eq!(
+                keys,
+                vec!["b".to_string(), "q".to_string()],
+                "{a} -> {b} -> {c}"
+            );
+        }
+    }
 }

@@ -147,9 +147,9 @@ pub(crate) struct Collapsed {
     /// The variables, in row order.
     pub(crate) vars: Vec<nixie_tla::Name>,
     /// Per variable: its distinct values.
-    pub(crate) tables: Vec<Vec<Rc<Value>>>,
+    pub(crate) tables: Vec<Vec<Arc<Value>>>,
     /// Per state: the index of each variable's value in its table.
-    pub(crate) rows: Vec<Rc<[u32]>>,
+    pub(crate) rows: Vec<Arc<[u32]>>,
 }
 
 impl Default for States {
@@ -362,6 +362,7 @@ impl Graph {
 }
 
 /// The fairness facts of the graph, per instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Facts {
     pub(crate) kind: Kind,
     /// Per state: whether the instance is assumed there (its guards).
@@ -1602,21 +1603,23 @@ fn reachable(graph: &Graph, prod: &Product) -> HashMap<(usize, u32), Option<(usi
 /// under the edges valid at the constant bits `bits`: iterative Tarjan.
 fn components(graph: &Graph, prod: &Product, allowed: &[bool], bits: u32) -> Vec<Vec<usize>> {
     let n = graph.states.len();
-    let adj: Vec<Vec<usize>> = (0..n)
-        .map(|s| {
-            if !allowed[s] {
-                return Vec::new();
+    // The allowed states' valid edges as an array of offsets and one of
+    // their targets: two allocations where a list per state was n of them,
+    // and the graph is walked once per restriction and per mask.
+    let mut offsets: Vec<usize> = Vec::with_capacity(n + 1);
+    let mut targets: Vec<u32> = Vec::with_capacity(graph.edges.len());
+    offsets.push(0);
+    for s in 0..n {
+        if allowed[s] {
+            for &e in &graph.out[s] {
+                let to = graph.edges[e].1;
+                if allowed[to] && prod.fwd[e][bits as usize].prev == bits {
+                    targets.push(to as u32);
+                }
             }
-            graph.out[s]
-                .iter()
-                .filter(|&&e| {
-                    let to = graph.edges[e].1;
-                    allowed[to] && prod.fwd[e][bits as usize].prev == bits
-                })
-                .map(|&e| graph.edges[e].1)
-                .collect()
-        })
-        .collect();
+        }
+        offsets.push(targets.len());
+    }
     #[derive(Clone, Copy)]
     struct Frame {
         v: usize,
@@ -1632,7 +1635,10 @@ fn components(graph: &Graph, prod: &Product, allowed: &[bool], bits: u32) -> Vec
         if !allowed[start] || index[start] != usize::MAX {
             continue;
         }
-        let mut call: Vec<Frame> = vec![Frame { v: start, child: 0 }];
+        let mut call: Vec<Frame> = vec![Frame {
+            v: start,
+            child: offsets[start],
+        }];
         index[start] = next_index;
         low[start] = next_index;
         next_index += 1;
@@ -1641,8 +1647,8 @@ fn components(graph: &Graph, prod: &Product, allowed: &[bool], bits: u32) -> Vec
         while !call.is_empty() {
             let top = call.len() - 1;
             let v = call[top].v;
-            if call[top].child < adj[v].len() {
-                let w = adj[v][call[top].child];
+            if call[top].child < offsets[v + 1] {
+                let w = targets[call[top].child] as usize;
                 call[top].child += 1;
                 if index[w] == usize::MAX {
                     index[w] = next_index;
@@ -1650,7 +1656,10 @@ fn components(graph: &Graph, prod: &Product, allowed: &[bool], bits: u32) -> Vec
                     next_index += 1;
                     stack.push(w);
                     on_stack[w] = true;
-                    call.push(Frame { v: w, child: 0 });
+                    call.push(Frame {
+                        v: w,
+                        child: offsets[w],
+                    });
                 } else if on_stack[w] {
                     low[v] = low[v].min(index[w]);
                 }
@@ -1665,6 +1674,101 @@ fn components(graph: &Graph, prod: &Product, allowed: &[bool], bits: u32) -> Vec
                     while let Some(w) = stack.pop() {
                         on_stack[w] = false;
                         comp.push(w);
+                        if w == v {
+                            break;
+                        }
+                    }
+                    comp.sort_unstable();
+                    out.push(comp);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The strongly connected components of `states` – sorted, distinct – under
+/// the edges valid at `bits` that lead into `states`: the same walk as
+/// [`components`], over local indices, so that the work is the states' and
+/// their edges'. A component pruned and split is far smaller than the graph
+/// it came from, and the splitting is repeated.
+fn components_of(
+    graph: &Graph,
+    prod: &Product,
+    states: &[usize],
+    bits: u32,
+    scratch: &mut Scratch,
+) -> Vec<Vec<usize>> {
+    scratch.mark(states);
+    let k = states.len();
+    let mut offsets: Vec<usize> = Vec::with_capacity(k + 1);
+    let mut targets: Vec<u32> = Vec::new();
+    offsets.push(0);
+    for &s in states {
+        for &e in &graph.out[s] {
+            if let Some(at) = scratch
+                .position(graph.edges[e].1)
+                .filter(|_| prod.fwd[e][bits as usize].prev == bits)
+            {
+                targets.push(at);
+            }
+        }
+        offsets.push(targets.len());
+    }
+    #[derive(Clone, Copy)]
+    struct Frame {
+        v: usize,
+        child: usize,
+    }
+    let mut index = vec![usize::MAX; k];
+    let mut low = vec![0usize; k];
+    let mut on_stack = vec![false; k];
+    let mut stack: Vec<usize> = Vec::new();
+    let mut next_index = 0usize;
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    for start in 0..k {
+        if index[start] != usize::MAX {
+            continue;
+        }
+        let mut call: Vec<Frame> = vec![Frame {
+            v: start,
+            child: offsets[start],
+        }];
+        index[start] = next_index;
+        low[start] = next_index;
+        next_index += 1;
+        stack.push(start);
+        on_stack[start] = true;
+        while !call.is_empty() {
+            let top = call.len() - 1;
+            let v = call[top].v;
+            if call[top].child < offsets[v + 1] {
+                let w = targets[call[top].child] as usize;
+                call[top].child += 1;
+                if index[w] == usize::MAX {
+                    index[w] = next_index;
+                    low[w] = next_index;
+                    next_index += 1;
+                    stack.push(w);
+                    on_stack[w] = true;
+                    call.push(Frame {
+                        v: w,
+                        child: offsets[w],
+                    });
+                } else if on_stack[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+            } else {
+                call.pop();
+                if let Some(parent) = call.last() {
+                    let pv = parent.v;
+                    low[pv] = low[pv].min(low[v]);
+                }
+                if low[v] == index[v] {
+                    let mut comp: Vec<usize> = Vec::new();
+                    while let Some(w) = stack.pop() {
+                        on_stack[w] = false;
+                        comp.push(states[w]);
                         if w == v {
                             break;
                         }
@@ -1702,17 +1806,52 @@ pub struct SearchStats {
 }
 
 /// The component's edges, valid at `bits`, both ends inside.
-fn inside_edges(graph: &Graph, prod: &Product, comp: &[usize], bits: u32) -> Vec<usize> {
-    let n = graph.states.len();
-    let mut in_comp = vec![false; n];
-    for &s in comp {
-        in_comp[s] = true;
+/// Membership and local index by a stamp: a cell per state of the graph,
+/// set for one component at a time. Neither is cleared per component: the
+/// components are many, and most of them small beside the graph.
+struct Scratch {
+    stamp: Vec<u32>,
+    index: Vec<u32>,
+    now: u32,
+}
+
+impl Scratch {
+    fn new(n: usize) -> Self {
+        Self {
+            stamp: vec![0; n],
+            index: vec![0; n],
+            now: 0,
+        }
     }
+
+    /// `comp`'s states are the members, each at its position in it.
+    fn mark(&mut self, comp: &[usize]) {
+        self.now += 1;
+        for (at, &s) in comp.iter().enumerate() {
+            self.stamp[s] = self.now;
+            self.index[s] = at as u32;
+        }
+    }
+
+    /// The position of `s` in the marked component, if it is one.
+    fn position(&self, s: usize) -> Option<u32> {
+        (self.stamp[s] == self.now).then_some(self.index[s])
+    }
+}
+
+fn inside_edges(
+    graph: &Graph,
+    prod: &Product,
+    comp: &[usize],
+    bits: u32,
+    scratch: &mut Scratch,
+) -> Vec<usize> {
+    scratch.mark(comp);
     comp.iter()
         .flat_map(|&s| graph.out[s].iter().copied())
         .filter(|&e| {
             let (_, t) = graph.edges[e];
-            in_comp[t] && prod.fwd[e][bits as usize].prev == bits
+            scratch.position(t).is_some() && prod.fwd[e][bits as usize].prev == bits
         })
         .collect()
 }
@@ -1735,36 +1874,47 @@ fn fair_components(
 ) -> Vec<Vec<usize>> {
     let n = graph.states.len();
     stats.scc_runs += 1;
+    let mut scratch = Scratch::new(n);
     let mut work: Vec<Vec<usize>> = components(graph, prod, &vec![true; n], bits);
     let mut out = Vec::new();
     while let Some(comp) = work.pop() {
-        let inside = inside_edges(graph, prod, &comp, bits);
+        let inside = inside_edges(graph, prod, &comp, bits, &mut scratch);
         if inside.is_empty() {
             continue;
         }
         // The instances assumed anywhere in the component: the guards are
         // constant-level in a legal specification (a fairness quantifier's
         // domain is), so one state decides whether the instance is assumed.
-        let mut remove = vec![false; n];
+        // The marks are the component's own, by position: a mark per state
+        // of the graph, and a split of what remains over the whole graph,
+        // made every round the graph's size – and the rounds are the
+        // component's states, one removal at a time.
+        let mut remove = vec![false; comp.len()];
         for &i in strong {
             let f = &facts[i];
             if comp.iter().any(|&s| f.assumed[s]) && !inside.iter().any(|&e| f.taken[e]) {
-                for &s in &comp {
+                for (at, &s) in comp.iter().enumerate() {
                     if f.assumed[s] && f.enabled[s] {
-                        remove[s] = true;
+                        remove[at] = true;
                     }
                 }
             }
         }
-        let removed = comp.iter().filter(|&&s| remove[s]).count();
+        let removed = remove.iter().filter(|&&r| r).count();
         stats.vertices_removed += removed as u64;
         if removed == 0 {
             out.push(comp);
             continue;
         }
-        let allowed: Vec<bool> = (0..n).map(|s| comp.contains(&s) && !remove[s]).collect();
+        // Sorted, as the component is.
+        let rest: Vec<usize> = comp
+            .iter()
+            .zip(&remove)
+            .filter(|(_, r)| !**r)
+            .map(|(&s, _)| s)
+            .collect();
         stats.scc_runs += 1;
-        work.extend(components(graph, prod, &allowed, bits));
+        work.extend(components_of(graph, prod, &rest, bits, &mut scratch));
     }
     out
 }
@@ -1882,14 +2032,21 @@ pub(crate) fn search(
     let walked = if strong.len() > 16 {
         pruned_search(graph, facts, &strong, &prod, &tp, &reach, nb, &mut counted)?
     } else {
-        // The pruning's verdict per assignment, first.
+        // The pruning's verdict per assignment, first. An assignment no
+        // initial position can reach is entered from nowhere: no lasso is
+        // at it, and its pruning is not run.
+        let entered = entered(&reach, nb);
         let mut viable = vec![false; nb as usize];
+        let mut scratch = Scratch::new(graph.states.len());
         for bits in 0..nb {
+            if !entered[bits as usize] {
+                continue;
+            }
             viable[bits as usize] =
                 fair_components(graph, &prod, facts, &strong, bits, &mut counted)
                     .iter()
                     .any(|comp| {
-                        let inside = inside_edges(graph, &prod, comp, bits);
+                        let inside = inside_edges(graph, &prod, comp, bits, &mut scratch);
                         let Some(w) = entry(comp, &reach, &|_| 0, bits) else {
                             return false;
                         };
@@ -1917,6 +2074,52 @@ pub(crate) fn search(
     Ok(walked)
 }
 
+/// How far an initial violating position is from `key` along the
+/// reachability tree, memoised: a component's entry is picked by it for
+/// every assignment and every mask, and a walk of the chain per state was
+/// the component's size times the graph's depth, again and again.
+fn prefix_len_of(
+    reach: &HashMap<(usize, u32), Option<(usize, u32)>>,
+) -> impl Fn((usize, u32)) -> usize + use<'_> {
+    let memo: std::cell::RefCell<HashMap<(usize, u32), usize>> =
+        std::cell::RefCell::new(HashMap::new());
+    move |key| {
+        if let Some(&len) = memo.borrow().get(&key) {
+            return len;
+        }
+        // Up the chain to a position whose length is known, or the root;
+        // then down it, one more each.
+        let mut path = vec![key];
+        let mut at = key;
+        let mut known: Option<usize> = None;
+        while let Some(Some(parent)) = reach.get(&at) {
+            if let Some(&len) = memo.borrow().get(parent) {
+                // `at` is the parent's child: one further than the parent.
+                known = Some(len + 1);
+                break;
+            }
+            path.push(*parent);
+            at = *parent;
+        }
+        let mut len = known.unwrap_or(0);
+        for position in path.into_iter().rev() {
+            memo.borrow_mut().insert(position, len);
+            len += 1;
+        }
+        len - 1
+    }
+}
+
+/// The temporal assignments a position is reachable at: a lasso is entered
+/// at one of them, and no other carries one.
+fn entered(reach: &HashMap<(usize, u32), Option<(usize, u32)>>, nb: u32) -> Vec<bool> {
+    let mut entered = vec![false; nb as usize];
+    for (_, bits) in reach.keys() {
+        entered[*bits as usize] = true;
+    }
+    entered
+}
+
 /// The pruning alone, for a specification with more strong-fairness
 /// instances than the restriction search enumerates: every pruned
 /// component meeting the obligations, its strong instances with a taken
@@ -1931,19 +2134,16 @@ fn pruned_search(
     nb: u32,
     stats: &mut SearchStats,
 ) -> Res<Option<Walk>> {
-    let prefix_len = |key: (usize, u32)| -> usize {
-        let mut len = 0usize;
-        let mut cur = key;
-        while let Some(Some(p)) = reach.get(&cur) {
-            cur = *p;
-            len += 1;
-        }
-        len
-    };
+    let prefix_len = prefix_len_of(reach);
+    let entered = entered(reach, nb);
+    let mut scratch = Scratch::new(graph.states.len());
     let mut best: Option<(usize, usize, Walk)> = None;
     for bits in 0..nb {
+        if !entered[bits as usize] {
+            continue;
+        }
         for comp in fair_components(graph, prod, facts, strong, bits, stats) {
-            let inside = inside_edges(graph, prod, &comp, bits);
+            let inside = inside_edges(graph, prod, &comp, bits, &mut scratch);
             let Some(w) = entry(&comp, reach, &prefix_len, bits) else {
                 continue;
             };
@@ -1988,15 +2188,8 @@ fn restriction_search(
     viable: &[bool],
     stats: &mut SearchStats,
 ) -> Res<Option<Walk>> {
-    let prefix_len = |key: (usize, u32)| -> usize {
-        let mut len = 0usize;
-        let mut cur = key;
-        while let Some(Some(p)) = reach.get(&cur) {
-            cur = *p;
-            len += 1;
-        }
-        len
-    };
+    let prefix_len = prefix_len_of(reach);
+    let mut scratch = Scratch::new(n);
     let mut best: Option<(usize, usize, Walk)> = None;
     for bits in 0..nb {
         if !viable[bits as usize] {
@@ -2031,7 +2224,7 @@ fn restriction_search(
             stats.scc_runs += 1;
             for comp in components(graph, prod, &allowed, bits) {
                 // The component's edges, valid at `bits`, both ends inside.
-                let inside = inside_edges(graph, prod, &comp, bits);
+                let inside = inside_edges(graph, prod, &comp, bits, &mut scratch);
                 // A single state is a cycle only by a self-loop.
                 if inside.is_empty() {
                     continue;
