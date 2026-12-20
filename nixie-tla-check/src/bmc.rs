@@ -156,20 +156,23 @@ pub enum Outcome {
 /// phase run on eight threads reads as up to eight times its wall time –
 /// and as the same on a loaded machine as on an idle one. The wall time
 /// follows, and moves with the machine's load: a pointer for a profile.
-/// Where the process's CPU time cannot be read (not Linux), the wall time
-/// stands for both.
+/// Then the memory the process holds at the lap, which says which phase
+/// holds it. Where the process's CPU time or memory cannot be read (not
+/// Linux), the wall time stands alone.
 pub(crate) struct Times(Option<Clocks>);
 
-/// A reading of both clocks.
+/// A reading of the clocks and the memory.
 struct Clocks {
     cpu: Option<std::time::Duration>,
     wall: nixie_time::Instant,
 }
 
-/// The CPU time the process has used, every thread's. Linux's `/proc`,
-/// where a tick is a hundredth of a second; `None` elsewhere.
+/// The CPU time the process has used, every thread's, and the memory it
+/// holds: Linux's `/proc`, where a tick is a hundredth of a second and the
+/// resident size is in kilobytes; `None` elsewhere.
+#[allow(clippy::type_complexity)]
 #[allow(clippy::needless_return)] // the Linux block is a statement, the other the tail
-fn process_cpu() -> Option<std::time::Duration> {
+fn process_clocks() -> Option<(std::time::Duration, u64)> {
     #[cfg(target_os = "linux")]
     {
         let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
@@ -180,7 +183,14 @@ fn process_cpu() -> Option<std::time::Duration> {
         let mut fields = rest.split_whitespace().skip(11);
         let user: u64 = fields.next()?.parse().ok()?;
         let system: u64 = fields.next()?.parse().ok()?;
-        return Some(std::time::Duration::from_millis((user + system) * 10));
+        // The resident size, in kilobytes, from the status file.
+        let resident = std::fs::read_to_string("/proc/self/status")
+            .ok()?
+            .lines()
+            .find_map(|l| l.strip_prefix("VmRSS:"))
+            .and_then(|r| r.split_whitespace().next())
+            .and_then(|kb| kb.parse().ok());
+        return resident.map(|kb| (std::time::Duration::from_millis((user + system) * 10), kb));
     }
     #[cfg(not(target_os = "linux"))]
     None
@@ -192,22 +202,30 @@ impl Times {
             std::env::var_os("NIXIE_TLA_TIMES")
                 .is_some()
                 .then(|| Clocks {
-                    cpu: process_cpu(),
+                    cpu: process_clocks().map(|c| c.0),
                     wall: nixie_time::Instant::now(),
                 }),
         )
     }
 
-    /// Print the time since the last lap, and restart the clocks.
+    /// Print the time since the last lap, and the memory held; restart the
+    /// clocks.
     pub(crate) fn lap(&mut self, what: &str) {
         if let Some(t) = &mut self.0 {
-            let cpu = process_cpu();
-            let taken = match (t.cpu, cpu) {
+            let now = process_clocks();
+            let taken = match (t.cpu, now.as_ref().map(|c| c.0)) {
                 (Some(a), Some(b)) => format!("{} cpu, ", b.saturating_sub(a).as_secs_f32()),
                 _ => String::new(),
             };
-            eprintln!("[nixie-tla time] {what}: {taken}{:?}", t.wall.elapsed());
-            t.cpu = cpu;
+            let held = match now {
+                Some((_, kb)) if kb >= 1024 => format!(", {} MB held", kb / 1024),
+                _ => String::new(),
+            };
+            eprintln!(
+                "[nixie-tla time] {what}: {taken}{:?}{held}",
+                t.wall.elapsed()
+            );
+            t.cpu = now.map(|c| c.0);
             t.wall = nixie_time::Instant::now();
         }
     }
