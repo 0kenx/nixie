@@ -67,7 +67,11 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 Frame::PopScope => self.leave_scoped(),
-                Frame::BindExceptAt { path_len, before } => {
+                Frame::BindExceptAt {
+                    path_len,
+                    before,
+                    acc,
+                } => {
                     // `@` in the k-th update of `[f EXCEPT !p1 = v1, !p2 = v2]`
                     // denotes the **partially updated** function applied at
                     // this update's path – not the original `f`, and certainly
@@ -79,6 +83,12 @@ impl<'a> Lowerer<'a> {
                     // an abbreviation for nested single updates and `@` in
                     // `[g EXCEPT ![c] = e]` denotes `g[c]`.
                     //
+                    // With the bindings kept, the partially updated function is
+                    // the name `acc`, which the `LET`s the `EXCEPT` is built as
+                    // bind (`build_except_lets`); otherwise it is rebuilt here
+                    // by replaying the earlier updates, exactly as
+                    // `build_except` will.
+                    //
                     // The old code took the function to be a fixed
                     // `path_len + 1` below the top of the value stack. That
                     // holds only for the *first* update; by the second, the
@@ -87,41 +97,52 @@ impl<'a> Lowerer<'a> {
                     // a wrong value rather than a refusal – it typed as a
                     // record where a model value belonged, which is how it
                     // was found.
-                    let n = values.len();
-                    let skipped: usize = before.iter().map(|p| p + 1).sum();
-                    let base_at = n
-                        .checked_sub(path_len)
-                        .and_then(|i| i.checked_sub(skipped))
-                        .and_then(|i| i.checked_sub(1));
-                    let Some(base_at) = base_at else {
+                    let mut at = match &acc {
+                        Some(name) => Kera::Var(name.clone()).rc(),
+                        None => {
+                            let n = values.len();
+                            let skipped: usize = before.iter().map(|p| p + 1).sum();
+                            let base_at = n
+                                .checked_sub(path_len)
+                                .and_then(|i| i.checked_sub(skipped))
+                                .and_then(|i| i.checked_sub(1));
+                            let Some(base_at) = base_at else {
+                                return Err(LowerError::unsupported(
+                                    "an `EXCEPT` update",
+                                    "internal: the function being updated was not on the stack",
+                                    root_span,
+                                ));
+                            };
+                            let Some(mut acc) = values.get(base_at).cloned() else {
+                                return Err(LowerError::unsupported(
+                                    "an `EXCEPT` update",
+                                    "internal: the function being updated was not on the stack",
+                                    root_span,
+                                ));
+                            };
+                            let mut c = base_at + 1;
+                            for pl in &before {
+                                let Some(path) = values.get(c..c + pl).map(<[KeraRef]>::to_vec)
+                                else {
+                                    break;
+                                };
+                                let Some(value) = values.get(c + pl).cloned() else {
+                                    break;
+                                };
+                                acc = nest_except(acc, &path, value, root_span)?;
+                                c += pl + 1;
+                            }
+                            acc
+                        }
+                    };
+                    // This update's indices are the top of the stack.
+                    let Some(cursor) = values.len().checked_sub(path_len) else {
                         return Err(LowerError::unsupported(
                             "an `EXCEPT` update",
-                            "internal: the function being updated was not on the stack",
+                            "internal: missing index expressions",
                             root_span,
                         ));
                     };
-                    let Some(mut acc) = values.get(base_at).cloned() else {
-                        return Err(LowerError::unsupported(
-                            "an `EXCEPT` update",
-                            "internal: the function being updated was not on the stack",
-                            root_span,
-                        ));
-                    };
-                    // Replay the earlier updates, exactly as `build_except`
-                    // will, so `@` sees what they wrote.
-                    let mut cursor = base_at + 1;
-                    for pl in &before {
-                        let Some(path) = values.get(cursor..cursor + pl).map(<[KeraRef]>::to_vec)
-                        else {
-                            break;
-                        };
-                        let Some(value) = values.get(cursor + pl).cloned() else {
-                            break;
-                        };
-                        acc = nest_except(acc, &path, value, root_span)?;
-                        cursor += pl + 1;
-                    }
-                    let mut at = acc;
                     for k in 0..path_len {
                         let Some(idx) = values.get(cursor + k) else {
                             break;
@@ -133,6 +154,19 @@ impl<'a> Lowerer<'a> {
                     // Closed by `Frame::PopScope`, so opened like the others
                     // (see `BindMappedFold`).
                     self.enter_scoped(&None, scope);
+                }
+                Frame::BuildExceptLets {
+                    updates,
+                    accs,
+                    span,
+                } => {
+                    let n: usize = 1 + updates.iter().map(|u| 1 + u.path.len()).sum::<usize>();
+                    let at = values.len().checked_sub(n).ok_or_else(|| {
+                        LowerError::unsupported("an `EXCEPT`", "internal: missing its parts", span)
+                    })?;
+                    let kids: Vec<KeraRef> = values.split_off(at);
+                    let built = build_except_lets(updates, &kids, &accs, span)?;
+                    values.push(built);
                 }
                 Frame::CacheStore(name) => {
                     if let Some(v) = values.last() {
@@ -171,6 +205,10 @@ impl<'a> Lowerer<'a> {
                         ));
                     }
                     let mut scope = HashMap::new();
+                    // The arguments bound by name ([`Lowerer::with_let_bindings`]):
+                    // their names and terms, the last parameter's first, as
+                    // they come off the stack.
+                    let mut bound: Vec<(Name, KeraRef)> = Vec::new();
                     for (p, arity) in params.iter().rev() {
                         if *arity > 0 {
                             // Bound by `expand` as an operator, not a value.
@@ -186,7 +224,25 @@ impl<'a> Lowerer<'a> {
                                 span,
                             ));
                         };
-                        scope.insert(p.clone(), Binding::Value(v));
+                        // An argument the body reads, whose evaluation
+                        // allocates, branches or iterates, is bound as a
+                        // `LET` the body forces on its first read, not spliced
+                        // in at every read of the parameter – unless it is a
+                        // formula that mentions `'`, an action the successor
+                        // enumeration must walk by its shape (`is_a_value`).
+                        // One the body never reads is not bound: the binding
+                        // would never be forced, and costs its entry.
+                        if self.let_bindings
+                            && !is_a_read(&v)
+                            && reads_of(body, p) > 0
+                            && (is_a_value(&v) || !mentions_prime(&v))
+                        {
+                            let fresh = self.fresh_name(p);
+                            scope.insert(p.clone(), Binding::Bound(fresh.clone()));
+                            bound.push((fresh, v));
+                        } else {
+                            scope.insert(p.clone(), Binding::Value(v));
+                        }
                     }
                     if let Some(extra) = self.pending_ops.remove(&span.start.offset) {
                         for (k, v) in extra {
@@ -209,6 +265,11 @@ impl<'a> Lowerer<'a> {
                     } else {
                         None
                     });
+                    // After the mark and the share cache, which read the
+                    // body's root as it stands.
+                    if !bound.is_empty() {
+                        stack.push(Frame::WrapLets { bound });
+                    }
                     if let Some(key) = cache_as {
                         stack.push(Frame::CacheStore(key));
                     }
@@ -223,6 +284,20 @@ impl<'a> Lowerer<'a> {
                     {
                         self.mark_inlined(root, inlined);
                     }
+                }
+                Frame::WrapLets { bound } => {
+                    let body = values.pop().ok_or_else(|| {
+                        LowerError::unsupported(
+                            "an operator's body",
+                            "internal: missing the body",
+                            root_span,
+                        )
+                    })?;
+                    // Outermost the first parameter's, as the parameters go.
+                    let wrapped = bound.into_iter().fold(body, |body, (var, value)| {
+                        Kera::Let { var, value, body }.rc()
+                    });
+                    values.push(wrapped);
                 }
                 Frame::PushLiteral(v) => values.push(v),
                 Frame::BuildTuple(n) => {
@@ -2372,7 +2447,26 @@ impl<'a> Lowerer<'a> {
         // expression followed by the replacement value. `@` is bound
         // around each value by a `BindExceptAt` frame.
         let nchildren: usize = 1 + updates.iter().map(|u| 1 + u.path.len()).sum::<usize>();
-        stack.push(Frame::Build(e, nchildren));
+        // With the bindings kept, an `EXCEPT` whose updates read `@` is built
+        // with its accumulators bound (`build_except_lets`): the nested form
+        // would evaluate the updates before an `@` again at each read of it.
+        // Without one, or without the bindings (the encoder declines a
+        // `LET`), the nested form.
+        let accs: Option<Vec<Name>> =
+            (self.let_bindings && updates.iter().any(|u| mentions_at(&u.value))).then(|| {
+                updates
+                    .iter()
+                    .map(|_| self.fresh_name("acc"))
+                    .collect::<Vec<Name>>()
+            });
+        match &accs {
+            Some(accs) => stack.push(Frame::BuildExceptLets {
+                updates,
+                accs: accs.clone(),
+                span: e.span,
+            }),
+            None => stack.push(Frame::Build(e, nchildren)),
+        }
         // Each update needs to know the shape of the ones before it,
         // both to find the function on the shared value stack and to
         // rebuild what `@` refers to. Collected forwards, then used as
@@ -2385,6 +2479,7 @@ impl<'a> Lowerer<'a> {
             stack.push(Frame::BindExceptAt {
                 path_len,
                 before: path_lens.get(..k).unwrap_or(&[]).to_vec(),
+                acc: accs.as_ref().map(|a| a[k].clone()),
             });
             for sel in u.path.iter().rev() {
                 match sel {

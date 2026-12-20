@@ -17,7 +17,12 @@
 //! its parameters bound to the already-lowered arguments, rather than by
 //! building a term and substituting afterwards. That keeps one mechanism
 //! instead of two, and it is what makes `LET` free: a `LET` definition is just
-//! a binding in scope.
+//! a binding in scope. For an evaluating consumer (`with_let_bindings`) an
+//! argument the body reads, whose evaluation allocates, branches or iterates
+//! and that is not an action, is bound to a name the body reads, as a `LET`
+//! definition is, and evaluated once (`Frame::WrapLets`); a read, or
+//! arithmetic over reads, is bound to itself, a read of it being a read
+//! either way (`is_a_read`, `is_a_value`).
 //!
 //! Every binder is renamed to a unique name on the way down (`x` becomes
 //! `x#3`), which removes variable capture as a concern entirely – an inlined
@@ -1666,6 +1671,28 @@ pub(crate) enum Frame<'a> {
         /// left its own indices and value there – and it rebuilds the
         /// partially-updated function that `@` actually refers to.
         before: Vec<usize>,
+        /// With the bindings kept ([`Lowerer::with_let_bindings`]): the name
+        /// the partially-updated function is bound to, `@` reading it by
+        /// name rather than through the updates replayed.
+        acc: Option<Name>,
+    },
+    /// Build `[f EXCEPT …]` with its accumulators bound ([`Frame::BindExceptAt::acc`]):
+    /// the base and then, per update, its path and value on the stack, as
+    /// [`build_except`] reads them.
+    BuildExceptLets {
+        /// The updates, for their paths' lengths.
+        updates: &'a [nixie_tla_syntax::ast::ExceptUpdate],
+        /// One name per update: the first the base, the `k`-th what the
+        /// updates before the `k`-th left.
+        accs: Vec<Name>,
+        /// For diagnostics.
+        span: Span,
+    },
+    /// Wrap the body on the stack in a [`Kera::Let`] per argument an inlined
+    /// operator reads by name rather than by its term.
+    WrapLets {
+        /// The arguments, outermost first: the names and their terms.
+        bound: Vec<(Name, KeraRef)>,
     },
     /// Inline an operator: pop one value per parameter, bind them, and
     /// continue into `body`.
@@ -1970,7 +1997,11 @@ impl<'a> Lowerer<'a> {
     /// definition at every use: for a consumer that evaluates the binding
     /// once (the explicit-state engine). `LET a == F(x) b == G(a) IN … b
     /// … b …` evaluated `F` at every use of `b`, and `b` at each of its
-    /// own. The SMT encoder declines the node.
+    /// own. An operator's argument the body reads, whose evaluation
+    /// allocates, branches or iterates and that is not an action, is bound
+    /// the same way (`is_a_read`, `is_a_value`), and the accumulators of an
+    /// `EXCEPT` whose updates read `@` (`build_except_lets`). The SMT
+    /// encoder declines the node.
     #[must_use]
     pub fn with_let_bindings(mut self) -> Self {
         self.let_bindings = true;
@@ -2716,7 +2747,69 @@ fn build_except(
     Ok(acc)
 }
 
-/// `[f EXCEPT ![i][j] = v]` is `[f EXCEPT ![i] = [f[i] EXCEPT ![j] = v]]`.
+/// `[f EXCEPT !p1 = v1, !p2 = v2]` with its accumulators bound:
+/// `LET a0 == f IN LET a1 == [a0 EXCEPT !p1 = v1] IN [a1 EXCEPT !p2 = v2]`,
+/// the `@` of the `k`-th update reading `a_k`, what the updates before it
+/// left ([`Frame::BindExceptAt::acc`]). The nested form [`build_except`]
+/// makes evaluates those updates again at each read of an `@`; bound, each
+/// is evaluated once, on its first read. The values are on the stack as
+/// `build_except` finds them; `accs` has one name per update.
+fn build_except_lets(
+    updates: &[nixie_tla_syntax::ast::ExceptUpdate],
+    kids: &[KeraRef],
+    accs: &[Name],
+    span: Span,
+) -> Result<KeraRef> {
+    let internal = |what: &str| LowerError::unsupported("an `EXCEPT`", what, span);
+    if accs.len() != updates.len() {
+        return Err(internal("internal: a name per update"));
+    }
+    let base = kids
+        .first()
+        .cloned()
+        .ok_or_else(|| internal("internal: no base"))?;
+    let mut at = 1usize;
+    // The `k`-th update on the accumulator before it: `[a_k EXCEPT !pk = vk]`.
+    let mut steps: Vec<KeraRef> = Vec::with_capacity(updates.len());
+    for (k, u) in updates.iter().enumerate() {
+        let path_len: usize = u.path.len();
+        let path: Vec<KeraRef> = kids
+            .get(at..at + path_len)
+            .map(<[KeraRef]>::to_vec)
+            .ok_or_else(|| internal("internal: missing path"))?;
+        let value = kids
+            .get(at + path_len)
+            .cloned()
+            .ok_or_else(|| internal("internal: missing value"))?;
+        at += path_len + 1;
+        steps.push(nest_except(
+            Kera::Var(accs[k].clone()).rc(),
+            &path,
+            value,
+            span,
+        )?);
+    }
+    // The last update's result is the expression; the others' are bound,
+    // `a_{k+1}` to the `k`-th's, innermost the first update's; and `a_0` to
+    // the base.
+    let Some(mut out) = steps.pop() else {
+        return Err(internal("internal: no update"));
+    };
+    for (k, step) in steps.into_iter().enumerate().rev() {
+        out = Kera::Let {
+            var: accs[k + 1].clone(),
+            value: step,
+            body: out,
+        }
+        .rc();
+    }
+    Ok(Kera::Let {
+        var: accs[0].clone(),
+        value: base,
+        body: out,
+    }
+    .rc())
+}
 fn nest_except(fun: KeraRef, path: &[KeraRef], value: KeraRef, span: Span) -> Result<KeraRef> {
     let Some((head, rest)) = path.split_first() else {
         return Err(LowerError::unsupported(
@@ -2741,6 +2834,122 @@ fn nest_except(fun: KeraRef, path: &[KeraRef], value: KeraRef, span: Span) -> Re
         value: inner,
     }
     .rc())
+}
+
+/// Whether a lowered argument is a read, or a computation over reads that
+/// allocates nothing and branches nowhere: a name, a literal, a value
+/// computed ahead of time, a state variable's successor, an application of
+/// those, or an arithmetic, a comparison or a connective over them. Its
+/// evaluation is a handful of steps wherever it stands, and an inlined
+/// body splices it in as it is. Anything else – a constructor, an `EXCEPT`,
+/// an `IF`, a quantifier, a `CHOOSE`, a call, a fold – allocates, branches
+/// or iterates, and is bound to a name the body forces on its first read
+/// ([`Frame::WrapLets`]).
+pub(crate) fn is_a_read(t: &KeraRef) -> bool {
+    // Explicit stack: the argument is user-controlled, and a lowered term
+    // is deep. Shared nodes are visited once.
+    let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+    let mut stack = vec![t];
+    while let Some(t) = stack.pop() {
+        if !seen.insert(Rc::as_ptr(t)) {
+            continue;
+        }
+        match t.as_ref() {
+            Kera::Var(_) | Kera::Int(_) | Kera::Str(_) | Kera::Bool(_) | Kera::Value(_) => {}
+            Kera::Prime(inner) | Kera::Neg(inner) | Kera::Not(inner) => stack.push(inner),
+            Kera::FunApp(f, a) | Kera::Eq(f, a) | Kera::In(f, a) => {
+                stack.push(f);
+                stack.push(a);
+            }
+            Kera::Arith(_, a, b) | Kera::Cmp(_, a, b) => {
+                stack.push(a);
+                stack.push(b);
+            }
+            Kera::And(xs) | Kera::Or(xs) => stack.extend(xs),
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Whether a lowered term mentions `'` anywhere.
+pub(crate) fn mentions_prime(term: &KeraRef) -> bool {
+    let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+    let mut stack = vec![term];
+    while let Some(t) = stack.pop() {
+        if !seen.insert(Rc::as_ptr(t)) {
+            continue;
+        }
+        if matches!(t.as_ref(), Kera::Prime(_)) {
+            return true;
+        }
+        stack.extend(t.children());
+    }
+    false
+}
+
+/// Whether a lowered argument is a value for certain: its root is not one
+/// of the kinds a formula has. A formula that mentions `'` is an action, or
+/// part of one: the successor enumeration walks an action's conjuncts,
+/// disjuncts, quantifiers and equations by their shape to find what assigns
+/// what, and a bound one would be read as a single guard before the
+/// variables it assigns are assigned. An `IF` or a `LET` is either, and is
+/// taken to be a formula when it mentions `'`.
+pub(crate) fn is_a_value(t: &KeraRef) -> bool {
+    // A loop, not a recursion: through the `Memo`s a plan wraps a node in.
+    let mut t = t;
+    loop {
+        match t.as_ref() {
+            Kera::Bool(_)
+            | Kera::Not(_)
+            | Kera::And(_)
+            | Kera::Or(_)
+            | Kera::Eq(..)
+            | Kera::In(..)
+            | Kera::Cmp(..)
+            | Kera::Forall { .. }
+            | Kera::Exists { .. }
+            | Kera::Enabled(_)
+            | Kera::Ite(..)
+            | Kera::Let { .. } => return false,
+            Kera::Memo { body, .. } => t = body,
+            _ => return true,
+        }
+    }
+}
+
+/// How many times a surface body reads the name `p` – by spelling, as the
+/// body is before its own binders are renamed apart, so a binder of the
+/// body spelled alike counts too. A count for the cost of a binding, not a
+/// fact about scope: an argument the body never reads is not bound
+/// ([`Frame::WrapLets`]), the binding never being forced; one it reads is,
+/// evaluated on the first read, since the operators the body calls read
+/// their own parameters again once inlined.
+pub(crate) fn reads_of(body: &Expr, p: &str) -> usize {
+    let mut stack = vec![body];
+    let mut n = 0;
+    while let Some(e) = stack.pop() {
+        if let ExprKind::Name(q) = &e.kind
+            && q.path.len() == 1
+            && q.path[0].name == p
+        {
+            n += 1;
+        }
+        stack.extend(e.subexprs());
+    }
+    n
+}
+
+/// Whether a surface expression reads `@` anywhere below it.
+pub(crate) fn mentions_at(e: &Expr) -> bool {
+    let mut stack = vec![e];
+    while let Some(e) = stack.pop() {
+        if matches!(e.kind, ExprKind::At) {
+            return true;
+        }
+        stack.extend(e.subexprs());
+    }
+    false
 }
 
 fn build_prefix(op: &str, operand: KeraRef, span: Span) -> Result<KeraRef> {

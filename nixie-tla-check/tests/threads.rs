@@ -532,6 +532,102 @@ fn a_quantifier_s_guards_are_decided_once_and_an_empty_domain_decides_nothing() 
     );
 }
 
+/// An operator's argument that is a term, read thrice in its body; a `LET`
+/// in a value position reading the successor; and a chain of `@` through a
+/// bound argument whose third clause reads what the first left and whose
+/// second reads the argument itself.
+const BOUND: &str = r#"
+---- MODULE Bound ----
+EXTENDS Integers
+VARIABLES x, z, r
+Init == x \in {0, 1} /\ z = 0 /\ r = [a |-> 0, b |-> 0]
+Thrice(a) == a + a + a
+Bumped(s, n) == [s EXCEPT !.a = @ + n, !.b = @ + s.a, !.a = @ * 2]
+Next == /\ x' \in {0, 1}
+         /\ z' = (LET w == x' * 10 IN Thrice(w + x))
+         /\ r' = IF r.a = 0 THEN Bumped(Bumped(r, 1), 2) ELSE [a |-> 0, b |-> 0]
+vars == <<x, z, r>>
+Spec == Init /\ [][Next]_vars
+TypeOK == x \in {0, 1} /\ z \in {0, 3, 30, 33} /\ r \in {[a |-> 0, b |-> 0], [a |-> 8, b |-> 2]}
+====
+"#;
+
+/// TLC 2.19: 20 states generated, 9 distinct states found, depth 3, no
+/// error.
+///
+/// An operator's argument that is a term is bound as a `LET` the body
+/// forces on its first read, not spliced into the body at every read of
+/// the parameter (`Lowerer::with_let_bindings`); `@` in a later update of
+/// an `EXCEPT` reads the accumulator by name; and a `LET` evaluated as a
+/// value is kept whatever it reads, its scope being one evaluation, in
+/// which the successor is fixed. `z'`'s `LET` reads `x'`, which the step
+/// assigns in a branch before it: kept stale across the branches, the
+/// second branch's `z'` would be the first's, and the states would differ
+/// from TLC's. `Bumped`'s third clause reads what the first left (`@ * 2`
+/// of the `a` the first clause set) and its second the argument itself
+/// (`s.a`): TLC's `r'` from `[a |-> 0, b |-> 0]` is `[a |-> 8, b |-> 2]`.
+/// With `@` reading the base it would be `[a |-> 0, b |-> 0]`; bound, the
+/// argument is the base and `@` the accumulator, and the two must not be
+/// confused.
+#[test]
+fn a_bound_argument_and_a_kept_let_read_what_tlc_reads_on_every_thread_count() {
+    let runs = everywhere(BOUND, "SPECIFICATION Spec\nINVARIANT TypeOK\n");
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(
+        reports[0].starts_with("NoError []; states 9 generated 20 depth 3"),
+        "{}",
+        reports[0]
+    );
+}
+
+/// A step passed as an operator's argument, as a kernel's own actions are:
+/// `Wrap(A) == r < 2 /\ A /\ UNCHANGED r`, the step under a `LET` and under
+/// a quantifier.
+const WRAPPED: &str = r#"
+---- MODULE Wrapped ----
+EXTENDS Integers
+VARIABLES x, y, r
+Init == x = 0 /\ y = 0 /\ r = 0
+Wrap(A) == r < 2 /\ A /\ UNCHANGED r
+Step1 == LET d == 1 IN x < 2 /\ x' = x + d /\ y' = y
+Step2 == \E d \in {1} : y < 2 /\ y' = y + d /\ x' = x
+Next == \/ Wrap(Step1)
+        \/ Wrap(Step2)
+        \/ (r < 2 /\ r' = r + 1 /\ UNCHANGED <<x, y>>)
+        \/ UNCHANGED <<x, y, r>>
+vars == <<x, y, r>>
+Spec == Init /\ [][Next]_vars
+TypeOK == x \in 0..2 /\ y \in 0..2 /\ r \in 0..2
+Caps == x <= 2 /\ y <= 2
+====
+"#;
+
+/// TLC 2.19: 70 states generated, 27 distinct states found, depth 7, no
+/// error.
+///
+/// An operator's argument that is a formula mentioning `'` is an action,
+/// and is spliced into the body as before (`is_a_value`): the successor
+/// enumeration walks an action's conjuncts by their shape to find what
+/// assigns what, and `A` bound as a `LET` would be read as one guard before
+/// the variables it assigns are assigned – the step refused as
+/// `ENABLED` cannot read it. Bound, this cell's steps out of every state
+/// but the stuttering one are refused.
+#[test]
+fn a_step_passed_as_an_argument_is_walked_not_bound() {
+    let runs = everywhere(
+        WRAPPED,
+        "SPECIFICATION Spec\nINVARIANT TypeOK\nINVARIANT Caps\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(
+        reports[0].starts_with("NoError []; states 27 generated 70 depth 7"),
+        "{}",
+        reports[0]
+    );
+}
+
 /// `Visits` holds and `Never` is violated.
 #[test]
 fn the_fairness_facts_the_threads_read_are_the_pass_s_own() {

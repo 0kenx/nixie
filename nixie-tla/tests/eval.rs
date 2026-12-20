@@ -1328,3 +1328,30 @@ fn an_except_on_a_shared_record_evaluates_as_the_record_it_stands_for() {
         Some(&Value::Int(4))
     );
 }
+
+/// TLC: `[[a |-> 1] EXCEPT !.a = 5, !.a = @ + 100].a` is 105, not 201 – `@`
+/// in the second update is the function after the first. Lowered with the
+/// accumulators bound, as the explicit engine lowers an `EXCEPT` whose
+/// updates read `@`, the value is the same: each `@` reads what the updates
+/// before it left, and the last update is the result.
+#[test]
+fn at_in_a_later_update_reads_the_accumulator_bound() {
+    let src = "---- MODULE M ----\nA == [[a |-> 1] EXCEPT !.a = 5, !.a = @ + 100].a = 105\n     /\\ [x EXCEPT !.a = 1, !.b = @ + 1, !.a = @ + 10] = [a |-> 11, b |-> 8]\n====\n";
+    let spec = nixie_tla_syntax::LoadedSpec::single(parse_file(src).expect("parses"));
+    let m = spec.root_module().expect("a root module");
+    let mut low = Lowerer::new().with_let_bindings();
+    low.add_spec(&spec);
+    let k = low.lower_named(m, "A").expect("lowers");
+    assert!(format!("{k:?}").contains("Let {"), "bound: {k:?}");
+    let env = state(&[(
+        "x",
+        Value::record(
+            [("a".into(), Value::Int(0)), ("b".into(), Value::Int(7))]
+                .into_iter()
+                .collect(),
+        ),
+    )]);
+    let mut ev = Evaluator::new();
+    let out = ev.eval_state(&k, &env).map(|v| v.to_string());
+    assert_eq!(out.as_deref(), Ok("TRUE"));
+}

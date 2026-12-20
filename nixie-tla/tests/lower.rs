@@ -745,3 +745,138 @@ fn definitions_nested_seventy_deep_lower() {
         "seventy deep"
     );
 }
+
+/// Lower the named definition of a one-module spec with the `LET` bindings
+/// kept, as the explicit-state engine lowers.
+fn lower_bound(src: &str, name: &str) -> std::rc::Rc<Kera> {
+    let parsed = match parse_file(src) {
+        Ok(p) => p,
+        Err(e) => panic!("parse failed: {e}"),
+    };
+    let module = parsed.module;
+    let mut low = Lowerer::new().with_let_bindings();
+    low.add_module(&module);
+    match low.lower_named(&module, name) {
+        Ok(k) => k,
+        Err(e) => panic!("lowering {name} failed: {e}"),
+    }
+}
+
+/// Whether a kernel term reads the variable `n` anywhere.
+fn reads(k: &Kera, n: &str) -> bool {
+    let mut stack: Vec<std::rc::Rc<Kera>> = vec![std::rc::Rc::new(k.clone())];
+    while let Some(t) = stack.pop() {
+        if let Kera::Var(v) = t.as_ref()
+            && v.as_str() == n
+        {
+            return true;
+        }
+        stack.extend(t.as_ref().children().into_iter().cloned());
+    }
+    false
+}
+
+// ======== an argument is read once ========
+
+/// An operator application is inlined by re-lowering the body with its
+/// parameters bound to the lowered arguments. An argument whose evaluation
+/// allocates, branches or iterates – a constructor, an `EXCEPT`, an `IF`, a
+/// quantifier, a `CHOOSE`, a call – was spliced into the body at every read
+/// of the parameter, and evaluated at every read: an operator taking
+/// `[s EXCEPT …]` and reading its parameter ten times evaluated the
+/// `EXCEPT` ten times. With
+/// the bindings kept such an argument is bound as a `LET`, which the body
+/// forces on its first read. An argument that is a read, or arithmetic or
+/// an application over reads, is spliced in as before: a handful of steps
+/// wherever it stands, less than a binding costs. Without the bindings (the
+/// encoder declines a `LET`) every argument is spliced in.
+#[test]
+fn an_argument_that_allocates_is_bound_once_not_spliced_into_every_read() {
+    let src = module(
+        "F(a, b) == a \\cup a \\cup b\nA == F({x}, {2})\nB == F(x, x + 1)\nC == F(x[1], y.x)\n",
+    );
+    let a = lower_bound(&src, "A");
+    let Kera::Let {
+        var: a0,
+        value: v0,
+        body,
+    } = a.as_ref()
+    else {
+        panic!("the first argument is bound: {}", show(&a))
+    };
+    assert_eq!(show(v0), "{x}");
+    let Kera::Let {
+        var: a1,
+        value: v1,
+        body,
+    } = body.as_ref()
+    else {
+        panic!("the second argument is bound: {}", show(&a))
+    };
+    assert_eq!(show(v1), "{2}");
+    assert_eq!(show(body), format!("{a0} \\cup {a0} \\cup {a1}"));
+    assert!(!reads(body, "x"), "the body reads the argument by name");
+    assert_eq!(
+        show(&lower_bound(&src, "B")),
+        "x \\cup x \\cup x + 1",
+        "a read and arithmetic over reads are spliced in"
+    );
+    assert_eq!(
+        show(&lower_bound(&src, "C")),
+        "x[1] \\cup x[1] \\cup y[\"x\"]",
+        "an application of reads is spliced in"
+    );
+    assert_eq!(
+        show(&lower(&src, "A")),
+        "{x} \\cup {x} \\cup {2}",
+        "without the bindings every argument is spliced in"
+    );
+}
+
+// ======== `@` in a later update ========
+
+/// `@` in the `k`-th update of `[f EXCEPT !.a = e1, !.b = e2]` is the
+/// function after the updates before it, applied at the update's path. It
+/// was bound to that function as a term – the updates replayed – so a read
+/// of an `@` evaluated them again, and an update reading `@` twice evaluated
+/// them twice. With the bindings kept each accumulator is a `LET`, which the
+/// first read forces; an `EXCEPT` whose updates read no `@` is the nested
+/// form as before, and so is every `EXCEPT` without the bindings.
+#[test]
+fn an_except_whose_updates_read_at_binds_each_accumulator() {
+    let src = module("A == [x EXCEPT !.a = 1, !.b = @ + 1]\nB == [x EXCEPT !.a = 1, !.b = 2]\n");
+    let a = lower_bound(&src, "A");
+    let Kera::Let {
+        var: acc0,
+        value: base,
+        body,
+    } = a.as_ref()
+    else {
+        panic!("the base is bound: {}", show(&a))
+    };
+    assert_eq!(show(base), "x");
+    let Kera::Let {
+        var: acc1,
+        value: step,
+        body,
+    } = body.as_ref()
+    else {
+        panic!("the first update's result is bound: {}", show(&a))
+    };
+    assert_eq!(show(step), format!("[{acc0} EXCEPT ![\"a\"] = 1]"));
+    assert_eq!(
+        show(body),
+        format!("[{acc1} EXCEPT ![\"b\"] = {acc1}[\"b\"] + 1]"),
+        "`@` reads the accumulator by name"
+    );
+    assert_eq!(
+        show(&lower_bound(&src, "B")),
+        "[[x EXCEPT ![\"a\"] = 1] EXCEPT ![\"b\"] = 2]",
+        "no `@`: the nested form"
+    );
+    assert_eq!(
+        show(&lower(&src, "A")),
+        "[[x EXCEPT ![\"a\"] = 1] EXCEPT ![\"b\"] = [x EXCEPT ![\"a\"] = 1][\"b\"] + 1]",
+        "without the bindings `@` is the updates replayed"
+    );
+}
