@@ -38,6 +38,7 @@ impl<'a> Lowerer<'a> {
         self.push_instance_body(
             inst,
             name,
+            None,
             &[],
             nixie_tla_syntax::Span::default(),
             &mut stack,

@@ -136,6 +136,15 @@ struct Facts {
 /// visible to the enumerator as written.
 #[must_use]
 pub fn plan(term: &KeraRef) -> KeraRef {
+    plan_mapped(term).0
+}
+
+/// As [`plan`], with where every node of `term` went: a consumer that keyed
+/// something by the identity of a node as it was lowered reads it back
+/// through [`Rewrites::get`], the way it does through a [`crate::Folder`]'s
+/// ([`crate::Folder::rewritten`]).
+#[must_use]
+pub fn plan_mapped(term: &KeraRef) -> (KeraRef, Rewrites) {
     let facts = facts(term);
     let mut marked: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     // Each loop: the subterms of its body that do not read its variables.
@@ -151,9 +160,24 @@ pub fn plan(term: &KeraRef) -> KeraRef {
         stack.extend(t.children());
     }
     if marked.is_empty() {
-        return Rc::clone(term);
+        return (Rc::clone(term), Rewrites::default());
     }
     wrap(term, &facts, &marked)
+}
+
+/// Where each node of a term went through [`plan_mapped`]: the node that
+/// stands for it afterwards, itself when nothing below it changed. A node
+/// not in the table went nowhere.
+#[derive(Debug, Default)]
+pub struct Rewrites(Map<*const Kera, KeraRef>);
+
+impl Rewrites {
+    /// The node that stands for the one whose identity was `at`, if the plan
+    /// rebuilt anything at or below it.
+    #[must_use]
+    pub fn get(&self, at: *const Kera) -> Option<KeraRef> {
+        self.0.get(&at).cloned()
+    }
 }
 
 /// A loop: the variables it binds afresh per element, and the body it
@@ -306,12 +330,13 @@ fn facts(term: &KeraRef) -> Map<*const Kera, Facts> {
     out
 }
 
-/// `term` rebuilt with the marked nodes wrapped, each node once.
+/// `term` rebuilt with the marked nodes wrapped, each node once; with where
+/// every original node went.
 fn wrap(
     term: &KeraRef,
     facts: &Map<*const Kera, Facts>,
     marked: &crate::eval::Set<*const Kera>,
-) -> KeraRef {
+) -> (KeraRef, Rewrites) {
     let mut done: Map<*const Kera, (KeraRef, KeraRef)> = Map::default();
     let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
     while let Some((t, expanded)) = stack.pop() {
@@ -360,6 +385,9 @@ fn wrap(
         }
         done.insert(key, (Rc::clone(t), new));
     }
-    done.get(&Rc::as_ptr(term))
-        .map_or_else(|| Rc::clone(term), |(_, n)| Rc::clone(n))
+    let root = done
+        .get(&Rc::as_ptr(term))
+        .map_or_else(|| Rc::clone(term), |(_, n)| Rc::clone(n));
+    let rewrites = Rewrites(done.into_iter().map(|(at, (_, new))| (at, new)).collect());
+    (root, rewrites)
 }

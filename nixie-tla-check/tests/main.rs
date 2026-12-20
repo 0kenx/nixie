@@ -38,6 +38,8 @@ mod comprehensions;
 mod config_driven;
 #[path = "deadlock.rs"]
 mod deadlock;
+#[path = "dump.rs"]
+mod dump;
 #[path = "encode.rs"]
 mod encode;
 #[path = "explicit.rs"]

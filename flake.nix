@@ -125,6 +125,50 @@
             })
         else null;
 
+      # `nixie-tla`, statically linked against musl: the one binary a release
+      # asset serves (`just tla-release`), to run on any Linux outside any
+      # shell – a project that holds its machines to a model's state graph
+      # dumps it with `nixie-tla check --engine=explicit --dump=…`, and pins
+      # the build by `nixie-tla --version`. The toolchain is the host's, given
+      # the musl target's standard library; mimalloc's C is compiled and the
+      # binary linked by the musl `gcc` of `pkgsMusl` (cached; its `clang`
+      # would be built from source). From scratch: the artifacts of the other
+      # packages are for another target.
+      muslRustToolchain = pkgs.rust-bin.stable."1.100.0".default.override {
+        extensions = [
+          "rust-src"
+          "clippy"
+          "llvm-tools-preview"
+        ];
+        targets = ["x86_64-unknown-linux-musl"];
+      };
+      craneLibMusl = (crane.mkLib pkgs).overrideToolchain muslRustToolchain;
+      muslCc = pkgs.pkgsMusl.stdenv.cc;
+      nixie-tla =
+        if cargoLockExists
+        then
+          craneLibMusl.buildPackage {
+            inherit src;
+            pname = "nixie-tla";
+            version = "0.4.0";
+            strictDeps = true;
+            cargoBuildCommand = "cargo build --release --package nixie-tla-check --bin nixie-tla --target x86_64-unknown-linux-musl";
+            # The binary is under `target/<triple>/release` with `--target`.
+            installCargoPackage = false;
+            installPhase = ''
+              runHook preInstall
+              mkdir -p $out/bin
+              cp target/x86_64-unknown-linux-musl/release/nixie-tla $out/bin/
+              runHook postInstall
+            '';
+            doCheck = false;
+            nativeBuildInputs = [muslCc];
+            CC_x86_64_unknown_linux_musl = "${muslCc}/bin/gcc";
+            AR_x86_64_unknown_linux_musl = "${muslCc}/bin/ar";
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER = "${muslCc}/bin/gcc";
+          }
+        else null;
+
       workspaceChecks = lib.optionalAttrs cargoLockExists {
         workspace-fmt = craneLib.cargoFmt {
           inherit src;
@@ -147,7 +191,7 @@
     in {
       packages = lib.optionalAttrs cargoLockExists {
         default = nixie-cli;
-        inherit nixie-cli;
+        inherit nixie-cli nixie-tla;
       };
 
       apps = lib.optionalAttrs cargoLockExists {

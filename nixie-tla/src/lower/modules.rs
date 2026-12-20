@@ -337,6 +337,7 @@ impl<'a> Lowerer<'a> {
             span,
             cache_as: None,
             env: self.let_envs.get(op).cloned(),
+            applied: (&[], self.current_module()),
         });
         for a in args.iter().rev() {
             stack.push(Frame::Expand(a));
@@ -348,8 +349,8 @@ impl<'a> Lowerer<'a> {
     /// applied to `args`.
     pub(crate) fn push_instance_member(
         &mut self,
-        inst_name: &str,
-        member: &str,
+        inst_name: &'a str,
+        member: &'a str,
         args: &[&'a Expr],
         span: Span,
         stack: &mut Vec<Frame<'a>>,
@@ -369,13 +370,19 @@ impl<'a> Lowerer<'a> {
                 span,
             ));
         }
-        self.push_instance_body(&inst, member, args, span, stack)
+        self.push_instance_body(&inst, member, Some(inst_name), args, span, stack)
     }
 
+    /// As [`Self::push_instance_member`], for a member reached without the
+    /// instance's name: `instance` is `Some` only when the instance is a
+    /// named one, `I == INSTANCE …`, whose members SANY names `I!op` when
+    /// the instance substitutes.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_instance_body(
         &mut self,
         inst: &Instantiation<'a>,
         member: &str,
+        instance: Option<&str>,
         args: &[&'a Expr],
         span: Span,
         stack: &mut Vec<Frame<'a>>,
@@ -406,7 +413,18 @@ impl<'a> Lowerer<'a> {
                 span,
             ));
         }
-        self.push_instance_frames(inst, def.params.clone(), def.body, args, span, stack)
+        self.push_instance_frames(
+            inst,
+            def.params.clone(),
+            Member::Op {
+                name: member.to_string(),
+                instance: instance.map(str::to_string),
+            },
+            def.body,
+            args,
+            span,
+            stack,
+        )
     }
 
     /// The frames that look through `inst`'s module and then expand `body`
@@ -415,14 +433,16 @@ impl<'a> Lowerer<'a> {
     /// own parameters bound to `args`, the instance context pushed, and
     /// `body` expanded under it.
     ///
-    /// `body` is a member's definition when a role names one, or a formula
-    /// the specification writes inline (`[Next \/ Terminate]_v`) when it
-    /// does not; `member_params` is empty for the latter.
+    /// `body` is a member's definition when a role names one or an
+    /// application reaches one (`member` says which, and through which
+    /// instance), or a formula the specification writes inline
+    /// (`[Next \/ Terminate]_v`); `member_params` is empty for the latter.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_instance_frames(
         &mut self,
         inst: &Instantiation<'a>,
         member_params: Vec<(String, usize)>,
+        member: Member,
         body: &'a Expr,
         args: &[&'a Expr],
         span: Span,
@@ -482,6 +502,26 @@ impl<'a> Lowerer<'a> {
             }
         }
 
+        // What TLC's walk of `Next` makes of the member: SANY wraps the body
+        // of a member of a module that declares constants or variables in a
+        // substitution node, and a substituted body is one action, named
+        // `I!op` for a named instance and `op` for an unnamed one; a module
+        // that declares nothing has its members entered like any definition.
+        let declares = !target.constants().is_empty() || !target.variables().is_empty();
+        let action = match member {
+            Member::Inline => None,
+            Member::Op { name, instance } if declares => Some(ActionInlined::Whole(Name::from(
+                instance
+                    .map_or_else(|| name.to_string(), |i| format!("{i}!{name}"))
+                    .as_str(),
+            ))),
+            Member::Op { name, .. } => Some(ActionInlined::Applied {
+                name: Name::from(name),
+                args: args.to_vec(),
+                module: target,
+                bound: self.bound_surface_names(),
+            }),
+        };
         stack.push(Frame::PopInstanceCtx);
         stack.push(Frame::Expand(body));
         stack.push(Frame::PushInstanceCtx {
@@ -489,6 +529,7 @@ impl<'a> Lowerer<'a> {
             subst_names,
             subst_ops,
             member_params,
+            action,
         });
         // Arguments last so they are on top of the value stack.
         for a in args.iter().rev() {

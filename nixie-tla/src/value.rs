@@ -18,9 +18,25 @@ use crate::kera::Name;
 
 /// A TLA+ value.
 ///
-/// Ordered so that sets can be sorted ([`Members`]). The order across variants is
-/// arbitrary but total and stable, which is all a set needs; it is **not** the
-/// TLA+ `<` relation and must not be used as one.
+/// Ordered so that sets can be sorted ([`Members`]), and ordered **as TLC orders
+/// values** (`Value.compareTo` in tla2tools): that is the order TLC normalizes a
+/// set's elements into, and so the order its `CHOOSE x \in S : P` takes the
+/// members of `S` in (TLC 2.19 normalizes `S` and enumerates it, and picks the
+/// first member `P` holds for). A checker whose least member is another one
+/// reaches another state graph wherever a choice is not a singleton, which is
+/// why this is TLC's order and not merely a total one. The rules, within a kind:
+///
+/// * an integer, a string (by its text) and a boolean (`FALSE` before `TRUE`) as
+///   ever;
+/// * a set by its **size first**, then member by member, both sorted;
+/// * a function – a tuple, a record or a map alike, all three being functions
+///   in TLA+ – by its **size first**, then pair by pair in domain order, the
+///   domain before the value at each pair. A tuple's domain is `1..n`.
+///
+/// Across kinds TLC refuses the comparison ("Attempted to compare integer with
+/// non-integer"), and so can never normalize a set of mixed kinds; here the
+/// order across kinds is arbitrary but total and stable, which is all such a
+/// set needs. It is **not** the TLA+ `<` relation and must not be used as one.
 ///
 /// A string and the containers are **shared** (`Rc`): a copy of a value is a
 /// reference count, and a container is copied only when it is changed
@@ -28,7 +44,7 @@ use crate::kera::Name;
 /// function of records, a set of sets – at every step, and with owned
 /// containers each read copied all of it. The order is the contents', as
 /// before (`Rc` compares what it points to).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Value {
     /// `TRUE` / `FALSE`.
     Bool(bool),
@@ -164,6 +180,98 @@ impl Value {
     }
 }
 
+/// Where a kind sorts among the others when two of different kinds meet. TLC
+/// refuses that comparison, so any total order serves; this is the one the
+/// derived order had.
+fn kind_rank(v: &Value) -> u8 {
+    match v {
+        Value::Bool(_) => 0,
+        Value::Int(_) => 1,
+        Value::Str(_) => 2,
+        Value::Set(_) => 3,
+        Value::Tuple(_) => 4,
+        Value::Record(_) => 5,
+        Value::Variant(..) => 6,
+        Value::Fun(_) => 7,
+    }
+}
+
+/// The `i`th pair of a function-shaped value, in domain order: the domain
+/// element and what it maps to. A tuple's domain is `1..n`.
+fn entry(f: &Value, i: usize) -> (Value, &Value) {
+    match f {
+        Value::Tuple(xs) => (Value::Int(i as i128 + 1), &xs[i]),
+        Value::Record(fs) => {
+            let (k, v) = &fs.0[i];
+            (Value::Str(k.clone()), v)
+        }
+        Value::Fun(p) => {
+            let (k, v) = &p.0[i];
+            (k.clone(), v)
+        }
+        _ => (Value::Bool(false), f),
+    }
+}
+
+fn len_of(f: &Value) -> usize {
+    match f {
+        Value::Tuple(xs) => xs.len(),
+        Value::Record(fs) => fs.len(),
+        Value::Fun(p) => p.len(),
+        _ => 0,
+    }
+}
+
+/// Two functions as TLC compares them (`FcnRcdValue.compareTo`, both
+/// normalized): by size, then pair by pair in domain order, the domain before
+/// the value at each pair. TLC reads a tuple and a record as functions too,
+/// which is why all three spellings compare through here – a record against
+/// a tuple being the one pair TLC refuses, ordered here as the pairs read.
+fn cmp_functions(a: &Value, b: &Value) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let n = len_of(a);
+    let by_size = n.cmp(&len_of(b));
+    if by_size != Ordering::Equal {
+        return by_size;
+    }
+    for i in 0..n {
+        let (da, va) = entry(a, i);
+        let (db, vb) = entry(b, i);
+        let c = da.cmp(&db).then_with(|| va.cmp(vb));
+        if c != Ordering::Equal {
+            return c;
+        }
+    }
+    Ordering::Equal
+}
+
+impl PartialOrd for Value {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Value {
+    /// TLC's order within a kind (see the type's documentation); the kind
+    /// itself across kinds. Two functions of different spellings that read
+    /// alike are ordered by their kind, since [`PartialEq`] finds them
+    /// different and `Ord` must agree with it.
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use Value::*;
+        match (self, other) {
+            (Bool(a), Bool(b)) => a.cmp(b),
+            (Int(a), Int(b)) => a.cmp(b),
+            (Str(a), Str(b)) => a.cmp(b),
+            (Set(a), Set(b)) => a.cmp(b),
+            (Variant(at, a), Variant(bt, b)) => at.cmp(bt).then_with(|| a.cmp(b)),
+            (Tuple(_) | Record(_) | Fun(_), Tuple(_) | Record(_) | Fun(_)) => {
+                cmp_functions(self, other).then_with(|| kind_rank(self).cmp(&kind_rank(other)))
+            }
+            _ => kind_rank(self).cmp(&kind_rank(other)),
+        }
+    }
+}
+
 impl fmt::Display for Value {
     /// Print as TLC does, so that a differential comparison can be textual.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -202,19 +310,35 @@ impl fmt::Display for Value {
                 }
                 f.write_str("]")
             }
-            // TLC prints a function as `(k1 :> v1 @@ k2 :> v2)`.
+            // TLC prints a function as `(k1 :> v1 @@ k2 :> v2)`, and one
+            // whose domain is all strings as the record it also is
+            // (`FcnRcdValue.toString`: `[k1 |-> v1, k2 |-> v2]`).
             Self::Fun(m) => {
                 if m.is_empty() {
                     return f.write_str("<<>>");
                 }
-                f.write_str("(")?;
-                for (i, (k, v)) in m.iter().enumerate() {
-                    if i > 0 {
-                        f.write_str(" @@ ")?;
+                if m.iter().all(|(k, _)| matches!(k, Self::Str(_))) {
+                    f.write_str("[")?;
+                    for (i, (k, v)) in m.iter().enumerate() {
+                        if i > 0 {
+                            f.write_str(", ")?;
+                        }
+                        let Self::Str(k) = k else {
+                            unreachable!("a domain of all strings, checked just above")
+                        };
+                        write!(f, "{k} |-> {v}")?;
                     }
-                    write!(f, "{k} :> {v}")?;
+                    f.write_str("]")
+                } else {
+                    f.write_str("(")?;
+                    for (i, (k, v)) in m.iter().enumerate() {
+                        if i > 0 {
+                            f.write_str(" @@ ")?;
+                        }
+                        write!(f, "{k} :> {v}")?;
+                    }
+                    f.write_str(")")
                 }
-                f.write_str(")")
             }
         }
     }
@@ -227,8 +351,9 @@ impl fmt::Display for Value {
 /// by a scan comparing addresses – no text compared – and a copy (an
 /// `EXCEPT` on a shared record) is one allocation and a reference count per
 /// field. Ordered, compared and hashed as the sorted `(name, value)` pairs,
-/// which is the order a map from names to values has.
-#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// which is the order a map from names to values has – by the count of fields
+/// first, then pair by pair, as TLC orders records.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub struct Fields(Vec<(Name, Value)>);
 
 impl Fields {
@@ -288,6 +413,23 @@ impl Fields {
     }
 }
 
+impl PartialOrd for Fields {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// By the count of fields first, then pair by pair in name order: TLC's
+/// order on records (`RecordValue.compareTo`).
+impl Ord for Fields {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0
+            .len()
+            .cmp(&other.0.len())
+            .then_with(|| self.0.cmp(&other.0))
+    }
+}
+
 /// As a map would be built: a later field of the same name replaces an
 /// earlier one.
 impl FromIterator<(Name, Value)> for Fields {
@@ -325,8 +467,9 @@ impl fmt::Debug for Fields {
 /// pass. Membership compares by equality while the set is small – a
 /// pointer compare for an interned string, where the tree's search
 /// compared text by order – and by binary search beyond. Ordered,
-/// compared and hashed as the sorted sequence, the order the tree had.
-#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// compared and hashed as the sorted sequence, the order the tree had – by
+/// size first, then member by member, as TLC orders sets.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub struct Members(Vec<Value>);
 
 /// Up to this many members, membership is a scan by equality.
@@ -532,6 +675,23 @@ impl Members {
     }
 }
 
+impl PartialOrd for Members {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// By size first, then member by member: TLC's order on sets
+/// (`SetEnumValue.compareTo`), which a set's members are sorted by.
+impl Ord for Members {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0
+            .len()
+            .cmp(&other.0.len())
+            .then_with(|| self.0.cmp(&other.0))
+    }
+}
+
 impl FromIterator<Value> for Members {
     fn from_iter<I: IntoIterator<Item = Value>>(it: I) -> Self {
         Self::from_vec(it.into_iter().collect())
@@ -566,8 +726,9 @@ impl fmt::Debug for Members {
 /// function) one more, and a key found by equality while the function is
 /// small – a pointer compare for a string key – by binary search beyond.
 /// Ordered, compared and hashed as the sorted pairs, the order a map from
-/// keys to values has.
-#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// keys to values has – by the size of the domain first, then pair by pair,
+/// as TLC orders functions.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub struct Pairs(Vec<(Value, Value)>);
 
 impl Pairs {
@@ -640,6 +801,23 @@ impl Pairs {
     #[must_use]
     pub fn to_map(&self) -> BTreeMap<Value, Value> {
         self.0.iter().cloned().collect()
+    }
+}
+
+impl PartialOrd for Pairs {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// By the size of the domain first, then pair by pair in key order: TLC's
+/// order on functions (`FcnRcdValue.compareTo`).
+impl Ord for Pairs {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0
+            .len()
+            .cmp(&other.0.len())
+            .then_with(|| self.0.cmp(&other.0))
     }
 }
 

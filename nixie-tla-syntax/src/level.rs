@@ -397,6 +397,21 @@ impl Imports {
 /// are untrusted.
 #[must_use]
 pub fn check_spec(spec: &crate::module::LoadedSpec) -> Vec<(String, LevelReport)> {
+    levels_of_spec(spec)
+        .into_iter()
+        .map(|(name, levels)| (name, levels.report()))
+        .collect()
+}
+
+/// The level checker of every module of `spec`, kept: [`ExprLevels`] answers
+/// the level of any expression written in a module, with the module's names
+/// bound – what a consumer needs to apply a rule of SANY's outside a
+/// definition of its own. TLC's split of `Next` into actions is one: it
+/// enters an operator at an application only when every argument has the
+/// constant level (`Tool.getActionsAppl` in tla2tools), and the arguments are
+/// expressions no report of a definition covers.
+#[must_use]
+pub fn levels_of_spec(spec: &crate::module::LoadedSpec) -> Vec<(String, ExprLevels)> {
     let mut exports: HashMap<String, Imports> = HashMap::new();
     let mut out = Vec::new();
 
@@ -412,16 +427,16 @@ pub fn check_spec(spec: &crate::module::LoadedSpec) -> Vec<(String, LevelReport)
             }
         }
 
-        let report = check_module_in(module, &imports);
+        let levels = ExprLevels::new(module, &imports);
 
         // `EXTENDS` re-exports, so a module's exports are its own scope on top
         // of everything it inherited.
         let mut exported = imports.clone();
-        for (k, v) in &report.exports.map {
+        for (k, v) in &levels.checker.exports.map {
             exported.map.insert(k.clone(), v.clone());
         }
         exports.insert(name.clone(), exported);
-        out.push((name.clone(), report));
+        out.push((name.clone(), levels));
     }
     out
 }
@@ -441,18 +456,71 @@ pub fn check_module(module: &Module) -> LevelReport {
 /// Prefer [`check_spec`], which builds the imports by following `EXTENDS`.
 #[must_use]
 pub fn check_module_in(module: &Module, imports: &Imports) -> LevelReport {
-    let mut checker = Checker {
-        imports: imports.clone(),
-        ..Checker::default()
-    };
-    checker.run(module);
-    let mut unresolved: Vec<String> = checker.unresolved.into_iter().collect();
-    unresolved.sort();
-    LevelReport {
-        definitions: checker.definitions,
-        unresolved,
-        errors: checker.errors,
-        exports: checker.exports,
+    ExprLevels::new(module, imports).report()
+}
+
+/// One module's level checker, kept after its definitions were checked: the
+/// module's names stay bound, so [`Self::level`] answers for an expression
+/// written in the module, binders and shadowing included, as SANY computes
+/// levels. The report of the definitions is [`Self::report`].
+#[derive(Default)]
+pub struct ExprLevels {
+    checker: Checker,
+}
+
+impl ExprLevels {
+    /// Check `module` with `imports` already known, and keep its scope.
+    #[must_use]
+    pub fn new(module: &Module, imports: &Imports) -> Self {
+        let mut checker = Checker {
+            imports: imports.clone(),
+            ..Checker::default()
+        };
+        checker.run(module);
+        // `run` pops the module's scope once its definitions are bound; an
+        // expression of the module is read in that scope, so it goes back
+        // on, over everything the module sees.
+        let scope = checker.exports.map.clone();
+        checker.scopes.push(scope);
+        Self { checker }
+    }
+
+    /// The report of the module's definitions, as [`check_module_in`] returns it.
+    #[must_use]
+    pub fn report(&self) -> LevelReport {
+        let mut unresolved: Vec<String> = self.checker.unresolved.iter().cloned().collect();
+        unresolved.sort();
+        LevelReport {
+            definitions: self.checker.definitions.clone(),
+            unresolved,
+            errors: self.checker.errors.clone(),
+            exports: self.checker.exports.clone(),
+        }
+    }
+
+    /// The level of `expr`, written in the module, with the names in `bound`
+    /// read as binders: of the constant level, whatever they name in the
+    /// module. A bound variable is of the constant level to SANY whatever set
+    /// it ranges over, and shadows a variable of the same name; the names a
+    /// definition's parameters and the enclosing quantifiers bind are not in
+    /// the checker's scope when an expression is read on its own, so the
+    /// caller names them. Unbound and unshadowed, a name reads as the module
+    /// binds it – a definition's parameter as unresolved, which taints the
+    /// level, as [`Lvl::unresolved`] says.
+    pub fn level_in(&mut self, expr: &Expr, bound: &[String]) -> Lvl {
+        if !bound.is_empty() {
+            self.checker.scopes.push(
+                bound
+                    .iter()
+                    .map(|n| (n.clone(), Binding::plain(Lvl::known(Level::Constant))))
+                    .collect(),
+            );
+        }
+        let lvl = self.checker.eval(expr);
+        if !bound.is_empty() {
+            self.checker.scopes.pop();
+        }
+        lvl
     }
 }
 

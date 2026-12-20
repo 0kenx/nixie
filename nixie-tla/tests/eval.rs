@@ -109,7 +109,11 @@ fn sets_and_their_operations() {
     assert_eq!(eval("A == {1, 2, 3} \\cap {2, 3, 4}"), "{2, 3}");
     assert_eq!(eval("A == {1, 2, 3} \\ {2}"), "{1, 3}");
     assert_eq!(eval("A == 1..4"), "{1, 2, 3, 4}");
-    assert_eq!(eval("A == SUBSET {1, 2}"), "{{}, {1}, {1, 2}, {2}}");
+    // TLC's order on values, which a set's members are kept in: by size
+    // first, then member by member. TLC 2.19 prints this very set so.
+    assert_eq!(eval("A == SUBSET {1, 2}"), "{{}, {1}, {2}, {1, 2}}");
+    assert_eq!(eval("A == {{3}, {1, 2}}"), "{{3}, {1, 2}}");
+    assert_eq!(eval("A == {<<1>>, <<0, 2>>}"), "{<<1>>, <<0, 2>>}");
     assert_eq!(eval("A == UNION {{1}, {2, 3}}"), "{1, 2, 3}");
     assert_eq!(eval("A == {x \\in 1..5 : x % 2 = 0}"), "{2, 4}");
     assert_eq!(eval("A == {x * x : x \\in 1..3}"), "{1, 4, 9}");
@@ -160,16 +164,38 @@ fn definitions_are_inlined_before_evaluation() {
 #[test]
 fn choose_evaluates_deterministically() {
     // TLA+ says only that `CHOOSE` picks *some* satisfying element – but the
-    // evaluator is now the **replay oracle** for a checker whose encoder
-    // answers `CHOOSE`, so it must commit to one: the smallest filter member
-    // in `Value`'s order. The choice may differ from TLC's without either
-    // being wrong; what matters, and what this pins, is that it is stable –
-    // an oracle whose answer moved between runs would make every replay a
-    // coin flip. An *empty filter* is still refused: there is no element to
-    // commit to.
+    // evaluator is the **replay oracle** for a checker whose encoder
+    // answers `CHOOSE`, and the explicit-state engine's choice is the one the
+    // dumped state graph shows: so it commits to TLC's own. TLC 2.19
+    // normalizes the set and enumerates it in `Ordering.NORMALIZED`, taking
+    // the first member the predicate holds for: the least in `Value`'s order,
+    // which is TLC's `Value.compareTo` (see `value.rs`). An *empty filter* is
+    // still refused: there is no element to commit to.
     assert_eq!(eval("A == CHOOSE x \\in {3, 1, 2} : x > 1"), "2");
     let e = eval_err("A == CHOOSE x \\in 1..3 : x > 9");
     assert!(matches!(e, EvalErrorKind::Unsupported(_)), "got {e:?}");
+}
+
+/// TLC's `CHOOSE` where the order is not the lexicographic one a sorted
+/// sequence would give: a set of sets, of tuples and of records is ordered
+/// by size first, so the *shorter* member is the least whatever its first
+/// element. TLC 2.19 prints these very choices (a state holding the `CHOOSE`,
+/// dumped with an invariant it violates).
+#[test]
+fn choose_is_tlc_order_on_sets_tuples_and_records() {
+    assert_eq!(eval("A == CHOOSE s \\in {{3}, {1, 2}} : TRUE"), "{3}");
+    assert_eq!(eval("A == CHOOSE t \\in {<<1>>, <<0, 2>>} : TRUE"), "<<1>>");
+    assert_eq!(
+        eval("A == CHOOSE r \\in {[a |-> 1, b |-> 2], [a |-> 1]} : TRUE"),
+        "[a |-> 1]"
+    );
+    // Within one size, the least by the elements, domain before value: the
+    // same rule recursively, so a set of one-member sets is by that member.
+    assert_eq!(eval("A == CHOOSE s \\in {{3}, {1}} : TRUE"), "{1}");
+    assert_eq!(
+        eval("A == CHOOSE r \\in {[a |-> 2], [a |-> 1]} : TRUE"),
+        "[a |-> 1]"
+    );
 }
 
 #[test]

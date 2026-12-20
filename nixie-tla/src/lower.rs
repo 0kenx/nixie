@@ -38,11 +38,14 @@ use std::rc::Rc;
 
 // The `impl Lowerer` halves, split out so this file holds the types, the
 // free rewriting helpers and construction only (issue #64).
+mod actions;
 mod frames;
 mod modules;
 mod operators;
 mod scope;
 mod temporal;
+
+pub use actions::{ActionMark, ActionMarks, Inlined as ActionInlined};
 
 /// Default maximum inlining depth.
 pub const DEFAULT_MAX_INLINE_DEPTH: usize = 64;
@@ -107,6 +110,23 @@ pub(crate) struct Instantiation<'a> {
 /// text: the standard ones the loader skips, and Apalache's own.
 fn builtin_module(name: &str) -> bool {
     nixie_tla_syntax::module::BUILTIN_MODULES.contains(&name)
+}
+
+/// What the frames of [`Lowerer::push_instance_frames`] look through an
+/// instance at: a member's definition – `name`, reached through the instance
+/// `instance` when it is a named one, `I == INSTANCE …` – or a formula the
+/// specification writes inline.
+#[derive(Debug, Clone)]
+pub(crate) enum Member {
+    /// A member's definition.
+    Op {
+        /// The member.
+        name: String,
+        /// The instance's name, for a named instance.
+        instance: Option<String>,
+    },
+    /// A formula written inline in the specification.
+    Inline,
 }
 
 /// Where the replacement for one substituted name comes from.
@@ -1528,6 +1548,17 @@ pub struct Lowerer<'a> {
     /// offset so that `build` can recover them. The walk visits each node's
     /// expand and build exactly once, so one entry per node suffices.
     binder_names: HashMap<u32, Vec<Name>>,
+    /// The marks the explicit-state engine names a step by
+    /// ([`Self::with_action_names`]), by the identity of the lowered node:
+    /// `None` for a lowerer not built to mark.
+    action_marks: Option<ActionMarks<'a>>,
+    /// One entry per inlined body being lowered and not yet left: the
+    /// application it inlines, to mark the body's root with when it is done
+    /// ([`Frame::PopInline`]).
+    inline_open: Vec<Option<ActionInlined<'a>>>,
+    /// One entry per instance member being lowered and not yet left: what to
+    /// mark its body's root as ([`Frame::PopInstanceCtx`]).
+    instance_action: Vec<Option<ActionInlined<'a>>>,
     /// Lowered forms of nullary module-level definitions.
     ///
     /// Inlining re-lowers a body at every use, so `A == B + B` with
@@ -1619,6 +1650,10 @@ pub(crate) enum Frame<'a> {
         cache_as: Option<String>,
         /// The definition's lexical environment (see [`Binding::Op::env`]).
         env: Option<Env<'a>>,
+        /// The arguments as written, and the module the application is in:
+        /// what the action mark of the body's root keeps
+        /// ([`Lowerer::with_action_names`]).
+        applied: (&'a [Expr], Option<&'a Module>),
     },
     /// Leave an inlined body: drop its scope and the depth it consumed.
     PopInline,
@@ -1801,6 +1836,9 @@ pub(crate) enum Frame<'a> {
         subst_ops: Vec<(String, Def<'a>)>,
         /// The member's own parameters, bound to the popped arguments.
         member_params: Vec<(String, usize)>,
+        /// What to mark the member's lowered body as, for the action names
+        /// ([`Lowerer::with_action_names`]).
+        action: Option<ActionInlined<'a>>,
     },
     /// Leave an instance.
     PopInstanceCtx,
@@ -1831,6 +1869,9 @@ impl<'a> Lowerer<'a> {
             let_rec_saves: Vec::new(),
             let_rec_count: 0,
             binder_names: HashMap::new(),
+            action_marks: None,
+            inline_open: Vec::new(),
+            instance_action: Vec::new(),
             cache: HashMap::new(),
             modules: HashMap::new(),
             pending_ops: HashMap::new(),
@@ -2512,6 +2553,21 @@ impl<'a> Lowerer<'a> {
                 ));
             }
         };
+        // A disjunction as written, `A \/ B`, which TLC's walk of `Next`
+        // splits into one action per disjunct; `P => Q` is lowered to
+        // `~P \/ Q` but is one action to TLC, and `CASE` likewise, so only
+        // the junction and the infix are marked.
+        let written_disjunction = match &e.kind {
+            ExprKind::Junction {
+                kind: nixie_tla_syntax::ast::Junct::Or,
+                ..
+            } => true,
+            ExprKind::Infix { op, .. } => op == "\\/",
+            _ => false,
+        };
+        if written_disjunction && self.action_marks.is_some() {
+            self.mark_disjunction(&built);
+        }
         Ok(built)
     }
 

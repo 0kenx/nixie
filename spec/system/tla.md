@@ -257,6 +257,32 @@ rather than slipping through a catch-all.
     `Unknown`, never a verdict. The counterexample to an invariant is a
     shortest one.
 
+    `--dump=FILE` writes the state graph as TLC's `-dump dot,actionlabels`
+    does, in its format: every state reached with its variables, every step
+    generated – to a state seen before as well as a new one – under the
+    name of the action that took it. The name is TLC's, by the walk of
+    `Next` as written that splits it into actions before any state exists
+    (`Tool.getActionsAppl`): a definition is entered, and its body split
+    further, when every argument has the constant level (a bound variable
+    has it, whatever set it ranges over); a conjunction, a `P => Q`, an
+    `IF` or an application whose argument reads the state is one action,
+    under the name in force or the definition's; a disjunct written bare is
+    `Next`. An `\E` whose bound reads a binder is split or whole as TLC can
+    enumerate the bound with no state under that binding. The lowerer
+    leaves the marks the engine reads (`nixie-tla/src/lower/actions.rs`),
+    and they follow their nodes through the folding passes by identity. A
+    `CHOOSE` is TLC's: the least satisfying member in TLC's order of values
+    (`Value.compareTo`: by size first for sets, tuples, records and
+    functions), which `nixie_tla::Value` is ordered by, so that a choice
+    that is not a singleton is the same state here as there. The file is
+    the whole graph, so `--dump` is refused with `--reduce` and `--induct`.
+    The lowerer's work budget is a hundred times the encoder's
+    (`explicit::LOWERING_BUDGET`, 10,000,000 steps per role): the encoder
+    meets inlining that doubles at every level on a term it encodes once,
+    and fails fast; this engine lowers `Next` whole where TLC's laziness
+    never would, and a model of thirty actions over shared helpers with its
+    fairness lowered per task is ordinary at 3 million steps (1.2 s).
+
 15. **Ample-set reduction** (`--reduce[=audit]`, with `--engine=explicit`):
     `Next` is split into its actions – each top-level disjunct, under every
     binder around the action instantiated once per member of its bound set –

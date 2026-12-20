@@ -165,6 +165,10 @@ struct Args {
     /// gate pays nothing. Not implied by `--reduce`: after the fast branch
     /// an invariant's evaluations cost less than its proof.
     induct: bool,
+    /// `--dump=FILE` with `--engine=explicit`: write the state graph to
+    /// `FILE` as TLC's `-dump dot,actionlabels` does, every step under the
+    /// name of the action that took it.
+    dump: Option<PathBuf>,
 }
 
 /// How `--reduce` expands a state.
@@ -245,9 +249,15 @@ OPTIONS:
                         (exceeded = Unknown, never a proof)
     --paranoid          probe every frame's containment obligation; refuse on
                         Sat or Unknown
+    --dump=FILE         with --engine=explicit: write the state graph to FILE as TLC's
+                        `-dump dot,actionlabels` does, in its format: every state
+                        reached with its variables, every step generated under the
+                        name of the action that took it, as TLC names it. The
+                        whole graph, so not with --reduce or --induct
     --output-traces     write example<k>.itf.json (simulate)
     --no-cfg            accepted, no effect (a .cfg is not read by default)
     -h, --help          this text
+    --version, -V       the version, `nixie-tla 0.4.0`
 
 A TLC configuration is read only when --config names it, which is Apalache's
 default since 0.25.0; a SPEC.cfg next to the spec produces a hint, nothing
@@ -344,6 +354,7 @@ fn parse_args() -> Result<Args, String> {
         explicit: false,
         reduce: Reduce::None,
         induct: false,
+        dump: None,
     };
     let mut spec: Option<PathBuf> = None;
     for arg in it {
@@ -405,6 +416,7 @@ fn parse_args() -> Result<Args, String> {
                 "deadlock" => a.deadlock = true,
                 "paranoid" => a.paranoid = true,
                 "induct" => a.induct = true,
+                "dump" => a.dump = Some(PathBuf::from(need(value)?)),
                 "no-stutter" => a.no_stutter = true,
                 "prove" => {
                     a.prove = Some(match value {
@@ -723,8 +735,21 @@ fn install_tracing() {
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// This binary's version, as a script that pins one reads it back.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 fn main() -> ExitCode {
     install_tracing();
+    // `--version` is answered wherever it stands on the command line, with
+    // the version alone and exit 0: a recipe that pins a build greps for it
+    // before it runs anything (TLC's own banner is not on the command line).
+    if std::env::args()
+        .skip(1)
+        .any(|a| a == "--version" || a == "-V")
+    {
+        println!("nixie-tla {VERSION}");
+        return ExitCode::from(EXIT_OK);
+    }
     // `parse`/`typecheck` exit with their own codes (150/120), which the
     // `Result<String, _>` plumbing of the option parser cannot carry; they
     // are intercepted here, before option parsing proper.
@@ -1326,6 +1351,13 @@ fn run(args: &Args) -> u8 {
             },
         ),
     };
+    if args.dump.is_some() && !args.explicit {
+        eprintln!(
+            "error: --dump needs --engine=explicit: a bounded unrolling has no state graph to \
+             write, only the search that exhausts the states has"
+        );
+        return EXIT_SYSTEM;
+    }
     if args.explicit {
         return run_explicit(
             args,
@@ -2023,6 +2055,26 @@ fn run_explicit(
         eprintln!("note: {n}");
     }
     let reduce = args.reduce != Reduce::None;
+    if args.dump.is_some() {
+        // The graph is what TLC dumps: every state and every step of the
+        // whole search. A reduced search leaves steps out, and one that
+        // asks the solver replays from the first state, writing the first
+        // pass's graph over again.
+        if reduce {
+            eprintln!(
+                "error: --dump and --reduce cannot go together: the graph written is the \
+                 whole one, and a reduced search leaves steps out of it"
+            );
+            return EXIT_SYSTEM;
+        }
+        if args.induct {
+            eprintln!(
+                "error: --dump and --induct cannot go together: a search that asks the \
+                 solver replays from the first state, and would write the graph twice"
+            );
+            return EXIT_SYSTEM;
+        }
+    }
     let opts = explicit::Options {
         check_deadlock: check_deadlocks,
         max_states: if args.max_states == 10_000 {
@@ -2032,6 +2084,7 @@ fn run_explicit(
         },
         reduce,
         audit: args.reduce == Reduce::Audit,
+        dump: args.dump.clone(),
     };
     println!(
         "checking by explicit-state search: {}{}{}",
@@ -2109,6 +2162,16 @@ fn run_explicit(
         stats.depth,
         started.elapsed().as_secs_f64()
     );
+    if let Some((states, steps)) = stats.dumped {
+        println!(
+            "  the state graph is in {}: {} state(s), {} step(s), in TLC's dot format",
+            args.dump
+                .as_ref()
+                .map_or_else(|| "-".to_string(), |p| p.display().to_string()),
+            states,
+            steps
+        );
+    }
     if stats.invariant_memo_hits > 0 {
         println!(
             "  the state invariants: {} evaluation(s) on fresh states, {} kept from an \

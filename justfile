@@ -20,6 +20,28 @@ build:
 build-release:
     cargo build --workspace --release --all-features
 
+# The `nixie-tla` a release serves: statically linked against musl by the
+# flake's `packages.nixie-tla`, so it runs on any Linux outside any shell,
+# packed under `target/release-tla/` as `nixie-tla-<version>-x86_64-unknown-linux-musl.tar.gz`
+# with a sha256 beside it. `gh release upload <tag> <file>` from there. A
+# project that holds its machines to a model's state graph dumps it with this
+# binary and pins the build by `nixie-tla --version`.
+tla-release:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="$PWD/target/release-tla"
+    rm -rf "$out"
+    mkdir -p "$out"
+    nix build .#nixie-tla -o "$out/result"
+    version="$("$out/result/bin/nixie-tla" --version | awk '{print $2}')"
+    name="nixie-tla-$version-x86_64-unknown-linux-musl"
+    mkdir -p "$out/$name"
+    cp "$out/result/bin/nixie-tla" "$out/$name/"
+    cp README.md LICENSE THIRD_PARTY_NOTICES.md "$out/$name/"
+    tar -C "$out" -czf "$out/$name.tar.gz" "$name"
+    (cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+    echo "$out/$name.tar.gz"
+
 watch:
     cargo watch -x 'build --workspace --all-features'
 

@@ -85,7 +85,9 @@ pub use config::{
     BehaviorSpec, ConfigError, ConfigErrorKind, ConfigValue, Replacement, TlcConfig, parse_config,
 };
 pub use error::{ErrorKind, SyntaxError};
-pub use level::{Imports, Level, LevelError, LevelReport, check_module, check_spec};
+pub use level::{
+    ExprLevels, Imports, Level, LevelError, LevelReport, check_module, check_spec, levels_of_spec,
+};
 pub use lexer::lex;
 pub use module::{LoadedSpec, Loader};
 pub use parser::{ParsedFile, Parser, parse_expr_str, parse_file};

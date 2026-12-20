@@ -146,6 +146,7 @@ impl<'a> Lowerer<'a> {
                     span,
                     cache_as,
                     env,
+                    applied,
                 } => {
                     if self.inline_depth >= self.max_inline_depth {
                         // A RECURSIVE-declared (or self-referential)
@@ -194,6 +195,20 @@ impl<'a> Lowerer<'a> {
                     }
                     self.inline_depth += 1;
                     self.enter_scoped(&env, scope);
+                    // The body's root is marked with the application once the
+                    // body is lowered (`Frame::PopInline`): what the
+                    // explicit-state engine names a step by. A lowerer not
+                    // built to mark collects nothing.
+                    self.inline_open.push(if self.action_marks.is_some() {
+                        applied.1.map(|module| ActionInlined::Applied {
+                            name: Name::from(name.as_str()),
+                            args: applied.0.iter().collect(),
+                            module,
+                            bound: self.bound_surface_names(),
+                        })
+                    } else {
+                        None
+                    });
                     if let Some(key) = cache_as {
                         stack.push(Frame::CacheStore(key));
                     }
@@ -203,6 +218,11 @@ impl<'a> Lowerer<'a> {
                 Frame::PopInline => {
                     self.leave_scoped();
                     self.inline_depth = self.inline_depth.saturating_sub(1);
+                    if let Some(Some(inlined)) = self.inline_open.pop()
+                        && let Some(root) = values.last()
+                    {
+                        self.mark_inlined(root, inlined);
+                    }
                 }
                 Frame::PushLiteral(v) => values.push(v),
                 Frame::BuildTuple(n) => {
@@ -221,6 +241,7 @@ impl<'a> Lowerer<'a> {
                     subst_names,
                     subst_ops,
                     member_params,
+                    action,
                 } => {
                     // Arguments were pushed last, so they come off first.
                     let mut scope = HashMap::new();
@@ -258,10 +279,18 @@ impl<'a> Lowerer<'a> {
                     let ops: HashMap<String, Def<'a>> = subst_ops.into_iter().collect();
                     self.ctx.push(Rc::new(InstanceCtx { module, subst, ops }));
                     self.scopes.push(scope);
+                    self.instance_action.push(action);
                 }
                 Frame::PopInstanceCtx => {
                     self.ctx.pop();
                     self.scopes.pop();
+                    // The member's lowered body is on the stack: marked with
+                    // what TLC's walk makes of a member.
+                    if let Some(inlined) = self.instance_action.pop().flatten()
+                        && let Some(root) = values.last()
+                    {
+                        self.mark_inlined(root, inlined);
+                    }
                 }
                 Frame::PopLetDefs(saved_defs, saved_insts) => {
                     self.exit_let((saved_defs, saved_insts))
@@ -1388,6 +1417,7 @@ impl<'a> Lowerer<'a> {
                         span,
                         cache_as: None,
                         env: self.let_envs.get(&id.name).cloned(),
+                        applied: (&[], self.current_module()),
                     });
                 }
                 CtxResolution::Def(def) => {
@@ -1459,6 +1489,7 @@ impl<'a> Lowerer<'a> {
                         span,
                         cache_as: shareable.then(|| id.name.clone()),
                         env: self.let_envs.get(&id.name).cloned(),
+                        applied: (&[], self.current_module()),
                     });
                 }
                 // An operator named but not applied: it is being
@@ -1493,7 +1524,7 @@ impl<'a> Lowerer<'a> {
                         });
                         match open.cloned() {
                             Some(inst) => {
-                                self.push_instance_body(&inst, &id.name, &[], span, stack)?;
+                                self.push_instance_body(&inst, &id.name, None, &[], span, stack)?;
                             }
                             None => values.push(Kera::Var(Name::from(id.name.clone())).rc()),
                         }
@@ -1566,6 +1597,7 @@ impl<'a> Lowerer<'a> {
                 span,
                 cache_as: None,
                 env: self.let_envs.get(&id.name).cloned(),
+                applied: (args, self.current_module()),
             });
             for a in args.iter().rev() {
                 stack.push(Frame::Expand(a));
@@ -1716,6 +1748,7 @@ impl<'a> Lowerer<'a> {
                     span,
                     cache_as: None,
                     env,
+                    applied: (args, self.current_module()),
                 });
                 for a in value_args.into_iter().rev() {
                     stack.push(Frame::Expand(a));
@@ -2375,6 +2408,7 @@ impl<'a> Lowerer<'a> {
                     span,
                     cache_as: None,
                     env,
+                    applied: (&[], None),
                 });
                 stack.push(Frame::Expand(rhs));
                 stack.push(Frame::Expand(lhs));
@@ -2421,6 +2455,7 @@ impl<'a> Lowerer<'a> {
                     span,
                     cache_as: None,
                     env,
+                    applied: (&[], None),
                 });
                 stack.push(Frame::Expand(operand));
             }

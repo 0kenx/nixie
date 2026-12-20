@@ -213,8 +213,40 @@ impl<'a> Lowerer<'a> {
             builtin: false,
         };
         let mut stack: Vec<Frame<'a>> = Vec::new();
-        self.push_instance_frames(&inst, Vec::new(), expr, &[], expr.span, &mut stack)?;
+        self.push_instance_frames(
+            &inst,
+            Vec::new(),
+            Member::Inline,
+            expr,
+            &[],
+            expr.span,
+            &mut stack,
+        )?;
         self.run_frames(stack, expr.span)
+    }
+
+    /// The surface names bound in the scopes in force – by a quantifier, by a
+    /// definition's parameter, by a `LET` kept for an evaluating consumer –
+    /// for the level rule of the action names ([`Self::with_action_names`]):
+    /// SANY reads each as of the constant level.
+    pub(crate) fn bound_surface_names(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for scope in &self.scopes {
+            for (name, binding) in scope {
+                if matches!(binding, Binding::Bound(_) | Binding::Value(_)) && !out.contains(name) {
+                    out.push(name.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// The module the expression being lowered is written in: the innermost
+    /// instance's module, else the module of the walk – where an application's
+    /// arguments are read, for the level rule of the action names
+    /// ([`Self::with_action_names`]).
+    pub(crate) fn current_module(&self) -> Option<&'a Module> {
+        self.ctx.last().map(|c| c.module).or(self.lower_module)
     }
 
     /// Override the total work budget, in steps of the lowering walk.

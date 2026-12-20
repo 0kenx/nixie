@@ -14,6 +14,7 @@
 //! set is taken, and a successor is emitted only when every variable is
 //! assigned and every guard on the way held.
 
+use super::names::{Actions, Role};
 use nixie_tla::{EvalErrorKind, Evaluator, Kera, KeraRef, Name, Value};
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
@@ -62,12 +63,35 @@ pub(crate) struct Gen {
     /// Whether the walk stops at the first branch instead of taking it:
     /// enabledness only, no successor built. Set by [`Gen::enabled`].
     probe: bool,
+    /// TLC's split of `Next` into actions, when the search names its steps
+    /// ([`Gen::with_actions`]); `None` when it does not.
+    actions: Option<Rc<Actions>>,
+    /// The action in force: the name TLC gives the step, set as each pending
+    /// conjunct is taken, and read when a successor is emitted.
+    action: Option<Name>,
 }
 
-/// One pending piece of the conjunction: a term, and the binders that were
-/// in scope where it was reached (bound in the environment already – the
-/// list is what to unbind when the branch is done).
-type Todo = Vec<KeraRef>;
+/// One pending piece of the conjunction: the term; the action in force where
+/// it was pushed, which is the step's name unless a role at the term says
+/// otherwise; and whether it is inside one action's leaf, where no role is
+/// read – a shared body reached below a leaf keeps the leaf's name, whatever
+/// name it took where it was split.
+#[derive(Clone)]
+struct Pending {
+    /// The term.
+    t: KeraRef,
+    /// The action in force where it was pushed.
+    action: Option<Name>,
+    /// Whether it is below the root of one action.
+    inside: bool,
+}
+
+type Todo = Vec<Pending>;
+
+/// What the enumeration hands back for a successor: the assignment, and the
+/// action in force – TLC's name for the step ([`Gen::with_actions`]), `None`
+/// when the walk names none.
+pub(crate) type Emit<'e> = dyn FnMut(&Assignment, Option<&Name>) -> bool + 'e;
 
 impl Gen {
     pub(crate) fn new(vars: Rc<HashSet<Name>>) -> Self {
@@ -78,6 +102,18 @@ impl Gen {
             trail: Vec::new(),
             primes: HashMap::default(),
             probe: false,
+            actions: None,
+            action: None,
+        }
+    }
+
+    /// The enumerator with TLC's split of `Next` into actions
+    /// ([`Actions`]): every successor is handed to `emit` under the name
+    /// TLC gives its step. Without it, under `None`.
+    pub(crate) fn with_actions(vars: Rc<HashSet<Name>>, actions: Rc<Actions>) -> Self {
+        Self {
+            actions: Some(actions),
+            ..Self::new(vars)
         }
     }
 
@@ -104,7 +140,7 @@ impl Gen {
         env: &mut nixie_tla::Env,
     ) -> Result<Option<bool>, Stuck> {
         self.probe = true;
-        let out = self.enumerate(Mode::Action, action, env, &mut |_| false);
+        let out = self.enumerate(Mode::Action, action, env, &mut |_, _| false);
         self.probe = false;
         Ok(match out {
             // The walk reached its end and asked for the successor: enabled.
@@ -169,12 +205,17 @@ impl Gen {
         mode: Mode,
         action: &KeraRef,
         env: &mut nixie_tla::Env,
-        emit: &mut dyn FnMut(&Assignment) -> bool,
+        emit: &mut Emit<'_>,
     ) -> Result<bool, Stuck> {
         let mut next = Assignment::default();
-        let todo: Todo = vec![Rc::clone(action)];
+        let todo: Todo = vec![Pending {
+            t: Rc::clone(action),
+            action: None,
+            inside: false,
+        }];
         self.nesting = 0;
         self.trail.clear();
+        self.action = None;
         // A recursive call's value is kept for the state being expanded –
         // never in `Init`, whose partial state changes under it.
         self.ev.set_call_memo(mode == Mode::Action);
@@ -192,7 +233,7 @@ impl Gen {
         mut todo: Todo,
         env: &mut nixie_tla::Env,
         next: &mut Assignment,
-        emit: &mut dyn FnMut(&Assignment) -> bool,
+        emit: &mut Emit<'_>,
     ) -> Result<bool, Stuck> {
         self.nesting += 1;
         if self.nesting > MAX_NESTING {
@@ -211,16 +252,16 @@ impl Gen {
         todo: &mut Todo,
         env: &mut nixie_tla::Env,
         next: &mut Assignment,
-        emit: &mut dyn FnMut(&Assignment) -> bool,
+        emit: &mut Emit<'_>,
     ) -> Result<bool, Stuck> {
         // Conjuncts that only shape the work (`/\`, `TRUE`) are consumed in
         // a loop; the first that branches or assigns recurses.
         loop {
-            let Some(t) = todo.pop() else {
+            let Some(p) = todo.pop() else {
                 // Every conjunct held. A probe reports the action enabled
                 // and asks nothing of the assignment.
                 if self.probe {
-                    return Ok(emit(next));
+                    return Ok(emit(next, self.action.as_ref()));
                 }
                 // A successor, if it is complete.
                 if let Some(missing) = self.unassigned(mode, env, next) {
@@ -238,13 +279,37 @@ impl Gen {
                         .filter_map(|v| env.get(v).map(|x| (v.clone(), x.clone())))
                         .collect(),
                 };
-                return Ok(emit(&full));
+                return Ok(emit(&full, self.action.as_ref()));
             };
+            // The action in force at this conjunct, and whether it is below
+            // the root of one action: the role of the term under TLC's split
+            // of `Next` says, unless the conjunct is already inside one.
+            let Pending { t, action, inside } = p;
+            let mut inside = inside;
+            if !inside && let Some(roles) = &self.actions {
+                self.action = match roles.role(&t) {
+                    Some(Role::Split(Some(n))) => Some(n.clone()),
+                    Some(Role::Leaf(n)) => {
+                        inside = true;
+                        Some(n.clone())
+                    }
+                    // Split or whole is decided when the `\E` is read, under
+                    // its binders' values; either way the name is this one.
+                    Some(Role::Binder { name, .. }) => Some(name.clone()),
+                    Some(Role::Split(None)) | None => action,
+                };
+            } else {
+                self.action = action;
+            }
             match t.as_ref() {
                 Kera::And(xs) => {
                     // Source order: the first conjunct is processed first, so
                     // it goes on top.
-                    todo.extend(xs.iter().rev().cloned());
+                    todo.extend(xs.iter().rev().map(|x| Pending {
+                        t: Rc::clone(x),
+                        action: self.action.clone(),
+                        inside,
+                    }));
                 }
                 Kera::Bool(true) => {}
                 Kera::Bool(false) => return Ok(true),
@@ -265,11 +330,15 @@ impl Gen {
                         }
                     }
                     if self.probe {
-                        return Ok(emit(next));
+                        return Ok(emit(next, self.action.as_ref()));
                     }
                     for x in xs {
                         let mut branch = todo.clone();
-                        branch.push(Rc::clone(x));
+                        branch.push(Pending {
+                            t: Rc::clone(x),
+                            action: self.action.clone(),
+                            inside,
+                        });
                         let saved = self.snapshot(mode, env, next);
                         let go_on = self.walk(mode, branch, env, next, emit);
                         self.restore(mode, env, next, saved);
@@ -284,7 +353,11 @@ impl Gen {
                 // walked like any other conjunct.
                 Kera::Let { var, value, body } => {
                     self.ev.bind_lazy(var, value, env, mode == Mode::Action);
-                    todo.push(Rc::clone(body));
+                    todo.push(Pending {
+                        t: Rc::clone(body),
+                        action: self.action.clone(),
+                        inside,
+                    });
                 }
                 Kera::Exists { var, set, body } => {
                     if self.guard_first(mode, &t) {
@@ -315,12 +388,25 @@ impl Gen {
                         return if members.is_empty() {
                             Ok(true)
                         } else {
-                            Ok(emit(next))
+                            Ok(emit(next, self.action.as_ref()))
                         };
+                    }
+                    // TLC enumerates a bound that reads a binder with no
+                    // state, under each binding; where it cannot, the whole
+                    // `\E` is one action and nothing below it is split.
+                    if let Some(roles) = &self.actions
+                        && matches!(roles.role(&t), Some(Role::Binder { .. }))
+                        && !roles.enumerable(&t, set, env)
+                    {
+                        inside = true;
                     }
                     for m in members.iter().cloned() {
                         let mut branch = todo.clone();
-                        branch.push(Rc::clone(body));
+                        branch.push(Pending {
+                            t: Rc::clone(body),
+                            action: self.action.clone(),
+                            inside,
+                        });
                         let prev = env.insert(var.clone(), m);
                         let saved = self.snapshot(mode, env, next);
                         let go_on = self.walk(mode, branch, env, next, emit);
@@ -336,8 +422,16 @@ impl Gen {
                     return Ok(true);
                 }
                 Kera::Ite(c, a, b) => match self.eval(mode, c, env, next)? {
-                    Some(Value::Bool(true)) => todo.push(Rc::clone(a)),
-                    Some(Value::Bool(false)) => todo.push(Rc::clone(b)),
+                    Some(Value::Bool(true)) => todo.push(Pending {
+                        t: Rc::clone(a),
+                        action: self.action.clone(),
+                        inside,
+                    }),
+                    Some(Value::Bool(false)) => todo.push(Pending {
+                        t: Rc::clone(b),
+                        action: self.action.clone(),
+                        inside,
+                    }),
                     Some(other) => {
                         return Err(Stuck(format!(
                             "an `IF` condition is {}, not a boolean",
@@ -349,12 +443,16 @@ impl Gen {
                     // /\ b)`, which is what `IF` means at action level.
                     None => {
                         if self.probe {
-                            return Ok(emit(next));
+                            return Ok(emit(next, self.action.as_ref()));
                         }
                         let left = Kera::And(vec![Rc::clone(c), Rc::clone(a)]).rc();
                         let right =
                             Kera::And(vec![Kera::Not(Rc::clone(c)).rc(), Rc::clone(b)]).rc();
-                        todo.push(Kera::Or(vec![left, right]).rc());
+                        todo.push(Pending {
+                            t: Kera::Or(vec![left, right]).rc(),
+                            action: self.action.clone(),
+                            inside,
+                        });
                     }
                 },
                 Kera::Eq(l, r) => {
@@ -393,7 +491,7 @@ impl Gen {
                         return if members.is_empty() {
                             Ok(true)
                         } else {
-                            Ok(emit(next))
+                            Ok(emit(next, self.action.as_ref()))
                         };
                     }
                     for m in members.iter().cloned() {
@@ -429,7 +527,7 @@ impl Gen {
         todo: &mut Todo,
         env: &mut nixie_tla::Env,
         next: &mut Assignment,
-        emit: &mut dyn FnMut(&Assignment) -> bool,
+        emit: &mut Emit<'_>,
     ) -> Result<Option<bool>, Stuck> {
         let targets = self.targets(mode, pattern, env, next);
         let Some(targets) = targets else {

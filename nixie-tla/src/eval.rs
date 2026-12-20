@@ -339,6 +339,15 @@ impl Folder {
             .get(&std::rc::Rc::as_ptr(term))
             .map_or_else(|| std::rc::Rc::clone(term), |(_, f)| std::rc::Rc::clone(f))
     }
+
+    /// The node that stands, in the folded terms, for the one whose identity
+    /// was `at`: itself when nothing at or below it was folded. A consumer
+    /// that keyed something by a node's identity before folding reads it back
+    /// through this; `None` for a node this folder never saw.
+    #[must_use]
+    pub fn rewritten(&self, at: *const Kera) -> Option<KeraRef> {
+        self.done.get(&at).map(|(_, f)| std::rc::Rc::clone(f))
+    }
 }
 
 std::thread_local! {

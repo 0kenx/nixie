@@ -49,14 +49,22 @@
 //! says so. [`Options::audit`] checks what each reduction rests on, by
 //! brute force, on every state it reduces.
 //!
+//! # The state graph
+//!
+//! [`Options::dump`] writes the graph as TLC's `-dump dot,actionlabels`
+//! does, every step under the name of the action that took it, as TLC names
+//! it ([`names`]): the name a machine is held to a model through.
+//!
 //! # What it does not do (yet)
 //!
 //! The values are `nixie_tla::Value`s – trees, cloned freely – and the
 //! search is one thread. TLC fingerprints states and runs many workers.
-//! `CHOOSE` is the evaluator's: the least satisfying member in `Value`'s
-//! order, which is one legitimate fixed choice and not necessarily TLC's.
+//! `CHOOSE` is TLC's own: the least satisfying member in the order of
+//! [`nixie_tla::Value`], which is TLC's `Value.compareTo`, as TLC 2.19
+//! normalizes a set before it enumerates it.
 
 pub(crate) mod actions;
+pub(crate) mod names;
 pub(crate) mod successors;
 
 use crate::bmc::prove::{Collapsed, Constants, Envs, Facts, Graph, States, Stop};
@@ -64,7 +72,9 @@ use crate::bmc::{InvariantKind, SetupError, SpecRoles};
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
 use actions::{Action, Actions};
-use nixie_tla::{Evaluator, Kera, KeraRef, Lowerer, Name, Temporal, Value};
+use names::Dot;
+use nixie_tla::kera::Name;
+use nixie_tla::{Evaluator, Kera, KeraRef, Lowerer, Temporal, Value};
 use nixie_tla_syntax::{LoadedSpec, Module, TlcConfig, UnitKind};
 use std::cell::RefCell;
 
@@ -97,6 +107,9 @@ pub struct Spec {
     state_constraints: Vec<KeraRef>,
     action_constraints: Vec<KeraRef>,
     recursive: Rc<nixie_tla::Map<String, nixie_tla::kera::RecDef>>,
+    /// TLC's split of `next` into named actions, by node: what names a step
+    /// ([`crate::explicit::names`]).
+    actions: Rc<names::Actions>,
     /// What of the configuration was read and not acted on, said out loud.
     pub notes: Vec<String>,
 }
@@ -179,6 +192,11 @@ pub struct Options {
     /// their footprints say.
     #[cfg(test)]
     pub(crate) pretend_independent: Option<(usize, usize)>,
+    /// Write the state graph to this file as TLC's `-dump dot,actionlabels`
+    /// does ([`crate::explicit::names`]): every state reached with its
+    /// variables, every step generated with the name of the action that took
+    /// it, in TLC's format. The whole graph, so not with `reduce`.
+    pub dump: Option<std::path::PathBuf>,
 }
 
 impl Default for Options {
@@ -190,6 +208,7 @@ impl Default for Options {
             audit: false,
             #[cfg(test)]
             pretend_independent: None,
+            dump: None,
         }
     }
 }
@@ -227,11 +246,27 @@ pub struct Stats {
     /// How many states the search had found when it asked the solver's
     /// 1-induction ([`check_inductively`]); `None` when it never did.
     pub induction_at: Option<usize>,
+    /// The states and the steps of the state graph written
+    /// ([`Options::dump`]); `None` when none was.
+    pub dumped: Option<(usize, usize)>,
 }
 
 /// The most replays the cycle condition may ask for before the search is
 /// given up for the unreduced one.
 const MAX_REPLAYS: usize = 32;
+
+/// The lowerer's work budget for the explicit engine, in steps of the
+/// lowering walk: a hundred times the encoder's
+/// ([`nixie_tla::lower::DEFAULT_STEP_BUDGET`]).
+///
+/// That one is set to fail *fast* on inlining that doubles at every level,
+/// which the SMT encoder meets on a whole term it then encodes once. This
+/// engine lowers `Next` whole where TLC's laziness never would, and a model
+/// of thirty actions over shared helpers – mitos's Syscall, with its
+/// fairness lowered per task – is ordinary at 3 million steps (1.2 s). A
+/// blow-up still ends in the same diagnostic, in seconds rather than a tenth
+/// of one.
+const LOWERING_BUDGET: usize = 100 * nixie_tla::lower::DEFAULT_STEP_BUDGET;
 
 /// The answer.
 #[derive(Debug)]
@@ -298,7 +333,9 @@ impl Spec {
         let mut low = Lowerer::new()
             .with_recursive_calls()
             .with_enabled()
-            .with_let_bindings();
+            .with_let_bindings()
+            .with_action_names()
+            .with_step_budget(LOWERING_BUDGET);
         low.add_spec(spec);
         let mut notes: Vec<String> = Vec::new();
         // The configuration, as the bounded checker applies it: `<-` rebinds
@@ -348,7 +385,13 @@ impl Spec {
                 why: format!("the instantiated module `{name}` {why}"),
             });
         }
-        let reports = nixie_tla_syntax::check_spec(spec);
+        // The level check once: the reports the roles are read through, and
+        // the checker kept for the arguments of the action names below.
+        let mut levels = nixie_tla_syntax::levels_of_spec(spec);
+        let reports: Vec<(String, nixie_tla_syntax::LevelReport)> = levels
+            .iter()
+            .map(|(name, l)| (name.clone(), l.report()))
+            .collect();
 
         // `Init`: every conjunct, a prime in it read in the initial state.
         let mut init_parts = Vec::with_capacity(roles.init.len());
@@ -491,7 +534,7 @@ impl Spec {
         // conjuncts assign the variables they name, nor the temporal and
         // fairness terms, which other readers take apart.
         let plan = nixie_tla::memo::plan;
-        let next = plan(&next);
+        let (next, planned) = nixie_tla::memo::plan_mapped(&next);
         let invs: Vec<(String, KeraRef)> = invs.into_iter().map(|(n, k)| (n, plan(&k))).collect();
         let action_invs: Vec<(String, KeraRef)> = action_invs
             .into_iter()
@@ -509,6 +552,20 @@ impl Spec {
                 })
                 .collect::<nixie_tla::Map<_, _>>(),
         );
+        // The action marks were keyed by the nodes as they were lowered; the
+        // folding and the plan rebuilt the parents of what they changed, so
+        // each mark follows its node through both.
+        let mut marks: nixie_tla::Map<*const Kera, nixie_tla::lower::ActionMark<'_>> =
+            nixie_tla::Map::default();
+        if let Some(recorded) = low.action_marks() {
+            for (at, mark) in recorded {
+                // A plan that wrapped nothing keeps every node as it was.
+                if let Some(folded) = folder.rewritten(*at) {
+                    let now = planned.get(std::rc::Rc::as_ptr(&folded)).unwrap_or(folded);
+                    marks.insert(std::rc::Rc::as_ptr(&now), mark.clone());
+                }
+            }
+        }
         // What each state invariant reads, to keep its evaluations by it.
         let invariant_reads: Vec<Option<Vec<usize>>> = invs
             .iter()
@@ -523,6 +580,23 @@ impl Spec {
                 })
             })
             .collect();
+        // TLC's names for the steps of `next` ([`names`]): the marks resolved
+        // into one role per node the enumeration walks through, with SANY's
+        // levels of the arguments and the evaluator for a constant bound.
+        let root = match &roles.next {
+            nixie_tla_syntax::RoleSource::Name { name, .. } => Name::from(name.as_str()),
+            nixie_tla_syntax::RoleSource::Expr { .. } => Name::from("UnnamedAction"),
+        };
+        let actions = {
+            let _scope = nixie_tla::RecursiveScope::enter(Rc::clone(&recursive));
+            Rc::new(names::Actions::build(
+                &next,
+                &marks,
+                &mut levels,
+                &var_set,
+                root,
+            ))
+        };
         Ok(Self {
             vars,
             invariant_reads,
@@ -537,6 +611,7 @@ impl Spec {
             state_constraints,
             action_constraints,
             recursive,
+            actions,
             notes,
         })
     }
@@ -1004,7 +1079,7 @@ pub fn check_inductively(
 fn initial_states(spec: &Spec, succ: &mut Gen) -> Result<Vec<Assignment>, String> {
     let mut inits: Vec<Assignment> = Vec::new();
     let mut env = nixie_tla::Env::default();
-    succ.enumerate(Mode::Init, &spec.init, &mut env, &mut |a| {
+    succ.enumerate(Mode::Init, &spec.init, &mut env, &mut |a, _| {
         inits.push(a.clone());
         true
     })
@@ -1023,7 +1098,7 @@ fn scoped<T>(spec: &Spec, f: impl FnOnce() -> T) -> T {
         let mut succ = Gen::new(Rc::clone(&vars));
         let mut env = env.clone();
         let mut found = false;
-        succ.enumerate(Mode::Action, a, &mut env, &mut |_| {
+        succ.enumerate(Mode::Action, a, &mut env, &mut |_, _| {
             found = true;
             false
         })
@@ -1053,10 +1128,52 @@ fn check_inner(
     spec: &Spec,
     opts: &Options,
     stats: &mut Stats,
+    gate: Option<(usize, &mut dyn FnMut(&Spec) -> Vec<Proved>)>,
+) -> Result<Verdict, String> {
+    // The state graph ([`Options::dump`]): opened before the first state,
+    // written as the search goes, closed whatever the search found – TLC
+    // leaves a graph it wrote whole at the end of its run, and one it
+    // stopped short where the error was.
+    let mut dump = match &opts.dump {
+        Some(path) => Some(Dot::open(path).map_err(|e| {
+            format!(
+                "the state graph cannot be written to {}: {e}",
+                path.display()
+            )
+        })?),
+        None => None,
+    };
+    let out = search_inner(spec, opts, stats, gate, &mut dump);
+    if let Some(d) = dump {
+        stats.dumped = Some(
+            d.finish()
+                .map_err(|e| format!("the state graph could not be written: {e}"))?,
+        );
+    }
+    out
+}
+
+/// An error writing the graph, in the search's own words.
+fn unwritable(e: std::io::Error) -> String {
+    format!("the state graph could not be written: {e}")
+}
+
+#[allow(clippy::too_many_lines)]
+fn search_inner(
+    spec: &Spec,
+    opts: &Options,
+    stats: &mut Stats,
     mut gate: Option<(usize, &mut dyn FnMut(&Spec) -> Vec<Proved>)>,
+    dump: &mut Option<Dot>,
 ) -> Result<Verdict, String> {
     let vars = &spec.vars;
-    let mut succ = Gen::new(Rc::clone(&spec.var_set));
+    // With the graph written, every successor comes under the name TLC
+    // gives its step; without it, the walk reads no roles.
+    let mut succ = if dump.is_some() {
+        Gen::with_actions(Rc::clone(&spec.var_set), Rc::clone(&spec.actions))
+    } else {
+        Gen::new(Rc::clone(&spec.var_set))
+    };
     // Two evaluators, each keeping recursive calls' values for one state:
     // `ev` for a new state's invariants, `ev_step` for the steps out of the
     // state being expanded. One would mix the two states' values.
@@ -1164,10 +1281,19 @@ fn check_inner(
                  stats: &mut Stats,
                  succ: &mut Gen,
                  a: &nixie_tla::Env,
-                 parent: u32|
+                 parent: u32,
+                 mut dump: Option<&mut Dot>,
+                 action: Option<&Name>|
      -> Result<Admit, String> {
         let row = ex.row(vars, a)?;
         if let Some(&i) = ex.index.get(&row) {
+            // A step to a state seen before is a step of the graph all the
+            // same: TLC writes the edge, and no label.
+            if parent != u32::MAX
+                && let Some(d) = dump.as_deref_mut()
+            {
+                d.edge(parent, i, action).map_err(unwritable)?;
+            }
             return Ok(Admit::Known(i));
         }
         let mut env: nixie_tla::Env = vars
@@ -1193,6 +1319,16 @@ fn check_inner(
         ex.whole.push(false);
         if let Some(out) = ex.out.as_mut() {
             out.push(Vec::new());
+        }
+        // The state enters the graph as it enters the search, before its
+        // invariants are read: an initial state with a filled node, else the
+        // step that reached it and then its label, as TLC writes them.
+        if let Some(d) = dump.as_deref_mut() {
+            let from = (parent != u32::MAX).then_some(parent);
+            d.state(i, from, vars, a).map_err(unwritable)?;
+            if let Some(from) = from {
+                d.edge(from, i, action).map_err(unwritable)?;
+            }
         }
         for (k, ((name, inv), kept)) in spec.invariants.iter().zip(memo.iter_mut()).enumerate() {
             // One the solver proved is not checked: it holds of every
@@ -1299,6 +1435,8 @@ fn check_inner(
                 &mut succ,
                 a,
                 u32::MAX,
+                dump.as_mut(),
+                None,
             )? {
                 Admit::Fresh(i) => {
                     ex.initial.push(i);
@@ -1361,13 +1499,17 @@ fn check_inner(
                 let forced_here = forced.contains(&ex.rows[s as usize]);
                 let (mut succs, reduced) = match built.as_ref() {
                     Some(acts) if reducing && !forced_here => {
-                        successors(s, vars, acts, &spec.next, &mut env, &mut succ, opts.audit)?
+                        // The reduced search names no step: its graph is not
+                        // written (`--dump` is refused with `--reduce`).
+                        let (succs, reduced) =
+                            successors(s, vars, acts, &spec.next, &mut env, &mut succ, opts.audit)?;
+                        (succs.into_iter().map(|a| (a, None)).collect(), reduced)
                     }
                     _ => {
                         ex.whole[s as usize] = true;
-                        let mut succs: Vec<nixie_tla::Env> = Vec::new();
-                        succ.enumerate(Mode::Action, &spec.next, &mut env, &mut |a| {
-                            succs.push(a.clone());
+                        let mut succs: Vec<(nixie_tla::Env, Option<Name>)> = Vec::new();
+                        succ.enumerate(Mode::Action, &spec.next, &mut env, &mut |a, name| {
+                            succs.push((a.clone(), name.cloned()));
                             true
                         })
                         .map_err(|st| {
@@ -1391,7 +1533,7 @@ fn check_inner(
                 // The action constraints and invariants below read state `s`.
                 ev_step.forget_calls();
                 let mut seen_here: HashSet<u32> = HashSet::default();
-                for a in &mut succs {
+                for (a, action) in &mut succs {
                     stats.generated += 1;
                     let mut keep = true;
                     for c in &spec.action_constraints {
@@ -1437,6 +1579,8 @@ fn check_inner(
                         &mut succ,
                         a,
                         s,
+                        dump.as_mut(),
+                        action.as_ref(),
                     )? {
                         Admit::Fresh(t) => (t, true),
                         Admit::Known(t) => (t, false),
@@ -1603,7 +1747,7 @@ fn enabled_from(succ: &mut Gen, act: &Action, env: &mut nixie_tla::Env) -> Resul
     let mut on = succ.enabled(act.term(), env).ok().flatten();
     if on.is_none() {
         let mut found = false;
-        let out = succ.enumerate(Mode::Action, act.term(), env, &mut |_| {
+        let out = succ.enumerate(Mode::Action, act.term(), env, &mut |_, _| {
             found = true;
             false
         });
@@ -1623,7 +1767,7 @@ fn successors_from(
 ) -> Result<Vec<Assignment>, String> {
     bind(env, act);
     let mut out: Vec<Assignment> = Vec::new();
-    let r = succ.enumerate(Mode::Action, act.term(), env, &mut |a| {
+    let r = succ.enumerate(Mode::Action, act.term(), env, &mut |a, _| {
         out.push(a.clone());
         true
     });
@@ -1719,7 +1863,7 @@ fn successors(
     let whole = if audit {
         // `Next` as the whole search enumerates it, for the audit.
         let mut whole: Vec<Assignment> = Vec::new();
-        succ.enumerate(Mode::Action, next, env, &mut |a| {
+        succ.enumerate(Mode::Action, next, env, &mut |a, _| {
             whole.push(a.clone());
             true
         })
@@ -1988,7 +2132,7 @@ fn enabled(succ: &mut Gen, inst: &Instance, env: &State) -> Result<bool, String>
         env.insert(name.clone(), value.clone());
     }
     let mut found = false;
-    succ.enumerate(Mode::Action, &inst.step, &mut env, &mut |_| {
+    succ.enumerate(Mode::Action, &inst.step, &mut env, &mut |_, _| {
         found = true;
         false
     })
