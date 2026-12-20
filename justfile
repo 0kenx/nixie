@@ -197,6 +197,7 @@ verify:
     just overflow-gate
     just ledger-gate
     just debug-only-gate
+    just recursion-gate
     just state-gate
     just cite-gate
     just config-gate
@@ -331,6 +332,22 @@ debug-only-gate:
     #!/usr/bin/env bash
     set -uo pipefail
     python3 scripts/debug_only_places.py
+
+# A walker that recurses on its input goes as deep as the input, and a stack
+# that runs out ends the process – `abort`, not a panic, and never `unknown`.
+# The rule (spec/system/verification.md §2.8): every recursion in a library
+# crate is seen and has a line in scripts/recursion_allowed.txt saying what
+# bounds its depth – it checks the stack budget, a cap bounds it, its depth
+# is a logarithm of the size, or it is unchecked and tracked.  The audit is
+# `scripts/recursion_audit.py`: it reads the MIR of the unoptimized build of
+# every library crate (nothing is inlined away there), takes each crate's
+# call graph and fails on a recursion without a line, on a stale line and on
+# a `budget` line whose function calls no budget.  A cold target directory
+# pays a check of every library crate; a warm one, under a minute.
+recursion-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/recursion_audit.py
 
 # Functional state is the solver's own (ADR 0025): no map, flag or cache a
 # verdict depends on lives on the thread or in a static, where two solvers

@@ -44,6 +44,22 @@ A contribution lands on `main` only after:
    does: `bench/differential/two_build.py` runs the parity corpus and the
    soundness pins through both binaries and is red on any verdict that
    differs (§6.4).
+8. **Every recursion is seen and bounded or excused in writing.**  A walker
+   that recurses on its input goes as deep as the input, and a stack that
+   runs out ends the process – `abort`, not a panic, and never `unknown`
+   ([`solver.md`](solver.md) §3: a check ends in finite time on every
+   budget).  The remedy
+   is ordered: make it a loop over a work list; else check the stack budget
+   before recursing; else a line in
+   [`scripts/recursion_allowed.txt`](../../scripts/recursion_allowed.txt)
+   says what bounds the depth – a cap, a logarithm of the size – or says
+   the recursion is unchecked and names the issue that tracks it.
+   `just recursion-gate` reads the MIR of the unoptimized build of every
+   library crate (nothing is inlined away there), takes each crate's call
+   graph and fails on a recursion without a line, on a stale line and on a
+   `budget` line whose function calls no budget.  A call through a trait
+   object or a function pointer is not in the graph; the audit prints how
+   many such sites there are, so the blind spot is counted.
 3. **A test that cannot run its input never reports success**
    ([`tooling.md`](tooling.md) §4.3): the soundness pins that read the
    external corpora fail loudly without them, and the two pins whose
@@ -80,6 +96,7 @@ A gate is a recipe that fails on a rule violation. Each names its rule.
 | overflow | `just overflow-gate` | rustc builds a profile that ships without `overflow_checks`, or builds `competition` with it | [`engineering.md`](engineering.md) §1.4 (ADR [0032](../ADRs/0032-overflow-is-a-panic-in-every-build.md)) |
 | soundness ledger | `just ledger-gate` | an invariant or a census row names no test, a named test is not a function in the tree, or a census row's study is missing | [`soundness-ledger.md`](soundness-ledger.md) §2 |
 | debug-only checks | `just debug-only-gate` | a `debug_assert!` or `cfg(debug_assertions)` site in a library crate's production code with no row in the debug-only ledger, a row whose count moved, a stale row or a row with no class | [`verification.md`](verification.md) §2.7 |
+| recursion | `just recursion-gate` | a function on a cycle of a library crate's call graph with no line in `scripts/recursion_allowed.txt`, a line that excuses nothing, or a `budget` line whose function calls no budget | [`verification.md`](verification.md) §2.8 |
 | unused dependencies | `cargo machete` in `just lint`; the edge count in `just doc-gate` | a third-party dependency no source of the member names; a workspace edge no production file of the dependent names | [`engineering.md`](engineering.md) §4.4 |
 | public API | `just audit-pub` | the number of public items no other crate names rises above the recorded ceiling | [`engineering.md`](engineering.md) §3.4 |
 | manifests | `just manifest-gate` | a member does not inherit `rust-version`, `version` or `edition` from `[workspace.package]` | [`engineering.md`](engineering.md) §1.5 |
