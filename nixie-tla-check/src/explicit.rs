@@ -53,7 +53,7 @@
 //!
 //! [`Options::dump`] writes the graph as TLC's `-dump dot,actionlabels`
 //! does, every step under the name of the action that took it, as TLC names
-//! it ([`names`]): the name a machine is held to a model through.
+//! it (`names`): the name a machine is held to a model through.
 //!
 //! # What it does not do (yet)
 //!
@@ -193,7 +193,7 @@ pub struct Options {
     #[cfg(test)]
     pub(crate) pretend_independent: Option<(usize, usize)>,
     /// Write the state graph to this file as TLC's `-dump dot,actionlabels`
-    /// does ([`crate::explicit::names`]): every state reached with its
+    /// does (`explicit::names`): every state reached with its
     /// variables, every step generated with the name of the action that took
     /// it, in TLC's format. The whole graph, so not with `reduce`.
     pub dump: Option<std::path::PathBuf>,

@@ -460,7 +460,7 @@ pub fn check_module_in(module: &Module, imports: &Imports) -> LevelReport {
 }
 
 /// One module's level checker, kept after its definitions were checked: the
-/// module's names stay bound, so [`Self::level`] answers for an expression
+/// module's names stay bound, so [`Self::level_in`] answers for an expression
 /// written in the module, binders and shadowing included, as SANY computes
 /// levels. The report of the definitions is [`Self::report`].
 #[derive(Default)]
