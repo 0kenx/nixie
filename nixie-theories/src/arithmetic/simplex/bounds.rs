@@ -1711,15 +1711,52 @@ impl Simplex {
     /// (propagation is an optimization; a wrapped bound would fabricate a
     /// consequence the row does not entail – the same class the
     /// `update_assignment` fix closes on the assignment side).
+    ///
+    /// The same value and the same failure as the four checked operations
+    /// written out, with an operation left out only where its outcome is
+    /// fixed: a factor that is zero (the product is zero and cannot fail),
+    /// a coefficient of one (the product is the factor), and a zero addend
+    /// on an integer sum (`n + 0`).  A zero addend on a FRACTIONAL sum still
+    /// goes through the addition: its failure there is the trait's, and is
+    /// kept.  On QF_UFLIA `xs_8_13` this function and the arithmetic it
+    /// calls are 42 % of the tableau bound pass at the final check
+    /// (issue #260).
     pub(crate) fn delta_acc(
         sum: &mut DeltaRational,
         value: &DeltaRational,
         coef: &Rational64,
     ) -> Option<()> {
-        let pr = checked_eval_mul(&value.real, coef)?;
-        let pd = checked_eval_mul(&value.delta, coef)?;
-        sum.real = checked_eval_add(&sum.real, &pr)?;
-        sum.delta = checked_eval_add(&sum.delta, &pd)?;
+        let pr = Self::scaled(&value.real, coef)?;
+        let pd = Self::scaled(&value.delta, coef)?;
+        Self::accumulate(&mut sum.real, pr)?;
+        Self::accumulate(&mut sum.delta, pd)?;
+        Some(())
+    }
+
+    /// `value * coef` as `checked_eval_mul` computes it, without the
+    /// operation when a factor is zero or the coefficient is one: with a
+    /// zero factor the product is zero and cannot fail; with one it is
+    /// `value`.  (Minus one was tried the same way and is not worth its
+    /// branch: an integer product with it was already the integer path.)
+    #[inline]
+    fn scaled(value: &Rational64, coef: &Rational64) -> Option<Rational64> {
+        if coef.is_one() {
+            return Some(*value);
+        }
+        if coef.is_zero() || value.is_zero() {
+            return Some(Rational64::zero());
+        }
+        checked_eval_mul(value, coef)
+    }
+
+    /// `*sum += addend` as `checked_eval_add` computes it, without the
+    /// operation when `addend` is zero and `sum` is an integer.
+    #[inline]
+    fn accumulate(sum: &mut Rational64, addend: Rational64) -> Option<()> {
+        if addend.is_zero() && sum.denom() == &1 {
+            return Some(());
+        }
+        *sum = checked_eval_add(sum, &addend)?;
         Some(())
     }
 

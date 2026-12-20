@@ -2763,8 +2763,15 @@ fn delta_evaluation_keeps_overflow_and_partial_accumulation_contract() {
     ];
     for initial in values {
         for value in values {
-            for c in [-2, -1, 0, 1, 2] {
-                let coef = Rational64::from_integer(c);
+            for coef in [
+                Rational64::from_integer(-2),
+                Rational64::from_integer(-1),
+                Rational64::zero(),
+                Rational64::one(),
+                Rational64::from_integer(2),
+                Rational64::new(1, 3),
+                Rational64::new(-2, 5),
+            ] {
                 let mut expected = initial;
                 let legacy = (|| -> Option<()> {
                     let pr = num_traits::CheckedMul::checked_mul(&value.real, &coef)?;
@@ -2988,6 +2995,62 @@ mod s6_scan_tests {
     }
 }
 
+/// The fast paths of `delta_acc` are the operations they skip: a unit
+/// coefficient adds the value itself and minus one subtracts it, a zero
+/// coefficient changes nothing, and a zero infinitesimal part leaves the delta sum alone –
+/// on an integer sum by skipping the addition, on a fractional sum by an
+/// addition that is still performed and still cannot fail.
+#[test]
+fn delta_accumulation_skips_only_what_is_fixed() {
+    let value = DeltaRational {
+        real: Rational64::new(2, 3),
+        delta: Rational64::zero(),
+    };
+    let mut sum = DeltaRational::from(5);
+    Simplex::delta_acc(&mut sum, &value, &Rational64::one()).unwrap();
+    assert_eq!(sum.real, Rational64::new(17, 3));
+    assert_eq!(sum.delta, Rational64::zero());
+
+    let mut sum = DeltaRational::from(5);
+    Simplex::delta_acc(&mut sum, &value, &Rational64::from_integer(-1)).unwrap();
+    assert_eq!(sum.real, Rational64::new(13, 3));
+    assert_eq!(sum.delta, Rational64::zero());
+
+    let before = sum;
+    Simplex::delta_acc(&mut sum, &DeltaRational::from(7), &Rational64::zero()).unwrap();
+    assert_eq!(sum, before);
+
+    let mut fractional = DeltaRational {
+        real: Rational64::from_integer(1),
+        delta: Rational64::new(1, 3),
+    };
+    Simplex::delta_acc(&mut fractional, &value, &Rational64::from_integer(3)).unwrap();
+    assert_eq!(fractional.real, Rational64::from_integer(3));
+    assert_eq!(fractional.delta, Rational64::new(1, 3));
+
+    // The failures are kept: a product past `i64` declines the sum, and so
+    // does the negation of `i64::MIN`, as the checked product does.
+    let mut overflow = DeltaRational::from(1);
+    assert_eq!(
+        Simplex::delta_acc(
+            &mut overflow,
+            &DeltaRational::from(i64::MAX),
+            &Rational64::from_integer(2)
+        ),
+        None
+    );
+    assert_eq!(overflow, DeltaRational::from(1));
+    let mut overflow = DeltaRational::from(1);
+    assert_eq!(
+        Simplex::delta_acc(
+            &mut overflow,
+            &DeltaRational::from(i64::MIN),
+            &Rational64::from_integer(-1)
+        ),
+        None
+    );
+    assert_eq!(overflow, DeltaRational::from(1));
+}
 mod violation_heap_tests {
     use super::*;
 

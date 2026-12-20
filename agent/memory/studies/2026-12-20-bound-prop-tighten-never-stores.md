@@ -168,8 +168,11 @@ identical in the two modes.
    `int_vars.contains` sites cost 0.01 % of the pass on `c7idw_s` (direction
    2 never runs), and the share is the walk over the tableau and the
    candidate lookups. The pass still runs at every final-check round, where
-   it is the slice-6 machinery of QF_LIA and QF_AUFLIA; whether its probes
-   matter there has not been measured.
+   it is the slice-6 machinery of QF_LIA and QF_AUFLIA. Measured the same
+   day in
+   [`2026-12-20-final-check-bound-pass.md`](2026-12-20-final-check-bound-pass.md):
+   under 1 % on ten QF_LIA cells, 28 % of `QF_UFLIA/wisas/xs_8_13`, and the
+   probes about 3 % of it there.
 2. `=tight` stays as the opt-in, with its price written in the code.
    Deleting the mode is a separate decision; the channel is armed for
    QF_UFIDL alone, so the census already covers everywhere it can run.

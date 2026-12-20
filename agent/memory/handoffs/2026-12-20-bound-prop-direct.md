@@ -7,6 +7,8 @@
 Rows worked: #260 (its second half answered, its first half re-scoped). Not
 touched: #145, #147, #148, #150, #152, #158, #235, #261–#264, the rest of
 #215. Issues opened: none.
+Continued by [`2026-12-20-delta-acc.md`](2026-12-20-delta-acc.md): its
+first "next" is measured and its first cut landed.
 
 ## Read this first
 
@@ -168,7 +170,12 @@ profile's line numbers are the binary's; shift them to the current file).
 
 ## Next, in order
 
-1. **Decide #260's fate with a measurement**: toggle-collect on
+1. **Done 2026-12-20** – measured on nine QF_LIA cells, two QF_AUFLIA and
+   three QF_UFLIA cells: 0.00 – 0.94 % in QF_LIA, 28 % of
+   `QF_UFLIA/wisas/xs_8_13`. The pass stands, re-aimed at its arithmetic;
+   the first cut landed
+   ([`2026-12-20-delta-acc.md`](2026-12-20-delta-acc.md)). What the item
+   said: **Decide #260's fate with a measurement**: toggle-collect on
    `propagate_bounds_in` at the final check, on a QF_LIA and a QF_AUFLIA
    cell of the probe corpus (the study's method, `--profile perf`). If the
    pass is still a large share there, its first half stands on that path; if
