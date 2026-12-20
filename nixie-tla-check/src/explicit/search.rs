@@ -762,13 +762,19 @@ impl<'s> Thread<'s> {
             let complete = match (out, why) {
                 (Ok(true), None) => true,
                 (Ok(false), None) => false,
-                (_, why) => {
+                (out, why) => {
+                    // Why the enumeration stopped: a row that could not be
+                    // read, or the walk's own refusal – as `ENABLED`'s.
+                    let why = why.unwrap_or_else(|| match out {
+                        Err(e) => format!("`ENABLED` of `{}`: {}", inst.rendered, e.0),
+                        Ok(_) => format!("`ENABLED` of `{}` was stopped", inst.rendered),
+                    });
                     fair_errors.push(FairError {
                         s,
                         phase: 0,
                         edge: 0,
                         instance: i,
-                        why: why.unwrap_or_else(|| "`ENABLED` of the step was stopped".to_string()),
+                        why,
                     });
                     steps.push((Vec::new(), true));
                     scoped.push(State::default());
