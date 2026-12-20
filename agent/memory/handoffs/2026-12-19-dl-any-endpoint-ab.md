@@ -5,7 +5,8 @@
 (its first "next"), and records
 [`../studies/2026-12-19-dl-any-endpoint-whole-logic.md`](../studies/2026-12-19-dl-any-endpoint-whole-logic.md).
 Rows worked: #246 (answered), #147 (its price found). Rows not touched: #145,
-#148, #158, #235, the rest of #215. Issues opened: none.
+#148, #158, #235, the rest of #215. Issues opened: none that day; the follow-ups are #260–#264, numbered in
+[`2026-12-19-dl-engine-relaxation.md`](2026-12-19-dl-engine-relaxation.md).
 
 ## Read this first
 
@@ -131,11 +132,13 @@ conflict-dense ones, where the seeded checks are.
    arithmetic, and its integer path landed with every counter identical.
 2. **The resync's vocabulary**, as an operation distinct from a reset (a
    reset may follow a recycled term manager), with `dlx-pc` as the control for
-   the trajectories it moves.
+   the trajectories it moves. **#263.**
 3. **Propagation on the general path** – the design the `pp-invariant`
    signature asks for; the clause-budget question is recorded in the code.
+   Recorded on #147 (comment of 2026-12-20).
 4. **Walls on a quiet box** for the knob, and the 63 undecided cells under a
    budget that finishes – for an opt-in consumer whose goals have the
-   store-chain shape of #158 (`rep_sat_24` × 0.21), not for the default.
+   store-chain shape of #158 (`rep_sat_24` × 0.21), not for the default. Under
+   #246.
 5. The previous handoff's items 2–5: #148's design question, #158's lemma
    count, #235, the rest of #215.

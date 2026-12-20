@@ -5,7 +5,8 @@
 first "next") and records
 [`../studies/2026-12-19-dl-engine-profiled-and-relaxed.md`](../studies/2026-12-19-dl-engine-profiled-and-relaxed.md).
 Rows worked: #147 (the engine's price, found and a third of it removed). Not
-touched: #145, #148, #158, #235, the rest of #215. Issues opened: none.
+touched: #145, #148, #158, #235, the rest of #215. Issues opened:
+#260–#264; the new evidence is attached to #147, #149, #152, #215 and #246.
 
 ## Read this first
 
@@ -162,13 +163,18 @@ all six identical.
    be the same answer without a hash. It is the simplex, and every
    arithmetic check runs it, so it is a solving-path change with everything
    that entails; #148's history (`set_lower_value` not monotone) says read
-   the row path's discipline first.
+   the row path's discipline first. **#260.**
 2. **The cycle explanation**: explain from the seeded run's parent forest,
    or bound the full run once a cycle is known. Soundness-critical; the new
-   property test is the net to build it under.
+   property test is the net to build it under. **#261.**
 3. **Finish the evidence of this landing if it is unfinished below**: the
    identity passes over QF_UFIDL and QF_IDL (resumable; `ident.py` skips what
    its file already holds), and walls on a quiet box.
-4. The previous handoff's items 2–5: the resync's vocabulary, propagation on
-   the general path, the knob's walls, #148's design question, #158's lemma
-   count, #235.
+4. **#262**, inert: a full check after every backtrack, and the queue
+   mechanics.
+5. **#264**: the `vlsat3_c87` trillions before the tenth conflict – 11 M a
+   propagation before any theory – and a budget of one that does not end
+   there.
+6. The previous handoff's items 2–5: the resync's vocabulary (#263),
+   propagation on the general path (the 2026-12-20 comment on #147), the
+   knob's walls (#246), #148's design question, #158's lemma count, #235.
