@@ -311,13 +311,35 @@ impl RupChecker {
 
 // ======== the solves ========
 
+/// The directory a test writes its proof to, removed when it goes out of
+/// scope – on a passing test and on a panicking one alike, so a failing pin
+/// leaves nothing behind in the temporary directory.
+struct ProofDir(std::path::PathBuf);
+
+impl ProofDir {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "nixie_sat_drat_tracer_{:?}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&path).expect("create the proof directory");
+        Self(path)
+    }
+}
+
+impl Drop for ProofDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A traced solve of `instance` under the CaDiCaL preset with the elimination
 /// clock at `elim_interval` conflicts: the verdict, the proof's text and the
 /// model.
 fn traced_solve(instance: &Fixture, elim_interval: u64) -> (SolverResult, String, Vec<LBool>) {
-    let dir = std::env::temp_dir().join(format!("nixie_sat_drat_tracer_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create the proof directory");
-    let proof = dir.join("proof.drat");
+    let dir = ProofDir::new();
+    let proof = dir.0.join("proof.drat");
     let mut config = ConfigPreset::CaDiCaL.config();
     config.elim_interval = elim_interval;
     let mut solver = Solver::with_config(config);
@@ -336,7 +358,6 @@ fn traced_solve(instance: &Fixture, elim_interval: u64) -> (SolverResult, String
     // clause finalizes the file.
     solver.flush_proof();
     let text = std::fs::read_to_string(&proof).expect("read the DRAT proof");
-    let _ = std::fs::remove_dir_all(&dir);
     (result, text, solver.model().to_vec())
 }
 

@@ -75,15 +75,23 @@ The audit, 99 instances, 60 s cap.
 
 | Binary | `unsat`, proof verified | `unsat`, proof refused | `sat`, model valid | `sat`, invalid model | beyond the cap |
 |---|---:|---:|---:|---:|---:|
+| base | 5 | 1 | 8 | **39** | 46 |
 | after defects 1–5 and 9 | 5 | 3 (`c7552`, `SCPC-500-5`, `AProVE07-21`) | 8 | 0 | 83 |
 | after all nine | 8 | 0 | 11 | 0 | 80 |
 
-The cap is wall-clock, and the box carried other work while the final row
-ran: nineteen instances decided against twenty-four in the row before.  Of
-the decided, nothing is wrong in the final row; the three refusals of the
-row before are on instances the final row also decided.
+The cap is wall-clock, and the box carried other work while the last row
+ran: nineteen instances decided against fifty-three in the first.  Of the
+decided, nothing is wrong in the last row; the three refusals of the row
+before are on instances the last row also decided.
 
-The three refusals of the first row went away with defects 6 and 7, and
+The base build was quick where it was wrong.  On `c7552`, unsatisfiable, it
+answered `sat` with a model violating one clause.  A like-for-like pass of
+the fixed build over the 53 instances the base decided, stopped at 40:
+6 proofs verified, 8 models valid, nothing wrong, 26 beyond the cap.  A
+formula that has lost resolvents is easier to satisfy; the base's quick
+answers were artifacts of that.
+
+The three refusals of the middle row went away with defects 6 and 7, and
 no other change between the two rows touches a line the checker reads:
 `c7552`'s proof verified once `force_level0` logged its units, before the
 elimination's own were.
