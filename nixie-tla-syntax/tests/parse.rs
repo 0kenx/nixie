@@ -358,6 +358,34 @@ fn brace_forms_are_distinguished() {
     ));
 }
 
+/// A map's element expression may hold a `\in` of its own before the
+/// map's `:`. The scan that tells a filter from a map reads a `\in` as the
+/// filter's only where it follows a pattern: `{IF x \in S THEN a ELSE b : x
+/// \in T}` was read as a filter, and refused with "expected an identifier,
+/// found `IF`" – a model of the corpus, with its six cells.
+#[test]
+fn a_membership_inside_a_map_s_element_is_no_filter_s() {
+    assert!(matches!(
+        expr("{IF x \\in S THEN a ELSE b : x \\in T}").kind,
+        ExprKind::SetMap { .. }
+    ));
+    assert!(matches!(
+        expr("{UNION {x \\in S : x > 1} : y \\in T}").kind,
+        ExprKind::SetMap { .. }
+    ));
+    assert!(matches!(
+        expr("{x \\in S : x \\in T}").kind,
+        ExprKind::SetFilter { .. }
+    ));
+    assert!(matches!(
+        expr("{<<x, y>> \\in S : x \\in T}").kind,
+        ExprKind::SetFilter {
+            pattern: Pattern::Tuple(_),
+            ..
+        }
+    ));
+}
+
 // ======== binders ========
 
 #[test]

@@ -2019,7 +2019,9 @@ impl Parser {
     /// Classify a `{ … }` form by scanning at bracket depth zero.
     ///
     /// `{a, b}` has no top-level `:`; `{x \in S : P}` has a `\in` before its
-    /// `:`; `{e : x \in S}` does not. This is the arbitrary lookahead that
+    /// `:` that follows a pattern; `{e : x \in S}` does not – a `\in` of
+    /// its own in `e`, as in `{IF x \in S THEN a ELSE b : x \in T}`, is no
+    /// filter's. This is the arbitrary lookahead that
     /// `agent/memory/guides/tla-frontend-design.md` §1.0 names as an obstacle to LR(1) – a
     /// Pratt parser can simply look.
     fn parse_brace(&mut self, start: Span) -> Result<Expr> {
@@ -2106,7 +2108,11 @@ impl Parser {
                     "{" | "[" | "(" | "<<" => depth += 1,
                     "}" if depth == 0 => return (None, saw_in),
                     "}" | "]" | ")" | ">>" => depth -= 1,
-                    "\\in" if depth == 0 && pending_binder_colons == 0 => saw_in = true,
+                    "\\in" if depth == 0 && pending_binder_colons == 0 && !saw_in => {
+                        // A filter's `\in` follows its pattern; in a map, an
+                        // element expression may hold one of its own.
+                        saw_in = self.patterns_end_at(n);
+                    }
                     ":" if depth == 0 => {
                         if pending_binder_colons > 0 {
                             pending_binder_colons -= 1;
@@ -2119,6 +2125,45 @@ impl Parser {
                 _ => {}
             }
             n += 1;
+        }
+    }
+
+    /// Whether the tokens from the brace to offset `n` are patterns alone,
+    /// comma-separated – an identifier each, or `<<` identifiers `>>` – so
+    /// that the `\in` at `n` is a filter's. The cursor is just past the
+    /// opening `{`.
+    fn patterns_end_at(&self, n: usize) -> bool {
+        let mut i = 0;
+        loop {
+            if self.peek_at(i).is_sym("<<") {
+                i += 1;
+                loop {
+                    if self.peek_at(i).kind != TokenKind::Ident {
+                        return false;
+                    }
+                    i += 1;
+                    if self.peek_at(i).is_sym(">>") {
+                        i += 1;
+                        break;
+                    }
+                    if !self.peek_at(i).is_sym(",") {
+                        return false;
+                    }
+                    i += 1;
+                }
+            } else {
+                if self.peek_at(i).kind != TokenKind::Ident {
+                    return false;
+                }
+                i += 1;
+            }
+            if i == n {
+                return true;
+            }
+            if !self.peek_at(i).is_sym(",") {
+                return false;
+            }
+            i += 1;
         }
     }
 

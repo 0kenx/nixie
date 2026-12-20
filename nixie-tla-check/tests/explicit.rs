@@ -790,3 +790,32 @@ Mut_Rule(n) == Mut_Up(n)
     );
     assert_eq!((st.states, st.generated), (2, 2), "the mutated rule's");
 }
+
+/// A set map whose element expression holds a membership of its own.
+const MAPPED: &str = r#"
+---- MODULE Mapped ----
+EXTENDS Naturals
+VARIABLES n
+Chosen == {1}
+M == {IF x \in Chosen THEN 10 ELSE x * 2 : x \in {1, 2, 3}}
+U == UNION {IF x \in Chosen THEN {10} ELSE {x * 2} : x \in {1, 2, 3}}
+W == {d \in U : d > 3}
+Init == n = 0
+Next == n < 5 /\ n' = n + 1
+Spec == Init /\ [][Next]_n
+Sum == M = {10, 4, 6} /\ U = {10, 4, 6} /\ W = {10, 4, 6}
+====
+"#;
+
+/// TLC 2.19: 6 states generated, 6 distinct states found, depth 6, no
+/// error. The module was refused before: "expected an identifier, found
+/// `IF`" – the `\in` of the map's element read as a filter's.
+#[test]
+fn a_map_whose_element_holds_a_membership_is_a_map() {
+    let (v, stats) = run(
+        MAPPED,
+        "SPECIFICATION Spec\nINVARIANT Sum\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!((stats.states, stats.generated, stats.depth), (6, 6, 6));
+}
