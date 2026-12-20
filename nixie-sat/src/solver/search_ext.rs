@@ -723,6 +723,17 @@ impl Solver {
                             return (SolverResult::Unknown, None);
                         }
                         self.save_model();
+                        // Nor one the reconstruction could not complete: a
+                        // model with a retired clause left false satisfies
+                        // nothing (`first_unsatisfied_retired_clause`).
+                        if let Some((entry, lits)) = self.first_unsatisfied_retired_clause() {
+                            self.debug_fail_reconstruction(entry, &lits);
+                            if assumptions.is_some() && self.trail.decision_level() > 0 {
+                                theory.on_backtrack(0);
+                                self.backtrack_with_phase_saving(0);
+                            }
+                            return (SolverResult::Unknown, None);
+                        }
                         self.debug_verify_model_input();
                         #[cfg(feature = "std")]
                         if let Some(path) = crate::diagnostics::diag().dump_cnf_at_sat {

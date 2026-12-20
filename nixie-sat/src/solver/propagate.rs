@@ -237,9 +237,11 @@ impl Solver {
                         {
                             self.stats.propagation_work.binary_assignments += 1;
                         }
-                        // LRAT: flush level-0 propagations to explicit derived units
-                        // so every level-0 literal carries a unit id.
-                        if self.lrat && self.trail.decision_level() == 0 {
+                        // Flush level-0 propagations to explicit derived units
+                        // so every level-0 literal carries a unit id, and the
+                        // line is in the proof for either tracer.
+                        self.debug_check_proof_holds(clause_id);
+                        if self.proof.is_some() && self.trail.decision_level() == 0 {
                             self.flush_level0_unit(implied_lit, clause_id);
                         }
                     }
@@ -621,8 +623,9 @@ impl Solver {
                         if crate::diagnostics::diag().reason_stats && !reason.is_null() {
                             self.count_reason_origin(reason);
                         }
-                        // LRAT: flush level-0 propagations to explicit derived units.
-                        if self.lrat && self.trail.decision_level() == 0 {
+                        // Flush level-0 propagations to explicit derived units.
+                        self.debug_check_proof_holds(reason);
+                        if self.proof.is_some() && self.trail.decision_level() == 0 {
                             self.flush_level0_unit(first, reason);
                         }
 
@@ -727,7 +730,8 @@ impl Solver {
                     if crate::diagnostics::diag().reason_stats && !reason.is_null() {
                         self.count_reason_origin(reason);
                     }
-                    if self.lrat && self.trail.decision_level() == 0 {
+                    self.debug_check_proof_holds(reason);
+                    if self.proof.is_some() && self.trail.decision_level() == 0 {
                         self.flush_level0_unit(literal, reason);
                     }
                     if self.config.enable_lazy_hyper_binary {
@@ -827,8 +831,13 @@ impl Solver {
             // The binary clause is: other_lit | implied
             // This means: ~other_lit -> implied, and ~implied -> other_lit
             if !self.has_binary_implication(other_lit.negate(), implied) {
-                // Learn this binary clause on-the-fly
+                // Learn this binary clause on-the-fly.  It is RUP on its
+                // reason clause and the level-0 units, and it is logged: a
+                // clause the database holds and the proof was never told of
+                // is a deletion the checker refuses (#226).
+                let proof_id = self.inprocessing_lemma_line(&binary_clause_lits);
                 let clause_id = self.clauses.add_learned(binary_clause_lits.iter().copied());
+                self.proof_set_clause_id(clause_id, proof_id);
 
                 // Register the clause in the two ledgers that make a learned
                 // clause retractable, exactly as the main CDCL loop's 1-UIP

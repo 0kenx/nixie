@@ -532,3 +532,38 @@ fn test_xor_propagator_backtrack_restores_matrix_for_reassignment() {
              post-backtrack, got {pending_second:?}"
     );
 }
+
+#[test]
+fn test_xor_detector_lists_the_classes_by_their_variable_sets() {
+    // #226: the classes came out in the iteration order of a `HashMap`,
+    // which is seeded per process, so no two runs of the same solve listed
+    // them alike.  Without a tracer the closure's result did not depend on
+    // the order; under a DRAT tracer every fact is a clause added in event
+    // order, so the search itself differed from one run to the next.
+    let detector = XorDetector::new(2, 4);
+    // Six parities `x ⊕ y = 0`, each `(¬x ∨ y) ∧ (x ∨ ¬y)`, declared in an
+    // order that is not the order of their variable sets.
+    let pairs = [[9, 1], [7, 3], [5, 0], [2, 8], [4, 6], [1, 3]];
+    let mut clauses = Vec::new();
+    let mut next_id = 0u32;
+    for [x, y] in pairs {
+        let (x, y) = (Var(x), Var(y));
+        for lits in [
+            vec![Lit::neg(x), Lit::pos(y)],
+            vec![Lit::pos(x), Lit::neg(y)],
+        ] {
+            clauses.push((lits, ClauseId(next_id)));
+            next_id += 1;
+        }
+    }
+
+    let xors = detector.detect_xor(&clauses);
+    let sets: Vec<Vec<Var>> = xors.iter().map(|x| x.vars.clone()).collect();
+    assert_eq!(sets.len(), 6, "every parity is a class: {sets:?}");
+    let mut by_set = sets.clone();
+    by_set.sort();
+    assert_eq!(
+        sets, by_set,
+        "the classes come in the order of their variable sets"
+    );
+}

@@ -40,6 +40,8 @@ mod cdclt_propagation_fixpoint_soundness;
 mod chrono_backtracking_soundness;
 #[path = "chrono_trail_level_filter_regression.rs"]
 mod chrono_trail_level_filter_regression;
+#[path = "drat_tracer_soundness.rs"]
+mod drat_tracer_soundness;
 #[path = "elimination_model_reconstruction.rs"]
 mod elimination_model_reconstruction;
 #[path = "elimination_soundness_regressions.rs"]

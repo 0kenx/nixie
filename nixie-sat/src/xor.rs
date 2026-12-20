@@ -837,7 +837,17 @@ impl XorDetector {
                 .push((polarities, *clause_id));
         }
 
-        // Check if clause groups form XOR constraints
+        // Check if clause groups form XOR constraints.  In the order of
+        // the variable sets, never the map's: a `HashMap` is seeded per
+        // process, so its iteration order differs from one run to the next,
+        // and the XOR gates would reach the gate-congruence closure in an
+        // order no two runs share.  Without a tracer the closure's result
+        // does not depend on it; under a DRAT tracer every fact is a clause
+        // added in event order, so the database and the search after it did
+        // (#226: the same file, a different trajectory every run).
+        let mut clause_groups: Vec<(Vec<Var>, Vec<(Vec<bool>, ClauseId)>)> =
+            clause_groups.into_iter().collect();
+        clause_groups.sort_by(|a, b| a.0.cmp(&b.0));
         for (vars, polarity_groups) in clause_groups {
             if polarity_groups.len() != expected_clauses {
                 continue;

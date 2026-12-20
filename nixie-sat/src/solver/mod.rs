@@ -48,6 +48,8 @@ mod otfs_tests;
 #[cfg(test)]
 mod relevancy_tests;
 #[cfg(test)]
+mod retired_clause_tests;
+#[cfg(test)]
 mod retract_tests;
 mod search_ext;
 #[cfg(test)]

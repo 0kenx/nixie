@@ -92,6 +92,12 @@ impl Solver {
             match self.lucky_phases() {
                 Some(SolverResult::Sat) => {
                     self.save_model();
+                    // The eliminations of an earlier call retired clauses
+                    // this assignment must still satisfy.
+                    if let Some((entry, lits)) = self.first_unsatisfied_retired_clause() {
+                        self.debug_fail_reconstruction(entry, &lits);
+                        return SolverResult::Unknown;
+                    }
                     return SolverResult::Sat;
                 }
                 Some(SolverResult::Unsat) => return SolverResult::Unsat,
@@ -617,6 +623,11 @@ impl Solver {
                     None => {
                         self.debug_check_fixpoint_invariants("at SAT (assumptions)");
                         self.save_model();
+                        if let Some((entry, lits)) = self.first_unsatisfied_retired_clause() {
+                            self.debug_fail_reconstruction(entry, &lits);
+                            self.backtrack_with_phase_saving(0);
+                            return (SolverResult::Unknown, None);
+                        }
                         self.debug_verify_model();
                         self.debug_check_invariants("at SAT (assumptions)");
                         self.backtrack_with_phase_saving(0);

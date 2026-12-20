@@ -31,6 +31,8 @@ use crate::prelude::*;
 use smallvec::{SmallVec, smallvec};
 
 mod closure;
+#[cfg(test)]
+mod tests;
 
 use closure::{Closure, GateDef, Host, Tag, Why};
 
@@ -417,7 +419,19 @@ impl Solver {
             return true;
         }
         let mut lits = lits;
-        lits.dedup();
+        // Every repeated literal, not only the adjacent ones.  An XOR whose
+        // output is among its inputs lifts to clauses that name the output's
+        // literal twice with another literal between them (`(¬o ∨ a ∨ ¬o)`
+        // when the negated output is an input); the adjacent-only `dedup`
+        // kept those, and a learned clause with a repeated literal broke the
+        // clause-database invariant (#226).
+        let mut distinct: SmallVec<[Lit; 4]> = SmallVec::new();
+        for l in lits.drain(..) {
+            if !distinct.contains(&l) {
+                distinct.push(l);
+            }
+        }
+        lits = distinct;
         if lits.iter().any(|&l| lits.contains(&l.negate())) {
             return true;
         }
@@ -441,12 +455,13 @@ impl Solver {
                 "gate_congruence: lemma {lits:?} {why:?}"
             );
         }
-        self.inprocessing_lemma_line(&lits);
+        let proof_id = self.inprocessing_lemma_line(&lits);
         if lits.len() == 2 {
             // The learned-binary shape of the SSR pass: protected from
             // transitive reduction, never reduced away.
             self.mark_subsume_lits(lits.iter());
             let id = self.clauses.add_learned(lits.iter().copied());
+            self.proof_set_clause_id(id, proof_id);
             let lbd = self.compute_lbd(&lits);
             self.clauses.set_lbd(id, lbd);
             self.debug_check_learned_clause_lbd(id);
@@ -456,6 +471,7 @@ impl Solver {
             self.stats.binary_clauses += 1;
         } else {
             let id = self.clauses.add_learned(lits.iter().copied());
+            self.proof_set_clause_id(id, proof_id);
             let lbd = self.compute_lbd(&lits);
             self.clauses.set_lbd(id, lbd);
             self.clauses.assign_tier_from_lbd(id);
@@ -472,15 +488,21 @@ impl Solver {
     }
 
     /// One DRAT line for a clause an inprocessing pass adds (the closure's
-    /// lemmas, the SSR resolvents): no line under an LRAT tracer, whose
-    /// hints the callers of this do not build.
-    fn inprocessing_lemma_line(&mut self, lits: &[Lit]) {
+    /// lemmas, the SSR resolvents, the hyper binaries), and the id it was
+    /// logged under: the caller binds that id to the clause it stores, so a
+    /// clause in the database is never one the proof has not been told of
+    /// (#226).  No line and `0` under an LRAT tracer, whose hints the callers
+    /// of this do not build.
+    pub(super) fn inprocessing_lemma_line(&mut self, lits: &[Lit]) -> i64 {
         if self.proof.is_some() && !self.lrat {
             let id = self.proof_next_id();
             let dimacs: SmallVec<[i32; 4]> = lits.iter().map(|l| l.to_dimacs()).collect();
             if let Some(proof) = &mut self.proof {
                 proof.add_derived_clause(id, false, &dimacs, &[]);
             }
+            id
+        } else {
+            0
         }
     }
 
@@ -494,6 +516,7 @@ impl Solver {
                 // clause is RUP once the unit is on record.
                 if self.proof.is_some() && !self.lrat {
                     let id = self.proof_next_id();
+                    self.proof_set_unit_id(lit.to_dimacs(), id);
                     if let Some(proof) = &mut self.proof {
                         proof.add_derived_unit_clause(id, lit.to_dimacs(), &[]);
                     }
@@ -506,6 +529,7 @@ impl Solver {
         }
         if self.proof.is_some() && !self.lrat {
             let id = self.proof_next_id();
+            self.proof_set_unit_id(lit.to_dimacs(), id);
             if let Some(proof) = &mut self.proof {
                 proof.add_derived_unit_clause(id, lit.to_dimacs(), &[]);
             }
@@ -639,9 +663,10 @@ impl Solver {
             }
             // A resolution consequence of two live clauses: RUP on its
             // parents, so one line is a complete DRAT proof of it.
-            self.inprocessing_lemma_line(&[l, k]);
+            let proof_id = self.inprocessing_lemma_line(&[l, k]);
             self.mark_subsume_lits([l, k].iter());
             let id = self.clauses.add_learned([l, k]);
+            self.proof_set_clause_id(id, proof_id);
             let lbd = self.compute_lbd(&[l, k]);
             self.clauses.set_lbd(id, lbd);
             self.debug_check_learned_clause_lbd(id);

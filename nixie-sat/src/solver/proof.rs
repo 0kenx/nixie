@@ -11,8 +11,15 @@ impl Solver {
     /// learned clause, one deletion line per clause removed by database
     /// reduction / subsumption / vivification / incremental forgetting, and the
     /// empty clause when unconditional UNSAT is derived. The resulting file can
-    /// be checked by any DRAT proof checker. Enabling it does not change the
-    /// search itself – only whether the trace is recorded.
+    /// be checked by any DRAT proof checker.
+    ///
+    /// The traced search is not the untraced one, and keeps everything it
+    /// keeps: a technique that cannot justify a step refuses the step, and
+    /// what the search adds, rewrites or establishes is on record with the
+    /// proof (`spec/system/sat-core.md` §3).  Nothing is dropped from the
+    /// formula for the tracer's sake – an elimination that left out the
+    /// resolvents it could not hint answered `sat` on unsatisfiable formulas
+    /// (#226).
     #[cfg(feature = "std")]
     pub fn enable_drat_proof(&mut self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
         self.connect_drat(path, false)
@@ -66,6 +73,33 @@ impl Solver {
         let proof = self.proof_ensure();
         proof.begin_proof(clause_id);
         proof.connect(Box::new(tracer));
+        // The clauses already stored are the checker's input, and a tracer
+        // attached after they were added has not been told of them.  No line
+        // is written for an original; the record is what the debug net reads.
+        #[cfg(debug_assertions)]
+        {
+            let stored: Vec<ClauseId> = self.clauses.iter_ids().collect();
+            for id in stored {
+                let Some((learned, dimacs)) =
+                    self.clauses.get(id).filter(|c| !c.deleted).map(|c| {
+                        (
+                            c.learned,
+                            c.lits
+                                .iter()
+                                .map(|l| l.to_dimacs())
+                                .collect::<SmallVec<[i32; 8]>>(),
+                        )
+                    })
+                else {
+                    continue;
+                };
+                let proof_id = self.proof_next_id();
+                self.proof_set_clause_id(id, proof_id);
+                if let Some(proof) = &mut self.proof {
+                    proof.add_original_clause(proof_id, learned, &dimacs);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -137,6 +171,39 @@ impl Solver {
         }
     }
 
+    /// Debug builds under a DRAT tracer: the clause `cid` is one the proof
+    /// has on record.  The format knows a clause only by the line that added
+    /// it, so a clause the search propagates with and no line announced is a
+    /// propagation a checker cannot replay, and the lemmas learned from it
+    /// are not RUP (#226).  Checked where a clause becomes a reason.
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_check_proof_holds(&self, cid: ClauseId) {
+        if self.proof.is_none() || self.lrat {
+            return;
+        }
+        let Some(c) = self.clauses.get(cid).filter(|c| !c.deleted) else {
+            return;
+        };
+        let dimacs: SmallVec<[i32; 8]> = c.lits.iter().map(|l| l.to_dimacs()).collect();
+        let held = self.proof.as_ref().is_some_and(|p| p.debug_holds(&dimacs));
+        // The id is bound when the clause's line is written; a clause
+        // without one is one no line announced, even when another clause
+        // with the same literals was.
+        let announced = self.proof_clause_id(cid) != 0;
+        if !held || !announced {
+            panic!(
+                "under a DRAT tracer the search uses a clause the proof does not hold: \
+                 {cid:?} {} lits={dimacs:?} on record={held} announced={announced}",
+                if c.learned { "learned" } else { "original" }
+            );
+        }
+    }
+
+    /// Release build: compiles away entirely.
+    #[cfg(not(debug_assertions))]
+    #[inline]
+    pub(crate) fn debug_check_proof_holds(&self, _cid: ClauseId) {}
+
     /// Allocate the next monotonic clause id (`++clause_id`). Returns 0 when no
     /// proof is active (ids are meaningless without a tracer).
     pub(crate) fn proof_next_id(&mut self) -> i64 {
@@ -151,10 +218,12 @@ impl Solver {
     // ======== clause-id bookkeeping ========
 
     /// Record that stored clause `cid` carries LRAT id `id` (`c->id = id`).
+    ///
+    /// The table is kept under a DRAT tracer too.  The format has no use for
+    /// an id, but the solver has: a clause with no id is one the proof was
+    /// never told of, and under DRAT the gates that made this a no-op left
+    /// every derived clause without one (#226).
     pub(crate) fn proof_set_clause_id(&mut self, cid: ClauseId, id: i64) {
-        if !self.lrat {
-            return;
-        }
         let idx = cid.index();
         if idx >= self.lrat_ids.clause_lrat_id.len() {
             self.lrat_ids.clause_lrat_id.resize(idx + 1, 0);
@@ -175,9 +244,6 @@ impl Solver {
     /// Record the unit clause fixing `lit_dimacs` (a *true* DIMACS literal) as
     /// LRAT id `id` (`unit_clauses_idx[vlit(lit)] = id`).
     pub(crate) fn proof_set_unit_id(&mut self, lit_dimacs: i32, id: i64) {
-        if !self.lrat {
-            return;
-        }
         let lit = Lit::from_dimacs(lit_dimacs);
         let li = lit.index();
         if li >= self.lrat_ids.unit_clauses_idx.len() {
@@ -190,14 +256,10 @@ impl Solver {
     /// Look up the LRAT id of the unit clause fixing *true* literal `lit_dimacs`
     /// (`unit_id(lit)` in upstream).
     pub(crate) fn proof_unit_id(&self, lit_dimacs: i32) -> i64 {
-        debug_assert!(self.lrat);
         self.proof_unit_id_get_or_zero(lit_dimacs)
     }
 
     pub(crate) fn proof_unit_id_get_or_zero(&self, lit_dimacs: i32) -> i64 {
-        if !self.lrat {
-            return 0;
-        }
         let lit = Lit::from_dimacs(lit_dimacs);
         let li = lit.index();
         if li < self.lrat_ids.unit_clauses_idx.len() {
@@ -232,8 +294,14 @@ impl Solver {
     /// This lets conflict analysis, the empty-clause walk, and minimization
     /// reference any level-0 literal by a single unit id instead of re-walking
     /// its reason sub-graph.
+    ///
+    /// Under a DRAT tracer the line matters as much: the checker replays a
+    /// lemma from the clauses it holds, and a resolvent or a hyper binary
+    /// that rests on a level-0 fact the solver derived from a clause deleted
+    /// since is not RUP without the unit on record (#226).  The id is kept
+    /// for the flush's own "already recorded" test.
     pub(crate) fn flush_level0_unit(&mut self, lit: Lit, cid: ClauseId) {
-        if !self.lrat || self.proof.is_none() {
+        if self.proof.is_none() {
             return;
         }
         let lit_dimacs = lit.to_dimacs();
@@ -436,6 +504,7 @@ impl Solver {
         if self.proof.is_none() {
             return;
         }
+        self.debug_check_proof_holds(clause_id);
         let lits: Option<SmallVec<[Lit; 8]>> = self
             .clauses
             .get(clause_id)
