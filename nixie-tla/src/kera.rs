@@ -31,6 +31,8 @@
 
 use std::fmt;
 use std::rc::Rc;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// A name in the kernel: a declared constant or variable, or a bound variable.
 ///
@@ -38,23 +40,55 @@ use std::rc::Rc;
 /// term is unique, which is what makes substitution capture-free without a
 /// separate freshening pass.
 ///
-/// A name is **interned**: equal names share one allocation, so equality
-/// is by address – a pointer compare, as TLC's `UniqueString`, where a
-/// string-keyed environment compared the text at every read and allocated
-/// it at every binding. Ordered by the text, so maps keyed by
-/// names iterate as they did.
+/// A name is **interned**: equal names share one entry in the process's
+/// table, and a `Name` is that entry's index with the hash of its text.
+/// Equality is by the index – a compare of two words, as TLC's
+/// `UniqueString` – and a clone copies them: nothing is counted, so a name
+/// shared by every thread of a search costs nothing to share further,
+/// where a counted pointer costs a cache line's journey per clone. Hashed
+/// by the text's hash, and ordered by the text, so maps keyed by names
+/// iterate as they did.
 ///
 /// The interner is the process's, not a thread's: the explicit-state
-/// search expands a layer on several threads and shares what it finds, so a
-/// name interned on one thread is read on another, and two equal names on
-/// two threads must be one allocation for equality by address to hold. The
+/// search expands a layer on several threads and shares what it finds, so
+/// a name interned on one thread is read on another, and two equal names
+/// on two threads must be one entry for equality by index to hold. The
 /// set is sharded by the text's hash, so threads naming different strings
 /// rarely meet on a lock, and an interned name is found in one lookup.
+///
+/// The table is kept in chunks that are set once and never moved: reading
+/// a name's text takes no lock and writes nothing, on any number of
+/// threads.
 #[derive(Clone)]
-pub struct Name(std::sync::Arc<str>);
+pub struct Name {
+    /// The entry's index in the table.
+    id: u32,
+    /// The hash of the text, taken once at interning.
+    hash: u64,
+}
 
-/// One shard of the interner.
-type NameSet = std::collections::HashSet<std::sync::Arc<str>, crate::eval::BuildHasher>;
+/// One interned name, as the table keeps it.
+struct Entry {
+    text: std::sync::Arc<str>,
+}
+
+/// Entries per chunk of the table.
+const CHUNK: usize = 1 << 16;
+/// The chunks the table may hold: as many as a `u32` indexes.
+const MAX_CHUNKS: usize = 1 << 16;
+
+/// The table: per chunk, its entries, each set once by the thread that
+/// interned it. A chunk is made by the first thread to need it; a `OnceLock`
+/// read is a load, not a read-modify-write, so the threads that read a name
+/// write no cache line the others hold.
+static CHUNKS: [OnceLock<Box<[OnceLock<Entry>]>>; MAX_CHUNKS] =
+    [const { OnceLock::new() }; MAX_CHUNKS];
+
+/// The next free index.
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+/// One shard of the interner: the text, and its index.
+type NameSet = crate::eval::Map<std::sync::Arc<str>, u32>;
 
 /// The interner's shards.
 const NAME_SHARDS: usize = 64;
@@ -62,41 +96,73 @@ const NAME_SHARDS: usize = 64;
 static NAMES: std::sync::LazyLock<[std::sync::Mutex<NameSet>; NAME_SHARDS]> =
     std::sync::LazyLock::new(|| std::array::from_fn(|_| std::sync::Mutex::new(NameSet::default())));
 
-/// The shard a text belongs to.
-fn name_shard(s: &str) -> usize {
+/// The hash of a text: the shard it belongs to, and what its name hashes by.
+fn text_hash(s: &str) -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut h = crate::eval::BuildHasher::default().build_hasher();
     h.write(s.as_bytes());
-    (h.finish() as usize) % NAME_SHARDS
+    h.finish()
+}
+
+/// Put `e` at index `id`: the chunk is made if this is its first entry.
+fn publish(id: u32, e: Entry) {
+    let i = id as usize;
+    let chunk = CHUNKS[i / CHUNK].get_or_init(|| (0..CHUNK).map(|_| OnceLock::new()).collect());
+    // Each index is handed out once, so its entry is set once, by its
+    // owner; another's `Err` would be a bug to hear of, not to handle.
+    if chunk[i % CHUNK].set(e).is_err() {
+        debug_assert!(false, "a name's entry is set twice");
+    }
 }
 
 impl Name {
-    /// The name spelled `s`: the one allocation every equal name shares.
+    /// The name spelled `s`: the one entry every equal name shares.
     #[must_use]
     pub fn new(s: &str) -> Self {
+        let hash = text_hash(s);
         // A thread that panicked while naming left no half-done entry.
-        let mut t = NAMES[name_shard(s)]
+        let mut t = NAMES[(hash as usize) % NAME_SHARDS]
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(n) = t.get(s) {
-            return Self(std::sync::Arc::clone(n));
+        if let Some(&id) = t.get(s) {
+            return Self { id, hash };
         }
         let n: std::sync::Arc<str> = std::sync::Arc::from(s);
-        t.insert(std::sync::Arc::clone(&n));
-        Self(n)
+        // Held to the end of the function: the entry is set and the shard's
+        // set holds it before the lock goes, so a thread interning the same
+        // text finds the index written out, never half of one.
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        debug_assert!(
+            id < u32::MAX,
+            "more names than a `u32` indexes: four billion of them"
+        );
+        publish(
+            id,
+            Entry {
+                text: std::sync::Arc::clone(&n),
+            },
+        );
+        t.insert(n, id);
+        Self { id, hash }
     }
 
     /// Borrow the name text.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        let i = self.id as usize;
+        // The entry is set before its index is handed out, so `None` is not
+        // a case the caller can meet.
+        CHUNKS[i / CHUNK]
+            .get()
+            .and_then(|c| c[i % CHUNK].get())
+            .map_or("", |e| &e.text)
     }
 
-    /// The address of the one allocation every equal name shares: the
-    /// name's identity.
+    /// The identity of the one entry every equal name shares: the name's
+    /// index, which no other name takes while the process runs.
     #[must_use]
-    pub fn addr(&self) -> usize {
-        std::sync::Arc::as_ptr(&self.0).cast::<u8>() as usize
+    pub fn index(&self) -> u32 {
+        self.id
     }
 }
 
@@ -120,18 +186,19 @@ impl From<&String> for Name {
 
 impl PartialEq for Name {
     fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
+        self.id == other.id
     }
 }
 
 impl Eq for Name {}
 
-/// Hashed by the text, not the address: equal either way, but an address
-/// differs from run to run, and with it the order a hash map iterates in –
-/// and a run must be reproducible.
+/// Hashed by the hash of the text, taken once at interning: equal either
+/// way, and the same from run to run, so the order a hash map iterates in
+/// is too – and a run must be reproducible. Never by the index, which
+/// depends on the order threads first name things in.
 impl std::hash::Hash for Name {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        self.0.hash(h);
+        h.write_u64(self.hash);
     }
 }
 
@@ -143,23 +210,23 @@ impl PartialOrd for Name {
 
 impl Ord for Name {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        if std::sync::Arc::ptr_eq(&self.0, &other.0) {
+        if self.id == other.id {
             std::cmp::Ordering::Equal
         } else {
-            self.0.cmp(&other.0)
+            self.as_str().cmp(other.as_str())
         }
     }
 }
 
 impl fmt::Debug for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Name").field(&&*self.0).finish()
+        f.debug_tuple("Name").field(&self.as_str()).finish()
     }
 }
 
 impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(self.as_str())
     }
 }
 
@@ -167,21 +234,45 @@ impl fmt::Display for Name {
 mod name_tests {
     use super::Name;
 
-    /// Equality is by address, so one allocation per text on every thread
-    /// is what a value shared between two of them rests on: with an
-    /// interner per thread, the two names below are equal in text and
-    /// unequal as values, and a set holding one does not hold the other.
+    /// Equality is by index, so one entry per text on every thread is what
+    /// a value shared between two of them rests on: with an interner per
+    /// thread, the two names below are equal in text and unequal as
+    /// values, and a set holding one does not hold the other.
     #[test]
-    fn a_name_is_one_allocation_on_every_thread() {
+    fn a_name_is_one_entry_on_every_thread() {
         let here = Name::new("shared");
         let there = std::thread::spawn(|| Name::new("shared"))
             .join()
             .expect("the other thread returns");
         assert_eq!(here, there);
-        assert_eq!(here.addr(), there.addr());
+        assert_eq!(here.index(), there.index());
         let mut set = crate::value::Members::new();
         assert!(set.insert(crate::Value::Str(here)));
         assert!(!set.insert(crate::Value::Str(there)));
+    }
+
+    /// Hashed by the text's hash and ordered by the text, as the counted
+    /// pointer was; and a string value's identity is its name's index.
+    #[test]
+    fn a_name_hashes_by_its_text_and_orders_by_it() {
+        use std::hash::{BuildHasher, Hasher};
+        let hash = |n: &Name| {
+            let mut h = crate::eval::BuildHasher::default().build_hasher();
+            std::hash::Hash::hash(n, &mut h);
+            h.finish()
+        };
+        let here = Name::new("shared");
+        let again = Name::new("shared");
+        let other = Name::new("other");
+        assert_eq!(hash(&here), hash(&again));
+        assert_ne!(hash(&here), hash(&other));
+        assert!(other < here, "ordered by the text");
+        assert_eq!(here.as_str(), "shared");
+        assert_eq!(format!("{here} {other:?}"), "shared Name(\"other\")");
+        assert_eq!(
+            crate::memo::Ident::of(&crate::Value::Str(here.clone())),
+            Some(crate::memo::Ident::Name(here.index()))
+        );
     }
 }
 
