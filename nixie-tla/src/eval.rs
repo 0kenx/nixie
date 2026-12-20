@@ -29,7 +29,7 @@
 //! [`EvalErrorKind::DepthLimit`], never a crash.
 
 use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp};
-use crate::value::Value;
+use crate::value::{Fields, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -2213,8 +2213,15 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
             if !fs.contains_key(&k) {
                 return Err(EvalErrorKind::OutOfDomain(k.to_string()));
             }
-            Arc::make_mut(&mut fs).insert(k, to);
-            Ok(Value::Record(fs))
+            // Unique, the record is changed in place; shared, it is kept
+            // and the one change laid over it (`Fields::over`).
+            match Arc::get_mut(&mut fs) {
+                Some(fields) => {
+                    fields.insert(k, to);
+                    Ok(Value::Record(fs))
+                }
+                None => Ok(Value::Record(Arc::new(Fields::over(&fs, k, to)))),
+            }
         }
         other => Err(EvalErrorKind::Type {
             expected: "a function".into(),

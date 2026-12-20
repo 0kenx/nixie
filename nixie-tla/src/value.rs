@@ -202,10 +202,10 @@ fn kind_rank(v: &Value) -> u8 {
 fn entry(f: &Value, i: usize) -> (Value, &Value) {
     match f {
         Value::Tuple(xs) => (Value::Int(i as i128 + 1), &xs[i]),
-        Value::Record(fs) => {
-            let (k, v) = &fs.0[i];
-            (Value::Str(k.clone()), v)
-        }
+        Value::Record(fs) => match fs.at(i) {
+            Some((k, v)) => (Value::Str(k.clone()), v),
+            None => (Value::Bool(false), f),
+        },
         Value::Fun(p) => {
             let (k, v) = &p.0[i];
             (k.clone(), v)
@@ -360,13 +360,116 @@ impl fmt::Display for Value {
 /// arrays of interned names and values.
 ///
 /// Records are small and their field names interned, so a field is found
-/// by a scan comparing addresses – no text compared – and a copy (an
-/// `EXCEPT` on a shared record) is one allocation and a reference count per
-/// field. Ordered, compared and hashed as the sorted `(name, value)` pairs,
-/// which is the order a map from names to values has – by the count of fields
-/// first, then pair by pair, as TLC orders records.
-#[derive(Clone, Default, PartialEq, Eq, Hash)]
-pub struct Fields(Vec<(Name, Value)>);
+/// by a scan comparing addresses – no text compared. Ordered, compared and
+/// hashed as the sorted `(name, value)` pairs, which is the order a map from
+/// names to values has – by the count of fields first, then pair by pair, as
+/// TLC orders records.
+///
+/// # An `EXCEPT` on a shared record is an overlay, not a copy
+///
+/// A record is kept either flat or as an **overlay**: the record it was
+/// taken from, shared, and the fields changed since, which are few. `[s
+/// EXCEPT !.a = x]` on a shared `s` shares `s` and notes `a` – one
+/// reference count, where a copy paid one per field, each a change to a
+/// cache line that every thread of a search holds, the fields of a state's
+/// record being what all of its successors share. The clauses of one
+/// `EXCEPT` land in the same overlay. One grown to the size of its base, or
+/// laid two overlays deep, is flattened into a copy; a record of three
+/// fields or fewer is copied at once, the overlay being as large. Whatever
+/// its shape, a record is read, ordered, compared and hashed as its
+/// fields: an overlay equals the flat record it stands for, and hashes as
+/// it does.
+#[derive(Clone)]
+pub struct Fields(Shape);
+
+/// How many overlays may be laid one on another before the next is
+/// flattened.
+const OVERLAY_DEPTH: usize = 2;
+/// A record with at most this many fields is copied rather than overlaid:
+/// the overlay would be as large as the copy.
+const OVERLAY_MIN: usize = 3;
+
+#[derive(Clone)]
+enum Shape {
+    /// The fields, sorted by name.
+    Flat(Vec<(Name, Value)>),
+    /// A shared record and the fields changed over it: keys the base
+    /// holds, sorted by name.
+    Over {
+        base: Arc<Fields>,
+        changes: Vec<(Name, Value)>,
+    },
+}
+
+impl Default for Fields {
+    fn default() -> Self {
+        Self(Shape::Flat(Vec::new()))
+    }
+}
+
+/// A flat record's fields.
+#[derive(Clone)]
+struct Flat<'a>(std::slice::Iter<'a, (Name, Value)>);
+
+impl<'a> Iterator for Flat<'a> {
+    type Item = (&'a Name, &'a Value);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(|(n, v)| (n, v))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl ExactSizeIterator for Flat<'_> {}
+
+/// The fields of a record, in name order: a flat record's own, or an
+/// overlay's, gathered as references into one row.
+#[derive(Clone)]
+enum FieldsIter<'a> {
+    Flat(Flat<'a>),
+    Gathered(std::vec::IntoIter<(&'a Name, &'a Value)>),
+}
+
+impl<'a> Iterator for FieldsIter<'a> {
+    type Item = (&'a Name, &'a Value);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Flat(it) => it.next(),
+            Self::Gathered(it) => it.next(),
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::Flat(it) => it.size_hint(),
+            Self::Gathered(it) => it.size_hint(),
+        }
+    }
+}
+
+impl ExactSizeIterator for FieldsIter<'_> {}
+
+/// The fields of a record, in name order.
+#[derive(Clone)]
+pub struct PairsOfRecord<'a>(FieldsIter<'a>);
+
+impl<'a> Iterator for PairsOfRecord<'a> {
+    type Item = (&'a Name, &'a Value);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl ExactSizeIterator for PairsOfRecord<'_> {}
 
 impl Fields {
     /// No fields.
@@ -378,50 +481,180 @@ impl Fields {
     /// The value of field `k`.
     #[must_use]
     pub fn get(&self, k: &Name) -> Option<&Value> {
-        self.0.iter().find(|(n, _)| n == k).map(|(_, v)| v)
+        match &self.0 {
+            Shape::Flat(fields) => fields.iter().find(|(n, _)| n == k).map(|(_, v)| v),
+            Shape::Over { base, changes } => changes
+                .iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v)
+                .or_else(|| base.get(k)),
+        }
     }
 
     /// Whether there is a field `k`.
     #[must_use]
     pub fn contains_key(&self, k: &Name) -> bool {
-        self.0.iter().any(|(n, _)| n == k)
+        self.get(k).is_some()
     }
 
     /// Set field `k` to `v`, returning the value it replaces.
     pub fn insert(&mut self, k: Name, v: Value) -> Option<Value> {
-        if let Some((_, slot)) = self.0.iter_mut().find(|(n, _)| *n == k) {
-            return Some(std::mem::replace(slot, v));
+        match &mut self.0 {
+            Shape::Flat(fields) => {
+                if let Some((_, slot)) = fields.iter_mut().find(|(n, _)| *n == k) {
+                    return Some(std::mem::replace(slot, v));
+                }
+                let at = fields.partition_point(|(n, _)| *n < k);
+                fields.insert(at, (k, v));
+                None
+            }
+            Shape::Over { base, changes } => {
+                if let Some((_, slot)) = changes.iter_mut().find(|(n, _)| *n == k) {
+                    return Some(std::mem::replace(slot, v));
+                }
+                // A field of the base is noted – unless the note would
+                // make the overlay as large as its base; a field the base
+                // lacks would grow the record. Either way: a copy first,
+                // then set as a flat record's is.
+                if changes.len() + 1 >= base.len() || !base.contains_key(&k) {
+                    *self = self.flattened();
+                    return self.insert(k, v);
+                }
+                let at = changes.partition_point(|(n, _)| *n < k);
+                changes.insert(at, (k, v));
+                None
+            }
         }
-        let at = self.0.partition_point(|(n, _)| *n < k);
-        self.0.insert(at, (k, v));
-        None
+    }
+
+    /// The record's fields by reference, in name order, appended to
+    /// `out`: the base's, then each change in place of the field it names.
+    /// References only – no value is cloned or counted.
+    fn gather<'a>(&'a self, out: &mut Vec<(&'a Name, &'a Value)>) {
+        match &self.0 {
+            Shape::Flat(fields) => out.extend(fields.iter().map(|(n, v)| (n, v))),
+            Shape::Over { base, changes } => {
+                base.gather(out);
+                for (c, x) in changes {
+                    // The base holds every field a change names.
+                    if let Ok(at) = out.binary_search_by(|(n, _)| (*n).cmp(c)) {
+                        out[at] = (c, x);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A flat copy of the record.
+    fn flattened(&self) -> Self {
+        match &self.0 {
+            Shape::Flat(fields) => Self(Shape::Flat(fields.clone())),
+            Shape::Over { .. } => {
+                let mut refs = Vec::with_capacity(self.len());
+                self.gather(&mut refs);
+                Self(Shape::Flat(
+                    refs.into_iter()
+                        .map(|(n, v)| (n.clone(), v.clone()))
+                        .collect(),
+                ))
+            }
+        }
+    }
+
+    /// The record with `k` set to `v`, over the shared `base`: an overlay,
+    /// or a copy where the overlay would be as deep as [`OVERLAY_DEPTH`] or
+    /// as large as the copy ([`OVERLAY_MIN`]). The caller has checked that
+    /// `base` holds `k`.
+    pub(crate) fn over(base: &Arc<Self>, k: Name, v: Value) -> Self {
+        if base.len() > OVERLAY_MIN && base.depth() < OVERLAY_DEPTH {
+            return Self(Shape::Over {
+                base: Arc::clone(base),
+                changes: vec![(k, v)],
+            });
+        }
+        let mut out = base.flattened();
+        out.insert(k, v);
+        out
+    }
+
+    /// The `i`th field, in name order. An overlay changes values only – its
+    /// changes name fields the base holds – so the `i`th name is the
+    /// base's, and only the value is read through the changes.
+    fn at(&self, i: usize) -> Option<(&Name, &Value)> {
+        match &self.0 {
+            Shape::Flat(fields) => fields.get(i).map(|(n, v)| (n, v)),
+            Shape::Over { base, .. } => {
+                let (n, _) = base.at(i)?;
+                Some((n, self.get(n)?))
+            }
+        }
+    }
+
+    /// How many overlays are laid one on another here.
+    fn depth(&self) -> usize {
+        match &self.0 {
+            Shape::Flat(_) => 0,
+            Shape::Over { base, .. } => 1 + base.depth(),
+        }
     }
 
     /// The number of fields.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.0.len()
+        match &self.0 {
+            Shape::Flat(fields) => fields.len(),
+            Shape::Over { base, .. } => base.len(),
+        }
     }
 
     /// Whether there are none.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.len() == 0
     }
 
     /// The fields, in name order.
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&Name, &Value)> + Clone {
-        self.0.iter().map(|(n, v)| (n, v))
+    pub fn iter(&self) -> PairsOfRecord<'_> {
+        match &self.0 {
+            Shape::Flat(fields) => PairsOfRecord(FieldsIter::Flat(Flat(fields.iter()))),
+            Shape::Over { .. } => {
+                let mut refs = Vec::with_capacity(self.len());
+                self.gather(&mut refs);
+                PairsOfRecord(FieldsIter::Gathered(refs.into_iter()))
+            }
+        }
     }
 
     /// The field names, in order.
     pub fn keys(&self) -> impl ExactSizeIterator<Item = &Name> + Clone {
-        self.0.iter().map(|(n, _)| n)
+        self.iter().map(|(n, _)| n)
     }
 
     /// The field values, in name order.
     pub fn values(&self) -> impl ExactSizeIterator<Item = &Value> + Clone {
-        self.0.iter().map(|(_, v)| v)
+        self.iter().map(|(_, v)| v)
+    }
+}
+
+/// Equal as the fields they hold, in order: an overlay and the flat record
+/// it stands for are one.
+impl PartialEq for Fields {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for Fields {}
+
+/// Hashed as the sorted pairs, with the count first: as a flat record is,
+/// whichever shape either has.
+impl std::hash::Hash for Fields {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_usize(self.len());
+        for (k, v) in self.iter() {
+            k.hash(state);
+            v.hash(state);
+        }
     }
 }
 
@@ -435,10 +668,9 @@ impl PartialOrd for Fields {
 /// order on records (`RecordValue.compareTo`).
 impl Ord for Fields {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.0
-            .len()
-            .cmp(&other.0.len())
-            .then_with(|| self.0.cmp(&other.0))
+        self.len()
+            .cmp(&other.len())
+            .then_with(|| self.iter().cmp(other.iter()))
     }
 }
 
@@ -456,12 +688,9 @@ impl FromIterator<(Name, Value)> for Fields {
 
 impl<'a> IntoIterator for &'a Fields {
     type Item = (&'a Name, &'a Value);
-    type IntoIter = std::iter::Map<
-        std::slice::Iter<'a, (Name, Value)>,
-        fn(&'a (Name, Value)) -> (&'a Name, &'a Value),
-    >;
+    type IntoIter = PairsOfRecord<'a>;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter().map(|(n, v)| (n, v))
+        self.iter()
     }
 }
 
@@ -470,7 +699,6 @@ impl fmt::Debug for Fields {
         f.debug_map().entries(self.iter()).finish()
     }
 }
-
 /// A set's members, sorted and distinct, in one array: TLC's
 /// `SetEnumValue`, normalised.
 ///
@@ -847,5 +1075,185 @@ impl<'a> IntoIterator for &'a Pairs {
 impl fmt::Debug for Pairs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_map().entries(self.iter()).finish()
+    }
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::{Fields, Shape, Value};
+    use crate::kera::Name;
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    use std::sync::Arc;
+
+    fn record(pairs: &[(&str, i128)]) -> Value {
+        Value::record(
+            pairs
+                .iter()
+                .map(|(k, v)| (Name::from(*k), Value::Int(*v)))
+                .collect(),
+        )
+    }
+
+    fn hash(v: &Value) -> u64 {
+        let mut h = DefaultHasher::new();
+        v.hash(&mut h);
+        h.finish()
+    }
+
+    /// `[base EXCEPT !.k = v]` on a record another holder keeps.
+    fn over(base: &Value, k: &str, v: i128) -> Value {
+        let Value::Record(fs) = base else {
+            panic!("a record")
+        };
+        Value::Record(Arc::new(Fields::over(fs, Name::from(k), Value::Int(v))))
+    }
+
+    fn shape(v: &Value) -> String {
+        let Value::Record(fs) = v else {
+            panic!("a record")
+        };
+        match &fs.0 {
+            Shape::Flat(_) => "flat".to_string(),
+            Shape::Over { base, changes } => format!("over {} ({})", base.depth(), changes.len()),
+        }
+    }
+
+    #[test]
+    fn an_except_on_a_shared_record_keeps_the_base_and_equals_the_copy() {
+        let base = record(&[("a", 1), ("b", 2), ("c", 3), ("d", 4)]);
+        let r = over(&base, "a", 10);
+        assert_eq!(
+            shape(&r),
+            "over 0 (1)",
+            "the base is kept, the one change noted"
+        );
+        if let Value::Record(fs) = &r
+            && let Shape::Over { base: kept, .. } = &fs.0
+        {
+            assert!(Arc::ptr_eq(
+                kept,
+                match &base {
+                    Value::Record(fs) => fs,
+                    _ => unreachable!(),
+                }
+            ));
+        }
+        let flat = record(&[("a", 10), ("b", 2), ("c", 3), ("d", 4)]);
+        assert_eq!(r, flat, "an overlay equals the flat record it stands for");
+        assert_eq!(hash(&r), hash(&flat), "and hashes as it does");
+        assert_eq!(r.cmp(&flat), std::cmp::Ordering::Equal);
+        assert_ne!(r, base);
+        assert_eq!(r.to_string(), flat.to_string());
+        assert_eq!(format!("{r:?}"), format!("{flat:?}"));
+        assert_eq!(Value::function_entries(&r), Value::function_entries(&flat));
+        let Value::Record(fs) = &r else {
+            panic!("a record")
+        };
+        assert_eq!(fs.len(), 4);
+        assert_eq!(fs.get(&Name::from("a")), Some(&Value::Int(10)));
+        assert_eq!(fs.get(&Name::from("c")), Some(&Value::Int(3)));
+        assert_eq!(fs.at(1), Some((&Name::from("b"), &Value::Int(2))));
+        let seen: Vec<(String, i128)> = fs
+            .iter()
+            .map(|(n, v)| match v {
+                Value::Int(i) => (n.to_string(), *i),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("a".to_string(), 10),
+                ("b".into(), 2),
+                ("c".into(), 3),
+                ("d".into(), 4)
+            ]
+        );
+        let keys: Vec<String> = fs.keys().map(ToString::to_string).collect();
+        assert_eq!(keys, ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn a_second_clause_lands_in_the_overlay_and_the_one_beyond_the_depth_flattens() {
+        let base = record(&[("a", 1), ("b", 2), ("c", 3), ("d", 4)]);
+        // Fresh from the `EXCEPT`, the overlay is this test's alone: the
+        // next clause of the same `EXCEPT` lands in it, in place.
+        let mut twice = over(&base, "a", 10);
+        assert_eq!(shape(&twice), "over 0 (1)");
+        if let Value::Record(fs) = &mut twice {
+            Arc::get_mut(fs)
+                .expect("unique")
+                .insert(Name::from("b"), Value::Int(20));
+        }
+        assert_eq!(shape(&twice), "over 0 (2)");
+        assert_eq!(twice, record(&[("a", 10), ("b", 20), ("c", 3), ("d", 4)]));
+        // Shared from here on, as a state's record is, and changed once more
+        // per step: this record is one overlay deep already, so the next
+        // step is laid on it (two deep), the one after that flattens, and
+        // the one after that is an overlay again.
+        let held = twice.clone();
+        let mut now = twice;
+        let mut shapes = Vec::new();
+        for (i, k) in ["c", "d", "b"].iter().enumerate() {
+            now = over(&now, k, 30 + i as i128);
+            shapes.push(now.depth_of());
+        }
+        assert!(matches!(&held, Value::Record(_)));
+        assert_eq!(shapes, ["over 1 (1)", "flat", "over 0 (1)"]);
+        assert_eq!(now, record(&[("a", 10), ("b", 32), ("c", 30), ("d", 31)]));
+    }
+
+    #[test]
+    fn an_overlay_grown_to_its_base_is_flattened_and_a_new_field_flattens_too() {
+        let base = record(&[("a", 1), ("b", 2), ("c", 3), ("d", 4)]);
+        let r = over(&base, "a", 10);
+        let mut r = r;
+        for (k, v) in [("b", 20), ("c", 30)] {
+            if let Value::Record(fs) = &mut r {
+                Arc::get_mut(fs)
+                    .expect("unique")
+                    .insert(Name::from(k), Value::Int(v));
+            }
+        }
+        assert_eq!(r.depth_of(), "over 0 (3)", "three changes of four fields");
+        if let Value::Record(fs) = &mut r {
+            Arc::get_mut(fs)
+                .expect("unique")
+                .insert(Name::from("d"), Value::Int(40));
+        }
+        assert_eq!(r.depth_of(), "flat", "the fourth would be the copy");
+        assert_eq!(r, record(&[("a", 10), ("b", 20), ("c", 30), ("d", 40)]));
+        // A record of three fields is copied, not overlaid: the overlay
+        // would be as large.
+        let small = record(&[("a", 1), ("b", 2), ("c", 3)]);
+        assert_eq!(over(&small, "a", 10).depth_of(), "flat");
+        // A field the base lacks, set on an overlay: flattened, then added.
+        let r = over(&base, "a", 10);
+        let mut r = r;
+        if let Value::Record(fs) = &mut r {
+            Arc::get_mut(fs)
+                .expect("unique")
+                .insert(Name::from("e"), Value::Int(5));
+        }
+        assert_eq!(r.depth_of(), "flat");
+        assert_eq!(r.len_of(), 5);
+        assert_eq!(
+            r,
+            record(&[("a", 10), ("b", 2), ("c", 3), ("d", 4), ("e", 5)])
+        );
+    }
+
+    impl Value {
+        fn depth_of(&self) -> String {
+            shape(self)
+        }
+
+        fn len_of(&self) -> usize {
+            match self {
+                Value::Record(fs) => fs.len(),
+                _ => unreachable!(),
+            }
+        }
     }
 }

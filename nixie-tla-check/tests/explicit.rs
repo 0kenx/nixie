@@ -882,3 +882,40 @@ fn a_conjunction_of_leads_to_is_searched_conjunct_by_conjunct() {
         "5"
     );
 }
+
+/// A record changed through `EXCEPT`s: clauses together, a field read from
+/// another, one clause alone, and clauses that change nothing.
+const REC: &str = r#"
+---- MODULE Rec ----
+EXTENDS Naturals
+VARIABLES r
+Init == r = [a |-> 0, b |-> 0, c |-> 0]
+Next == \/ r' = [r EXCEPT !.a = @ + 1, !.b = @ + 2]
+        \/ r' = [r EXCEPT !.c = r.a + r.b]
+        \/ r' = [r EXCEPT !.a = 0]
+        \/ (r.c > 1 /\ r' = [r EXCEPT !.c = @, !.b = @] /\ r' # r)
+Spec == Init /\ [][Next]_r
+Sum == r.a + r.b + r.c <= 3
+Sum9 == r.a + r.b + r.c <= 9
+Same == [r EXCEPT !.a = @] = r
+====
+"#;
+
+/// TLC 2.19: `Sum` is violated, 5 states generated, 3 distinct states
+/// found, depth 2; `Sum9`, 9 generated, 7 distinct, depth 3. An `EXCEPT` on
+/// a shared record is an overlay of it, read as the record it stands for.
+#[test]
+fn a_record_changed_through_excepts_is_explored_as_tlc_explores_it() {
+    let (v, stats) = run(REC, "SPECIFICATION Spec\nINVARIANT Sum\nINVARIANT Same\n");
+    assert!(
+        matches!(v, Verdict::Invariant { ref name, .. } if name == "Sum"),
+        "{v:?}"
+    );
+    assert_eq!((stats.states, stats.generated, stats.depth), (3, 5, 2));
+    let (v, stats) = run(REC, "SPECIFICATION Spec\nINVARIANT Sum9\nINVARIANT Same\n");
+    assert!(
+        matches!(v, Verdict::Invariant { ref name, .. } if name == "Sum9"),
+        "{v:?}"
+    );
+    assert_eq!((stats.states, stats.generated, stats.depth), (7, 9, 3));
+}

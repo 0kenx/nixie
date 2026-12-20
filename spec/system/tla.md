@@ -128,6 +128,17 @@ rather than slipping through a catch-all.
    one another. Inside loops alone (`memo::plan`) a call is left alone, as
    before. Nothing is memoised under a `'` or `ENABLED`, nor the set
    operand of a membership test.
+10. A record that an `EXCEPT` changes while another holder keeps it is
+    overlaid, not copied (`value::Fields`): the base shared, the fields
+    changed since kept apart from it, flattened when they grow to the
+    base's size or two overlays deep; a record of three fields or fewer is
+    copied at once. One reference count, where a copy paid one per field,
+    each a change to a cache line every thread of a search holds – the
+    fields of a state's record being what all of its successors share.
+    Read, ordered, compared and hashed as its fields, whichever its shape:
+    an overlay equals the flat record it stands for, and hashes as it does.
+    A function (`value::Pairs`) is still copied: its keys compare by value,
+    and reading through its changes cost more than the copies saved.
 
 ## 4. Bounded model checking
 
