@@ -1,0 +1,594 @@
+# The recursion ledger: one line per function the audit finds on a cycle.
+#
+# `scripts/recursion_audit.py` reads the MIR of every library crate, takes
+# each crate's call graph and finds the cycles.  A function on a cycle
+# recurses, and each one has a line here – the gate (`just recursion-gate`)
+# fails on one without, on a line that excuses nothing, and on a `budget`
+# line whose function calls no budget.
+#
+# The classes:
+#   budget       it checks the stack budget before it recurses
+#   capped       a cap bounds its depth; the line says which
+#   structural   depth is a logarithm of the size
+#   derive       a derived implementation whose depth is the data's
+#   dispatch     not a recursion in fact
+#   follow-up    unchecked: no budget, no cap vouched for; tracked
+#
+# A class is claimed only where a mechanical check backs it (a cap constant
+# in the same file, a signature that takes a parsed term, a known
+# divide-and-conquer).  The rest say so.
+nixie_base::parse = follow-up: no budget; tracked in #270
+nixie_base::parse::{closure#0} = follow-up: no budget; tracked in #270
+nixie_core::arith_bounds::<impl at nixie-core/src/tactic/arith/arith_bounds.rs:133:1: 133:23>::extract_from_term = follow-up: no budget; tracked in #270
+nixie_core::basic::<impl at nixie-core/src/smtlib/printer/basic.rs:84:1: 84:21>::write_binary = capped: depth capped by MAX_PRINT_DEPTH (basic.rs)
+nixie_core::basic::<impl at nixie-core/src/smtlib/printer/basic.rs:84:1: 84:21>::write_nary = capped: depth capped by MAX_PRINT_DEPTH (basic.rs)
+nixie_core::basic::<impl at nixie-core/src/smtlib/printer/basic.rs:84:1: 84:21>::write_sort = capped: depth capped by MAX_PRINT_DEPTH (basic.rs)
+nixie_core::basic::<impl at nixie-core/src/smtlib/printer/basic.rs:84:1: 84:21>::write_term = capped: depth capped by MAX_PRINT_DEPTH (basic.rs)
+nixie_core::basic::<impl at nixie-core/src/smtlib/printer/basic.rs:84:1: 84:21>::write_term_at_depth = capped: depth capped by MAX_PRINT_DEPTH (basic.rs)
+nixie_core::basic::<impl at nixie-core/src/smtlib/printer/basic.rs:84:1: 84:21>::write_ternary = capped: depth capped by MAX_PRINT_DEPTH (basic.rs)
+nixie_core::basic::<impl at nixie-core/src/smtlib/printer/basic.rs:84:1: 84:21>::write_unary = capped: depth capped by MAX_PRINT_DEPTH (basic.rs)
+nixie_core::bitblast::<impl at nixie-core/src/tactic/bitblast.rs:261:1: 261:16>::blast = follow-up: no budget; tracked in #270
+nixie_core::bitblast::<impl at nixie-core/src/tactic/bitblast.rs:261:1: 261:16>::blast_bits = follow-up: no budget; tracked in #270
+nixie_core::bitblast::<impl at nixie-core/src/tactic/bitblast.rs:261:1: 261:16>::blast_bool = follow-up: no budget; tracked in #270
+nixie_core::bitblast::<impl at nixie-core/src/tactic/bitblast.rs:261:1: 261:16>::blast_distinct = follow-up: no budget; tracked in #270
+nixie_core::bitblast::<impl at nixie-core/src/tactic/bitblast.rs:261:1: 261:16>::blast_eq = follow-up: no budget; tracked in #270
+nixie_core::build::<impl at nixie-core/src/smtlib/parser/build.rs:134:1: 134:16>::sort_display = follow-up: no budget; tracked in #270
+nixie_core::build_sum_int = structural: divide and conquer: depth is a logarithm of the size
+nixie_core::builder::<impl at nixie-core/src/ast/manager/builder.rs:162:1: 162:17>::mk_bag_difference_subtract = follow-up: no budget; tracked in #270
+nixie_core::combined::<impl at nixie-core/src/rewrite/combined.rs:161:1: 161:22>::rewrite_bottom_up = follow-up: no budget; tracked in #270
+nixie_core::combined::<impl at nixie-core/src/rewrite/combined.rs:161:1: 161:22>::rewrite_children = follow-up: no budget; tracked in #270
+nixie_core::combined::<impl at nixie-core/src/rewrite/combined.rs:161:1: 161:22>::rewrite_children::{closure#0} = follow-up: no budget; tracked in #270
+nixie_core::combined::<impl at nixie-core/src/rewrite/combined.rs:161:1: 161:22>::rewrite_children::{closure#1} = follow-up: no budget; tracked in #270
+nixie_core::combined::<impl at nixie-core/src/rewrite/combined.rs:161:1: 161:22>::rewrite_children::{closure#2} = follow-up: no budget; tracked in #270
+nixie_core::combined::<impl at nixie-core/src/rewrite/combined.rs:161:1: 161:22>::rewrite_children::{closure#3} = follow-up: no budget; tracked in #270
+nixie_core::compute_height = follow-up: no budget; tracked in #270
+nixie_core::compute_height::{closure#0} = follow-up: no budget; tracked in #270
+nixie_core::const_rational = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_core::egraph::<impl at nixie-core/src/ast/egraph.rs:119:1: 119:12>::add_term = follow-up: no budget; tracked in #270
+nixie_core::egraph::<impl at nixie-core/src/ast/egraph.rs:119:1: 119:12>::add_term::{closure#0} = follow-up: no budget; tracked in #270
+nixie_core::egraph::<impl at nixie-core/src/ast/egraph.rs:119:1: 119:12>::add_term::{closure#1} = follow-up: no budget; tracked in #270
+nixie_core::egraph::<impl at nixie-core/src/ast/egraph.rs:119:1: 119:12>::add_term::{closure#2} = follow-up: no budget; tracked in #270
+nixie_core::egraph::<impl at nixie-core/src/ast/egraph.rs:119:1: 119:12>::add_term::{closure#3} = follow-up: no budget; tracked in #270
+nixie_core::eliminate::<impl at nixie-core/src/tactic/eliminate.rs:13:1: 13:42>::is_eliminable = follow-up: no budget; tracked in #270
+nixie_core::eliminate::<impl at nixie-core/src/tactic/eliminate.rs:13:1: 13:42>::is_eliminable::{closure#0} = follow-up: no budget; tracked in #270
+nixie_core::lia2card::<impl at nixie-core/src/tactic/lia2card.rs:116:1: 116:28>::build_totalizer_tree = structural: divide and conquer: depth is a logarithm of the size
+nixie_core::lia2card::<impl at nixie-core/src/tactic/lia2card.rs:116:1: 116:28>::check_zero_one_bound = follow-up: no budget; tracked in #270
+nixie_core::linearize_expr = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_core::match_pattern_rec = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_core::mbp::arith::<impl at nixie-core/src/tactic/mbp/arith.rs:83:1: 83:9>::project_var = follow-up: no budget; tracked in #270
+nixie_core::mbp::arith::<impl at nixie-core/src/tactic/mbp/arith.rs:83:1: 83:9>::solve_divides = follow-up: no budget; tracked in #270
+nixie_core::mbp::arith::<impl at nixie-core/src/tactic/mbp/arith.rs:83:1: 83:9>::solve_mod_div = follow-up: no budget; tracked in #270
+nixie_core::nla::<impl at nixie-core/src/rewrite/nla.rs:349:1: 349:17>::analyze_sign = follow-up: no budget; tracked in #270
+nixie_core::nla::<impl at nixie-core/src/rewrite/nla.rs:349:1: 349:17>::analyze_sign::{closure#0} = follow-up: no budget; tracked in #270
+nixie_core::nla::<impl at nixie-core/src/rewrite/nla.rs:349:1: 349:17>::analyze_sign::{closure#1} = follow-up: no budget; tracked in #270
+nixie_core::nla::<impl at nixie-core/src/rewrite/nla.rs:349:1: 349:17>::term_to_polynomial = follow-up: no budget; tracked in #270
+nixie_core::parse_term = follow-up: no budget; tracked in #270
+nixie_core::pb2bv::<impl at nixie-core/src/tactic/pb2bv.rs:52:1: 52:25>::extract_linear_bool_comb = follow-up: no budget; tracked in #270
+nixie_core::print_sequence = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_core::qe::datatype::plugin::<impl at nixie-core/src/qe/datatype/plugin.rs:103:1: 103:22>::eliminate_via_case_split = follow-up: no budget; tracked in #270
+nixie_core::quantifier_elim::<impl at nixie-core/src/qe/array/quantifier_elim.rs:102:1: 102:31>::case_split_elimination = follow-up: no budget; tracked in #270
+nixie_core::quantifier_elim::<impl at nixie-core/src/qe/array/quantifier_elim.rs:102:1: 102:31>::eliminate = follow-up: no budget; tracked in #270
+nixie_core::query::simplify::<impl at nixie-core/src/ast/manager/query/simplify.rs:92:1: 92:17>::ctx_and = follow-up: no budget; tracked in #270
+nixie_core::query::simplify::<impl at nixie-core/src/ast/manager/query/simplify.rs:92:1: 92:17>::ctx_walk = follow-up: no budget; tracked in #270
+nixie_core::query::simplify::<impl at nixie-core/src/ast/manager/query/simplify.rs:92:1: 92:17>::ctx_walk_inner = follow-up: no budget; tracked in #270
+nixie_core::relevancy::<impl at nixie-core/src/ematching/relevancy.rs:90:1: 90:22>::propagate_recursive = follow-up: no budget; tracked in #270
+nixie_core::resolve_var_term = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_core::rewrite_ite_in_context = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_core::simplification::<impl at nixie-core/src/simplification/mod.rs:63:1: 63:34>::simplify_all = follow-up: no budget; tracked in #270
+nixie_core::simplification::<impl at nixie-core/src/simplification/mod.rs:63:1: 63:34>::simplify_all::{closure#0} = follow-up: no budget; tracked in #270
+nixie_core::simplification::<impl at nixie-core/src/simplification/mod.rs:63:1: 63:34>::simplify_cached = follow-up: no budget; tracked in #270
+nixie_core::solve_eqs::<impl at nixie-core/src/tactic/solve_eqs.rs:574:1: 574:34>::extract_linear = follow-up: no budget; tracked in #270
+nixie_core::sorts::<impl at nixie-core/src/smtlib/parser/sorts.rs:41:1: 41:20>::parse_sort = capped: depth capped by MAX_SORT_PARSE_DEPTH (sorts.rs)
+nixie_core::sorts::<impl at nixie-core/src/smtlib/parser/sorts.rs:41:1: 41:20>::parse_sort_inner = capped: depth capped by MAX_SORT_PARSE_DEPTH (sorts.rs)
+nixie_core::sorts::<impl at nixie-core/src/smtlib/parser/sorts.rs:41:1: 41:20>::parse_sort_name = capped: depth capped by MAX_SORT_PARSE_DEPTH (sorts.rs)
+nixie_math::SELECTION_KEYS::{constant#0}::{closure#1} = dispatch: a constant's evaluation at compile time, not a call the program makes
+nixie_math::arithmetic::<impl at nixie-math/src/polynomial/arithmetic.rs:11:1: 11:23>::mul_karatsuba = structural: divide and conquer: depth is a logarithm of the size
+nixie_math::constructors::<impl at nixie-math/src/polynomial/constructors.rs:9:1: 9:23>::vars::{closure#0} = follow-up: no budget; tracked in #270
+nixie_math::delta_rational::<impl at nixie-math/src/delta_rational.rs:291:1: 291:27>::add = follow-up: no budget; tracked in #270
+nixie_math::delta_rational::<impl at nixie-math/src/delta_rational.rs:307:1: 307:27>::sub = follow-up: no budget; tracked in #270
+nixie_math::denom = follow-up: no budget; tracked in #270
+nixie_math::extended_ops::<impl at nixie-math/src/polynomial/extended_ops.rs:15:1: 15:23>::square_free = follow-up: no budget; tracked in #270
+nixie_math::fast_rational::<impl at nixie-math/src/fast_rational.rs:453:1: 453:29>::abs = follow-up: no budget; tracked in #270
+nixie_math::from_integer = follow-up: no budget; tracked in #270
+nixie_math::interval::<impl at nixie-math/src/interval.rs:1002:1: 1002:22>::div = follow-up: no budget; tracked in #270
+nixie_math::interval::<impl at nixie-math/src/interval.rs:954:1: 954:22>::add = follow-up: no budget; tracked in #270
+nixie_math::interval::<impl at nixie-math/src/interval.rs:970:1: 970:22>::sub = follow-up: no budget; tracked in #270
+nixie_math::interval::<impl at nixie-math/src/interval.rs:986:1: 986:22>::mul = follow-up: no budget; tracked in #270
+nixie_math::is_integer = follow-up: no budget; tracked in #270
+nixie_math::mpfr::<impl at nixie-math/src/mpfr.rs:906:1: 906:28>::add = follow-up: no budget; tracked in #270
+nixie_math::mpfr::<impl at nixie-math/src/mpfr.rs:922:1: 922:28>::sub = follow-up: no budget; tracked in #270
+nixie_math::mpfr::<impl at nixie-math/src/mpfr.rs:938:1: 938:28>::mul = follow-up: no budget; tracked in #270
+nixie_math::mpfr::<impl at nixie-math/src/mpfr.rs:954:1: 954:28>::div = follow-up: no budget; tracked in #270
+nixie_math::mpfr::<impl at nixie-math/src/mpfr.rs:970:1: 970:28>::neg = follow-up: no budget; tracked in #270
+nixie_math::number::<impl at nixie-math/src/algebraic/number.rs:65:1: 65:21>::signum = follow-up: no budget; tracked in #270
+nixie_math::numer = follow-up: no budget; tracked in #270
+nixie_math::realclosure::<impl at nixie-math/src/realclosure.rs:44:1: 44:21>::pow = follow-up: no budget; tracked in #270
+nixie_ml::activation::<impl at nixie-ml/src/models/activation.rs:119:1: 119:33>::apply = follow-up: no budget; tracked in #270
+nixie_ml::activation::<impl at nixie-ml/src/models/activation.rs:119:1: 119:33>::apply_vec_inplace = follow-up: no budget; tracked in #270
+nixie_ml::activation::<impl at nixie-ml/src/models/activation.rs:119:1: 119:33>::derivative = follow-up: no budget; tracked in #270
+nixie_ml::loss::<impl at nixie-ml/src/models/loss.rs:128:1: 128:21>::compute = follow-up: no budget; tracked in #270
+nixie_ml::loss::<impl at nixie-ml/src/models/loss.rs:128:1: 128:21>::gradient = follow-up: no budget; tracked in #270
+nixie_nlsat::cad::<impl at nixie-nlsat/src/cad.rs:239:1: 239:19>::project::{closure#9} = capped: depth capped by MAX_ROOT_ISOLATION_DEPTH (cad.rs)
+nixie_nlsat::luby_sequence = structural: divide and conquer: depth is a logarithm of the size
+nixie_opt::cardinality_network::<impl at nixie-opt/src/cardinality_network.rs:60:1: 60:20>::bitonic_merge = structural: divide and conquer: depth is a logarithm of the size
+nixie_opt::cardinality_network::<impl at nixie-opt/src/cardinality_network.rs:60:1: 60:20>::bitonic_sort = structural: divide and conquer: depth is a logarithm of the size
+nixie_opt::core::<impl at nixie-opt/src/maxsat/core.rs:337:1: 337:30>::add = follow-up: no budget; tracked in #270
+nixie_opt::core::<impl at nixie-opt/src/maxsat/core.rs:353:1: 353:30>::sub = follow-up: no budget; tracked in #270
+nixie_opt::gcd = structural: divide and conquer: depth is a logarithm of the size
+nixie_opt::node = follow-up: no budget; tracked in #270
+nixie_opt::oll::<impl at nixie-opt/src/maxsat/oll.rs:265:1: 265:23>::add_selector = follow-up: no budget; tracked in #270
+nixie_opt::totalizer::<impl at nixie-opt/src/totalizer.rs:556:1: 556:24>::build_sorting_network = structural: divide and conquer: depth is a logarithm of the size
+nixie_opt::totalizer::<impl at nixie-opt/src/totalizer.rs:556:1: 556:24>::odd_even_merge = structural: divide and conquer: depth is a logarithm of the size
+nixie_opt::totalizer::<impl at nixie-opt/src/totalizer.rs:82:1: 82:15>::encode_node = structural: divide and conquer: depth is a logarithm of the size
+nixie_proof::lazy::<impl at nixie-proof/src/lazy.rs:223:1: 223:28>::collect_dependencies = follow-up: no budget; tracked in #270
+nixie_sat::conflict::<impl at nixie-sat/src/solver/conflict.rs:258:1: 258:12>::minimize_literal_lrat = follow-up: no budget; tracked in #270
+nixie_sat::cube::<impl at nixie-sat/src/cube.rs:137:1: 137:19>::split_recursive = follow-up: no budget; tracked in #270
+nixie_sat::decide::<impl at nixie-sat/src/solver/decide.rs:24:1: 24:12>::luby = structural: divide and conquer: depth is a logarithm of the size
+nixie_sat::eliminate::<impl at nixie-sat/src/solver/eliminate.rs:481:1: 481:12>::elim_assign_unit = follow-up: no budget; tracked in #270
+nixie_sat::eliminate::<impl at nixie-sat/src/solver/eliminate.rs:481:1: 481:12>::elim_shrink_clause = follow-up: no budget; tracked in #270
+nixie_sat::els::<impl at nixie-sat/src/els.rs:59:1: 59:15>::find = follow-up: no budget; tracked in #270
+nixie_sat::extended_resolution::<impl at nixie-sat/src/extended_resolution.rs:147:1: 147:24>::tseitin_and = follow-up: no budget; tracked in #270
+nixie_sat::extended_resolution::<impl at nixie-sat/src/extended_resolution.rs:147:1: 147:24>::tseitin_or = follow-up: no budget; tracked in #270
+nixie_sat::propagate::list_kernel::scan = follow-up: no budget; tracked in #270
+nixie_sat::solver::<impl at nixie-sat/src/solver/mod.rs:245:1: 245:28>::iter::{closure#0} = follow-up: no budget; tracked in #270
+nixie_sat::unsat_core::<impl at nixie-sat/src/unsat_core.rs:22:1: 22:15>::minimize_binary = follow-up: no budget; tracked in #270
+nixie_sat::watch_kernel::<impl at nixie-sat/src/solver/watch_kernel.rs:21:1: 21:12>::scan = follow-up: no budget; tracked in #270
+nixie_smtcomp::starexec::<impl at nixie-smtcomp/src/starexec.rs:448:1: 448:19>::total_benchmarks = follow-up: no budget; tracked in #270
+nixie_smtcomp::starexec::<impl at nixie-smtcomp/src/starexec.rs:448:1: 448:19>::total_benchmarks::{closure#0} = follow-up: no budget; tracked in #270
+nixie_solver::BUDGET_BREAKS::{constant#0}::{closure#1} = dispatch: a constant's evaluation at compile time, not a call the program makes
+nixie_solver::EQ_PAIR_TESTS::{constant#0}::{closure#1} = dispatch: a constant's evaluation at compile time, not a call the program makes
+nixie_solver::add_unnamed_index_points::{closure#0} = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_solver::bv_ask::<impl at nixie-solver/src/solver/bv_ask.rs:876:1: 876:18>::ctx_value = follow-up: no budget; tracked in #270
+nixie_solver::bv_ask::<impl at nixie-solver/src/solver/bv_ask.rs:876:1: 876:18>::formula = follow-up: no budget; tracked in #270
+nixie_solver::bv_ask::<impl at nixie-solver/src/solver/bv_ask.rs:876:1: 876:18>::ite = follow-up: no budget; tracked in #270
+nixie_solver::bv_ask::<impl at nixie-solver/src/solver/bv_ask.rs:876:1: 876:18>::junction = follow-up: no budget; tracked in #270
+nixie_solver::bv_elim_uncnstr::<impl at nixie-solver/src/solver/bv_elim_uncnstr.rs:217:1: 217:15>::rewrite_assertion::Step::Enter = follow-up: no budget; tracked in #270
+nixie_solver::bv_elim_uncnstr::<impl at nixie-solver/src/solver/bv_elim_uncnstr.rs:217:1: 217:15>::rewrite_assertion::Step::Exit = follow-up: no budget; tracked in #270
+nixie_solver::bv_eqfrag::<impl at nixie-solver/src/solver/bv_eqfrag.rs:476:1: 476:17>::lit = capped: depth capped by MAX_DEPTH (bv_eqfrag.rs)
+nixie_solver::bv_eqfrag::<impl at nixie-solver/src/solver/bv_eqfrag.rs:476:1: 476:17>::lit::{closure#1} = capped: depth capped by MAX_DEPTH (bv_eqfrag.rs)
+nixie_solver::bv_eqfrag::<impl at nixie-solver/src/solver/bv_eqfrag.rs:476:1: 476:17>::lit::{closure#2} = capped: depth capped by MAX_DEPTH (bv_eqfrag.rs)
+nixie_solver::ceil_div = follow-up: no budget; tracked in #270
+nixie_solver::check::<impl at nixie-solver/src/solver/check.rs:37:1: 37:12>::check = follow-up: no budget; tracked in #270
+nixie_solver::check::<impl at nixie-solver/src/solver/check.rs:37:1: 37:12>::check_core = follow-up: no budget; tracked in #270
+nixie_solver::check::<impl at nixie-solver/src/solver/check.rs:37:1: 37:12>::check_core_solving = follow-up: no budget; tracked in #270
+nixie_solver::check::<impl at nixie-solver/src/solver/check.rs:37:1: 37:12>::check_with_arith_refinement = follow-up: no budget; tracked in #270
+nixie_solver::check::<impl at nixie-solver/src/solver/check.rs:37:1: 37:12>::check_with_limits = follow-up: no budget; tracked in #270
+nixie_solver::check::<impl at nixie-solver/src/solver/check.rs:37:1: 37:12>::handle_mbqi_round = follow-up: no budget; tracked in #270
+nixie_solver::check::<impl at nixie-solver/src/solver/check.rs:37:1: 37:12>::term_is_valid = follow-up: no budget; tracked in #270
+nixie_solver::check::<impl at nixie-solver/src/solver/check.rs:37:1: 37:12>::term_is_valid::{closure#1} = follow-up: no budget; tracked in #270
+nixie_solver::collect_conjunctive_int_bounds = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_solver::collect_def_candidates = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_solver::collect_fragment_instances::{closure#0} = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_solver::counterexample::<impl at nixie-solver/src/mbqi/counterexample.rs:314:1: 314:29>::evaluate_under_model_cached::EvalFrame::Enter = follow-up: no budget; tracked in #270
+nixie_solver::counterexample::<impl at nixie-solver/src/mbqi/counterexample.rs:314:1: 314:29>::evaluate_under_model_cached::EvalFrame::ExistsAdvance = follow-up: no budget; tracked in #270
+nixie_solver::counterexample::<impl at nixie-solver/src/mbqi/counterexample.rs:314:1: 314:29>::evaluate_under_model_cached::EvalFrame::ExistsJudge = follow-up: no budget; tracked in #270
+nixie_solver::d1 = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_solver::datatype_completion::<impl at nixie-solver/src/context/model_fmt/datatype_completion.rs:5:1: 5:13>::repair_datatype_publication::{closure#6} = follow-up: no budget; tracked in #270
+nixie_solver::datatype_points::enumerate = follow-up: no budget; tracked in #270
+nixie_solver::declined::<impl at nixie-solver/src/solver/array_completion_certify/declined.rs:301:1: 301:10>::certify_existential = follow-up: no budget; tracked in #270
+nixie_solver::derived_reasons::<impl at nixie-solver/src/solver/theory_manager/derived_reasons.rs:94:1: 94:20>::literals::{closure#0} = follow-up: no budget; tracked in #270
+nixie_solver::distinct::<impl at nixie-solver/src/solver/encode/distinct.rs:7:1: 7:12>::emit_collision_trichotomy = follow-up: no budget; tracked in #270
+nixie_solver::distinct::<impl at nixie-solver/src/solver/encode/distinct.rs:7:1: 7:12>::encode_distinct_injective = follow-up: no budget; tracked in #270
+nixie_solver::distinct::<impl at nixie-solver/src/solver/encode/distinct.rs:7:1: 7:12>::finite_sort_cardinality_vis = follow-up: no budget; tracked in #270
+nixie_solver::dump_gate_transcript::{closure#0} = follow-up: no budget; tracked in #270
+nixie_solver::encode::arith::<impl at nixie-solver/src/solver/encode/arith.rs:7:1: 7:12>::add_arith_trichotomy_clause = follow-up: no budget; tracked in #270
+nixie_solver::encode::arith::<impl at nixie-solver/src/solver/encode/arith.rs:7:1: 7:12>::drain_numeric_eq_splits = follow-up: no budget; tracked in #270
+nixie_solver::enumerate_datatype = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_solver::eval_hint_psi = capped: depth capped by MAX_QUANTIFIER_DEPTH (constructor_tables.rs)
+nixie_solver::eval_linear = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_solver::ext2::<impl at nixie-solver/src/z3_compat_ext2.rs:810:1: 810:15>::evaluate = follow-up: no budget; tracked in #270
+nixie_solver::floor_div = follow-up: no budget; tracked in #270
+nixie_solver::goal_view::<impl at nixie-solver/src/solver/goal_view.rs:193:1: 193:25>::assignments = follow-up: no budget; tracked in #270
+nixie_solver::goal_view::<impl at nixie-solver/src/solver/goal_view.rs:193:1: 193:25>::get = follow-up: no budget; tracked in #270
+nixie_solver::goal_view::<impl at nixie-solver/src/solver/goal_view.rs:193:1: 193:25>::is_defaulted = follow-up: no budget; tracked in #270
+nixie_solver::goal_view::<impl at nixie-solver/src/solver/goal_view.rs:193:1: 193:25>::remove = follow-up: no budget; tracked in #270
+nixie_solver::goal_view::<impl at nixie-solver/src/solver/goal_view.rs:193:1: 193:25>::set = follow-up: no budget; tracked in #270
+nixie_solver::goal_view::<impl at nixie-solver/src/solver/goal_view.rs:193:1: 193:25>::set_default = follow-up: no budget; tracked in #270
+nixie_solver::goal_view::<impl at nixie-solver/src/solver/goal_view.rs:219:1: 219:29>::set_caps = follow-up: no budget; tracked in #270
+nixie_solver::guard_points::<impl at nixie-solver/src/mbqi/counterexample/guard_points.rs:12:1: 12:29>::guard_point_counterexamples::{closure#0} = follow-up: no budget; tracked in #270
+nixie_solver::infinite::<impl at nixie-solver/src/solver/array_completion_certify/infinite.rs:42:1: 42:12>::search_candidate_point_completion = follow-up: no budget; tracked in #270
+nixie_solver::integration::<impl at nixie-solver/src/mbqi/integration/mod.rs:183:1: 183:21>::check_with_model = follow-up: no budget; tracked in #270
+nixie_solver::integration::<impl at nixie-solver/src/mbqi/integration/mod.rs:183:1: 183:21>::escalate_to_model_checker = follow-up: no budget; tracked in #270
+nixie_solver::integration::<impl at nixie-solver/src/mbqi/integration/mod.rs:183:1: 183:21>::run = follow-up: no budget; tracked in #270
+nixie_solver::integration::<impl at nixie-solver/src/mbqi/integration/mod.rs:183:1: 183:21>::run::{closure#3} = follow-up: no budget; tracked in #270
+nixie_solver::is_array_model_value = capped: depth capped by MAX_DEPTH (model_builder.rs)
+nixie_solver::is_array_model_value::{closure#0} = capped: depth capped by MAX_DEPTH (model_builder.rs)
+nixie_solver::is_closed_value = capped: depth capped by MAX_DEPTH (model_builder.rs)
+nixie_solver::lia::<impl at nixie-solver/src/solver/certification/lia.rs:137:1: 137:13>::add_term = follow-up: no budget; tracked in #270
+nixie_solver::lia::<impl at nixie-solver/src/solver/certification/lia.rs:137:1: 137:13>::add_term::{closure#0} = follow-up: no budget; tracked in #270
+nixie_solver::logic_contract::<impl at nixie-solver/src/solver/logic_contract.rs:56:1: 56:15>::linear_arith = follow-up: no budget; tracked in #270
+nixie_solver::mbqi::heuristics::<impl at nixie-solver/src/mbqi/heuristics.rs:470:1: 470:24>::term_depth = follow-up: no budget; tracked in #270
+nixie_solver::mbqi::heuristics::<impl at nixie-solver/src/mbqi/heuristics.rs:470:1: 470:24>::term_depth::{closure#0} = follow-up: no budget; tracked in #270
+nixie_solver::mbqi::heuristics::<impl at nixie-solver/src/mbqi/heuristics.rs:470:1: 470:24>::term_depth::{closure#1} = follow-up: no budget; tracked in #270
+nixie_solver::mint_fresh_row_element::{closure#1} = capped: depth capped by MAX_QUANTIFIER_DEPTH (constructor_tables.rs)
+nixie_solver::mk_not_norm = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_solver::model_builder::<impl at nixie-solver/src/solver/model_builder.rs:21:1: 21:12>::array_value_of = follow-up: no budget; tracked in #270
+nixie_solver::model_builder::<impl at nixie-solver/src/solver/model_builder.rs:21:1: 21:12>::array_value_of_class = follow-up: no budget; tracked in #270
+nixie_solver::model_builder::<impl at nixie-solver/src/solver/model_builder.rs:21:1: 21:12>::element_value = follow-up: no budget; tracked in #270
+nixie_solver::model_builder::<impl at nixie-solver/src/solver/model_builder.rs:21:1: 21:12>::refine_array_fields::{closure#0} = follow-up: no budget; tracked in #270
+nixie_solver::model_builder::<impl at nixie-solver/src/solver/model_builder.rs:21:1: 21:12>::refine_value = follow-up: no budget; tracked in #270
+nixie_solver::model_checker::<impl at nixie-solver/src/mbqi/model_checker.rs:1587:1: 1587:28>::eval = follow-up: no budget; tracked in #270
+nixie_solver::model_checker::<impl at nixie-solver/src/mbqi/model_checker.rs:1587:1: 1587:28>::fold_apply = follow-up: no budget; tracked in #270
+nixie_solver::model_checker::<impl at nixie-solver/src/mbqi/model_checker.rs:1587:1: 1587:28>::fold_macro_application = follow-up: no budget; tracked in #270
+nixie_solver::model_checker::<impl at nixie-solver/src/mbqi/model_checker.rs:280:1: 280:18>::aux_refute = follow-up: no budget; tracked in #270
+nixie_solver::model_checker::<impl at nixie-solver/src/mbqi/model_checker.rs:280:1: 280:18>::check = follow-up: no budget; tracked in #270
+nixie_solver::model_checker::<impl at nixie-solver/src/mbqi/model_checker.rs:280:1: 280:18>::check_veto = follow-up: no budget; tracked in #270
+nixie_solver::model_completion::<impl at nixie-solver/src/mbqi/model_completion.rs:163:1: 163:20>::collect_universes_from_model::{closure#0} = follow-up: no budget; tracked in #270
+nixie_solver::model_completion::<impl at nixie-solver/src/mbqi/model_completion.rs:163:1: 163:20>::semantic_value_of::Frame::Enter = follow-up: no budget; tracked in #270
+nixie_solver::model_completion::<impl at nixie-solver/src/mbqi/model_completion.rs:859:1: 859:20>::complete::{closure#2} = follow-up: no budget; tracked in #270
+nixie_solver::pinned::<impl at nixie-solver/src/solver/array_completion_certify/pinned.rs:63:1: 63:12>::search_pinned_completion = follow-up: no budget; tracked in #270
+nixie_solver::quantifier_bound_names::{closure#0} = follow-up: no budget; tracked in #270
+nixie_solver::ring_poly = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_solver::run_fill_query = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_solver::run_query = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_solver::simplify::<impl at nixie-solver/src/simplify.rs:54:1: 54:16>::simplify = follow-up: no budget; tracked in #270
+nixie_solver::simplify::<impl at nixie-solver/src/simplify.rs:54:1: 54:16>::simplify_impl = follow-up: no budget; tracked in #270
+nixie_solver::solve = follow-up: no budget; tracked in #270
+nixie_solver::solver::<impl at nixie-solver/src/solver/mod.rs:448:1: 448:12>::with_config = follow-up: no budget; tracked in #270
+nixie_solver::solver::array_completion_certify::<impl at nixie-solver/src/solver/array_completion_certify.rs:284:1: 284:12>::certify_sat_by_array_completion = follow-up: no budget; tracked in #270
+nixie_solver::solver::array_completion_certify::<impl at nixie-solver/src/solver/array_completion_certify.rs:284:1: 284:12>::search_certified_completion = follow-up: no budget; tracked in #270
+nixie_solver::solver::array_completion_certify::<impl at nixie-solver/src/solver/array_completion_certify.rs:284:1: 284:12>::search_goal_completion = follow-up: no budget; tracked in #270
+nixie_solver::solver::array_completion_certify::<impl at nixie-solver/src/solver/array_completion_certify.rs:565:1: 565:10>::certificate_passes = follow-up: no budget; tracked in #270
+nixie_solver::solver::array_completion_certify::<impl at nixie-solver/src/solver/array_completion_certify.rs:565:1: 565:10>::universal_certified = follow-up: no budget; tracked in #270
+nixie_solver::solver::array_theory::<impl at nixie-solver/src/solver/array_theory.rs:57:1: 57:17>::select_entries::{closure#0} = follow-up: no budget; tracked in #270
+nixie_solver::solver::bv_preprocess::<impl at nixie-solver/src/solver/bv_preprocess.rs:140:1: 140:20>::append_segment_depth = follow-up: no budget; tracked in #270
+nixie_solver::solver::bv_preprocess::<impl at nixie-solver/src/solver/bv_preprocess.rs:140:1: 140:20>::compute_bool = follow-up: no budget; tracked in #270
+nixie_solver::solver::bv_preprocess::<impl at nixie-solver/src/solver/bv_preprocess.rs:140:1: 140:20>::rewrite = follow-up: no budget; tracked in #270
+nixie_solver::solver::bv_preprocess::<impl at nixie-solver/src/solver/bv_preprocess.rs:140:1: 140:20>::rewrite_node = follow-up: no budget; tracked in #270
+nixie_solver::solver::bv_preprocess::<impl at nixie-solver/src/solver/bv_preprocess.rs:140:1: 140:20>::rewrite_walk = follow-up: no budget; tracked in #270
+nixie_solver::solver::bv_preprocess::<impl at nixie-solver/src/solver/bv_preprocess.rs:140:1: 140:20>::to_bool = follow-up: no budget; tracked in #270
+nixie_solver::solver::certification::<impl at nixie-solver/src/solver/certification.rs:665:1: 665:24>::encode = follow-up: no budget; tracked in #270
+nixie_solver::solver::certification::<impl at nixie-solver/src/solver/certification.rs:67:1: 67:12>::certify_result = follow-up: no budget; tracked in #270
+nixie_solver::solver::certification::<impl at nixie-solver/src/solver/certification.rs:67:1: 67:12>::check_model_with = follow-up: no budget; tracked in #270
+nixie_solver::solver::sequence::<impl at nixie-solver/src/solver/sequence.rs:333:1: 333:12>::check_sequences = follow-up: no budget; tracked in #270
+nixie_solver::substitute = follow-up: no budget; tracked in #270
+nixie_solver::term::<impl at nixie-solver/src/solver/encode/term.rs:7:1: 7:12>::encode = capped: depth capped by ENCODE_DEPTH_LIMIT (term.rs)
+nixie_solver::term::<impl at nixie-solver/src/solver/encode/term.rs:7:1: 7:12>::encode_depth = capped: depth capped by ENCODE_DEPTH_LIMIT (term.rs)
+nixie_solver::term::<impl at nixie-solver/src/solver/encode/term.rs:7:1: 7:12>::encode_depth_and = capped: depth capped by ENCODE_DEPTH_LIMIT (term.rs)
+nixie_solver::term::<impl at nixie-solver/src/solver/encode/term.rs:7:1: 7:12>::encode_depth_distinct = capped: depth capped by ENCODE_DEPTH_LIMIT (term.rs)
+nixie_solver::term::<impl at nixie-solver/src/solver/encode/term.rs:7:1: 7:12>::encode_depth_eq = capped: depth capped by ENCODE_DEPTH_LIMIT (term.rs)
+nixie_solver::term::<impl at nixie-solver/src/solver/encode/term.rs:7:1: 7:12>::encode_depth_memoized = capped: depth capped by ENCODE_DEPTH_LIMIT (term.rs)
+nixie_solver::term::<impl at nixie-solver/src/solver/encode/term.rs:7:1: 7:12>::encode_depth_or = capped: depth capped by ENCODE_DEPTH_LIMIT (term.rs)
+nixie_solver::term::<impl at nixie-solver/src/solver/encode/term.rs:7:1: 7:12>::encode_depth_uncached = capped: depth capped by ENCODE_DEPTH_LIMIT (term.rs)
+nixie_solver::term::<impl at nixie-solver/src/solver/encode/term.rs:7:1: 7:12>::encode_nonbool_ite_equality = capped: depth capped by ENCODE_DEPTH_LIMIT (term.rs)
+nixie_solver::term::<impl at nixie-solver/src/solver/encode/term.rs:7:1: 7:12>::encode_shared_interfaces = capped: depth capped by ENCODE_DEPTH_LIMIT (term.rs)
+nixie_solver::term_depth = follow-up: no budget; tracked in #270
+nixie_solver::term_size = follow-up: no budget; tracked in #270
+nixie_solver::tuples::{closure#0} = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_solver::uf_consistency::<impl at nixie-solver/src/solver/uf_consistency.rs:31:1: 31:12>::closed_value::Frame::Finish = follow-up: no budget; tracked in #270
+nixie_solver::uf_consistency::<impl at nixie-solver/src/solver/uf_consistency.rs:31:1: 31:12>::closed_value::Frame::Visit = follow-up: no budget; tracked in #270
+nixie_solver::universal_by_points = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_spacer::chccomp::<impl at nixie-spacer/src/chccomp.rs:51:1: 51:27>::process_horn_clause = follow-up: no budget; tracked in #270
+nixie_spacer::chccomp::<impl at nixie-spacer/src/chccomp.rs:51:1: 51:27>::process_implication = follow-up: no budget; tracked in #270
+nixie_spacer::extract_linear_expr = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_spacer::nonlinear::<impl at nixie-spacer/src/nonlinear.rs:461:1: 461:28>::compute_tree_interpolant = follow-up: no budget; tracked in #270
+nixie_spacer::parser::<impl at nixie-spacer/src/parser.rs:411:1: 411:23>::parse_application = capped: depth capped by MAX_TERM_NESTING (parser.rs)
+nixie_spacer::parser::<impl at nixie-spacer/src/parser.rs:411:1: 411:23>::parse_application::{closure#1} = capped: depth capped by MAX_TERM_NESTING (parser.rs)
+nixie_spacer::parser::<impl at nixie-spacer/src/parser.rs:411:1: 411:23>::parse_application::{closure#2} = capped: depth capped by MAX_TERM_NESTING (parser.rs)
+nixie_spacer::parser::<impl at nixie-spacer/src/parser.rs:411:1: 411:23>::parse_application::{closure#3} = capped: depth capped by MAX_TERM_NESTING (parser.rs)
+nixie_spacer::parser::<impl at nixie-spacer/src/parser.rs:411:1: 411:23>::parse_application::{closure#4} = capped: depth capped by MAX_TERM_NESTING (parser.rs)
+nixie_spacer::parser::<impl at nixie-spacer/src/parser.rs:411:1: 411:23>::parse_application::{closure#5} = capped: depth capped by MAX_TERM_NESTING (parser.rs)
+nixie_spacer::parser::<impl at nixie-spacer/src/parser.rs:411:1: 411:23>::parse_quantifier = capped: depth capped by MAX_TERM_NESTING (parser.rs)
+nixie_spacer::parser::<impl at nixie-spacer/src/parser.rs:411:1: 411:23>::parse_term = capped: depth capped by MAX_TERM_NESTING (parser.rs)
+nixie_spacer::pdr::<impl at nixie-spacer/src/pdr.rs:222:1: 222:20>::block_at_depth = follow-up: no budget; tracked in #270
+nixie_spacer::pdr::<impl at nixie-spacer/src/pdr.rs:222:1: 222:20>::mic_generalize_cube_inner = follow-up: no budget; tracked in #270
+nixie_spacer::pdr::<impl at nixie-spacer/src/pdr.rs:222:1: 222:20>::try_block_ctg_fresh = follow-up: no budget; tracked in #270
+nixie_spacer::pdr::<impl at nixie-spacer/src/pdr.rs:222:1: 222:20>::try_drop_with_ctg = follow-up: no budget; tracked in #270
+nixie_spacer::project = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_spacer::project_from_evals = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_theories::CUT_CHECKS::{constant#0}::{closure#1} = dispatch: a constant's evaluation at compile time, not a call the program makes
+nixie_theories::CUT_EDGE_TESTS::{constant#0}::{closure#1} = dispatch: a constant's evaluation at compile time, not a call the program makes
+nixie_theories::DOMAIN_CLONES::{constant#0}::{closure#1} = dispatch: a constant's evaluation at compile time, not a call the program makes
+nixie_theories::REGULAR_EDGE_VISITS::{constant#0}::{closure#1} = dispatch: a constant's evaluation at compile time, not a call the program makes
+nixie_theories::TABLE_ROW_VISITS::{constant#0}::{closure#1} = dispatch: a constant's evaluation at compile time, not a call the program makes
+nixie_theories::TIMETABLE_SWEEPS::{constant#0}::{closure#1} = dispatch: a constant's evaluation at compile time, not a call the program makes
+nixie_theories::arithmetic::solver::lia::<impl at nixie-theories/src/arithmetic/solver/lia.rs:7:1: 7:17>::close_free_vars_then_bnb = follow-up: no budget; tracked in #270
+nixie_theories::arithmetic::solver::lia::<impl at nixie-theories/src/arithmetic/solver/lia.rs:7:1: 7:17>::integral_dive = follow-up: no budget; tracked in #270
+nixie_theories::arithmetic::solver::lia::<impl at nixie-theories/src/arithmetic/solver/lia.rs:7:1: 7:17>::lia_cuts_then_bnb = follow-up: no budget; tracked in #270
+nixie_theories::assert::<impl at nixie-theories/src/arithmetic/solver/assert.rs:7:1: 7:17>::assert_bound = follow-up: no budget; tracked in #270
+nixie_theories::bool_ir::<impl at nixie-theories/src/bv/bool_ir.rs:99:1: 99:12>::canonical = follow-up: no budget; tracked in #270
+nixie_theories::branch::<impl at nixie-theories/src/arithmetic/nla/engine/branch.rs:37:1: 37:19>::branch = follow-up: no budget; tracked in #270
+nixie_theories::branch::<impl at nixie-theories/src/arithmetic/nla/engine/branch.rs:37:1: 37:19>::split = follow-up: no budget; tracked in #270
+nixie_theories::branching::<impl at nixie-theories/src/arithmetic/lia/branching.rs:38:1: 38:15>::branch_and_bound = follow-up: no budget; tracked in #270
+nixie_theories::branching::<impl at nixie-theories/src/arithmetic/lia/branching.rs:38:1: 38:15>::branch_and_bound_balanced = follow-up: no budget; tracked in #270
+nixie_theories::collect_factors = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_theories::collect_terms = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_theories::confined_by = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_theories::connected_components::{closure#2} = follow-up: no budget; tracked in #270
+nixie_theories::cp::table_proof::<impl at nixie-theories/src/cp/table_proof.rs:28:1: 28:20>::indicators::{closure#0} = follow-up: no budget; tracked in #270
+nixie_theories::datatype_universe = follow-up: no budget; tracked in #270
+nixie_theories::engine::<impl at nixie-theories/src/arithmetic/nla/engine/mod.rs:119:1: 119:23>::node = follow-up: no budget; tracked in #270
+nixie_theories::eval_bool_rational = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_theories::ff_theory::<impl at nixie-theories/src/ff_theory.rs:1926:1: 1926:21>::encode::Combine::Add = follow-up: no budget; tracked in #270
+nixie_theories::ff_theory::<impl at nixie-theories/src/ff_theory.rs:1926:1: 1926:21>::encode::Combine::Bitsum = follow-up: no budget; tracked in #270
+nixie_theories::ff_theory::<impl at nixie-theories/src/ff_theory.rs:1926:1: 1926:21>::encode::Combine::Mul = follow-up: no budget; tracked in #270
+nixie_theories::ff_theory::<impl at nixie-theories/src/ff_theory.rs:1926:1: 1926:21>::encode::Frame::Combine = follow-up: no budget; tracked in #270
+nixie_theories::ff_theory::<impl at nixie-theories/src/ff_theory.rs:1926:1: 1926:21>::encode::Frame::Expand = follow-up: no budget; tracked in #270
+nixie_theories::ff_theory::dispatch::<impl at nixie-theories/src/ff_theory/dispatch.rs:841:1: 841:23>::encode::{closure#1} = follow-up: no budget; tracked in #270
+nixie_theories::flatten_collect = capped: depth capped by MAX_BB_DEPTH (nl_model_search.rs)
+nixie_theories::graph::proof::<impl at nixie-theories/src/graph/proof.rs:655:1: 655:20>::check_lemma = follow-up: no budget; tracked in #270
+nixie_theories::int_constant_at = capped: depth capped by MAX_CONST_EVAL_DEPTH (axioms.rs)
+nixie_theories::is_ff_literal = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_theories::model_finder::<impl at nixie-theories/src/fp/model_finder.rs:217:1: 217:27>::eq_satisfiable_via_underspecified_conv = follow-up: no budget; tracked in #270
+nixie_theories::model_finder::<impl at nixie-theories/src/fp/model_finder.rs:217:1: 217:27>::eq_satisfiable_via_underspecified_conv::{closure#0} = follow-up: no budget; tracked in #270
+nixie_theories::model_finder::<impl at nixie-theories/src/fp/model_finder.rs:217:1: 217:27>::eval_bool = follow-up: no budget; tracked in #270
+nixie_theories::model_finder::<impl at nixie-theories/src/fp/model_finder.rs:217:1: 217:27>::eval_bool_core = follow-up: no budget; tracked in #270
+nixie_theories::model_finder::<impl at nixie-theories/src/fp/model_finder.rs:217:1: 217:27>::eval_bv = follow-up: no budget; tracked in #270
+nixie_theories::model_finder::<impl at nixie-theories/src/fp/model_finder.rs:217:1: 217:27>::eval_distinct = follow-up: no budget; tracked in #270
+nixie_theories::model_finder::<impl at nixie-theories/src/fp/model_finder.rs:217:1: 217:27>::eval_fp = follow-up: no budget; tracked in #270
+nixie_theories::model_finder::<impl at nixie-theories/src/fp/model_finder.rs:217:1: 217:27>::eval_fp_core = follow-up: no budget; tracked in #270
+nixie_theories::model_finder::<impl at nixie-theories/src/fp/model_finder.rs:217:1: 217:27>::eval_fp_pair = follow-up: no budget; tracked in #270
+nixie_theories::model_finder::<impl at nixie-theories/src/fp/model_finder.rs:217:1: 217:27>::eval_ite_condition = follow-up: no budget; tracked in #270
+nixie_theories::nia_cdcl::<impl at nixie-theories/src/nia_cdcl.rs:158:1: 158:21>::encode = follow-up: no budget; tracked in #270
+nixie_theories::nia_cdcl::<impl at nixie-theories/src/nia_cdcl.rs:158:1: 158:21>::encode_bool_eq = follow-up: no budget; tracked in #270
+nixie_theories::nia_cdcl::<impl at nixie-theories/src/nia_cdcl.rs:158:1: 158:21>::encode_conj = follow-up: no budget; tracked in #270
+nixie_theories::nia_cdcl::<impl at nixie-theories/src/nia_cdcl.rs:158:1: 158:21>::encode_disj = follow-up: no budget; tracked in #270
+nixie_theories::nia_cdcl::<impl at nixie-theories/src/nia_cdcl.rs:468:1: 468:24>::translate = follow-up: no budget; tracked in #270
+nixie_theories::nia_cdcl::<impl at nixie-theories/src/nia_cdcl.rs:468:1: 468:24>::translate_mul = follow-up: no budget; tracked in #270
+nixie_theories::nl_model_search::<impl at nixie-theories/src/nl_model_search.rs:814:1: 814:24>::bool_split = capped: depth capped by MAX_BB_DEPTH (nl_model_search.rs)
+nixie_theories::nl_model_search::<impl at nixie-theories/src/nl_model_search.rs:814:1: 814:24>::exec_diseq_split = capped: depth capped by MAX_BB_DEPTH (nl_model_search.rs)
+nixie_theories::nl_model_search::<impl at nixie-theories/src/nl_model_search.rs:814:1: 814:24>::exec_disjunct = capped: depth capped by MAX_BB_DEPTH (nl_model_search.rs)
+nixie_theories::nl_model_search::<impl at nixie-theories/src/nl_model_search.rs:814:1: 814:24>::exec_make_false = capped: depth capped by MAX_BB_DEPTH (nl_model_search.rs)
+nixie_theories::nl_model_search::<impl at nixie-theories/src/nl_model_search.rs:814:1: 814:24>::pick_branch::{closure#0} = capped: depth capped by MAX_BB_DEPTH (nl_model_search.rs)
+nixie_theories::nl_model_search::<impl at nixie-theories/src/nl_model_search.rs:814:1: 814:24>::plan_assert_false = capped: depth capped by MAX_BB_DEPTH (nl_model_search.rs)
+nixie_theories::nl_model_search::<impl at nixie-theories/src/nl_model_search.rs:814:1: 814:24>::plan_assert_true = capped: depth capped by MAX_BB_DEPTH (nl_model_search.rs)
+nixie_theories::nl_model_search::<impl at nixie-theories/src/nl_model_search.rs:814:1: 814:24>::search = capped: depth capped by MAX_BB_DEPTH (nl_model_search.rs)
+nixie_theories::nl_model_search::<impl at nixie-theories/src/nl_model_search.rs:814:1: 814:24>::translate = capped: depth capped by MAX_BB_DEPTH (nl_model_search.rs)
+nixie_theories::nl_model_search::<impl at nixie-theories/src/nl_model_search.rs:814:1: 814:24>::translate_mul = capped: depth capped by MAX_BB_DEPTH (nl_model_search.rs)
+nixie_theories::nl_model_search::<impl at nixie-theories/src/nl_model_search.rs:814:1: 814:24>::try_alternatives = capped: depth capped by MAX_BB_DEPTH (nl_model_search.rs)
+nixie_theories::nl_preprocess::eval_rational = follow-up: no budget; tracked in #270
+nixie_theories::parity::<impl at nixie-theories/src/arithmetic/parity.rs:349:1: 349:23>::value = capped: depth capped by MAX_IMAGE_EVAL_DEPTH (parity.rs)
+nixie_theories::parity::<impl at nixie-theories/src/arithmetic/parity.rs:84:1: 84:17>::derive_parity_lemmas::{closure#1} = capped: depth capped by MAX_IMAGE_EVAL_DEPTH (parity.rs)
+nixie_theories::property_fragments::<impl at nixie-theories/src/array/property_fragments.rs:115:1: 115:15>::collect_variables = follow-up: no budget; tracked in #270
+nixie_theories::reads_node_helper = follow-up: no budget; tracked in #270
+nixie_theories::reads_node_helper::{closure#0} = follow-up: no budget; tracked in #270
+nixie_theories::regex_solver::<impl at nixie-theories/src/string/regex_solver.rs:157:1: 157:17>::generate_concat = capped: depth capped by MAX_REGEX_SEARCH_DEPTH (regex_solver.rs)
+nixie_theories::regex_solver::<impl at nixie-theories/src/string/regex_solver.rs:157:1: 157:17>::generate_concat_recursive = capped: depth capped by MAX_REGEX_SEARCH_DEPTH (regex_solver.rs)
+nixie_theories::regex_solver::<impl at nixie-theories/src/string/regex_solver.rs:157:1: 157:17>::generate_star = capped: depth capped by MAX_REGEX_SEARCH_DEPTH (regex_solver.rs)
+nixie_theories::regex_solver::<impl at nixie-theories/src/string/regex_solver.rs:157:1: 157:17>::generate_string_of_length = capped: depth capped by MAX_REGEX_SEARCH_DEPTH (regex_solver.rs)
+nixie_theories::regex_solver::<impl at nixie-theories/src/string/regex_solver.rs:157:1: 157:17>::test_concat = capped: depth capped by MAX_REGEX_SEARCH_DEPTH (regex_solver.rs)
+nixie_theories::regex_solver::<impl at nixie-theories/src/string/regex_solver.rs:157:1: 157:17>::test_concat_recursive = capped: depth capped by MAX_REGEX_SEARCH_DEPTH (regex_solver.rs)
+nixie_theories::regex_solver::<impl at nixie-theories/src/string/regex_solver.rs:157:1: 157:17>::test_membership_within = capped: depth capped by MAX_REGEX_SEARCH_DEPTH (regex_solver.rs)
+nixie_theories::regex_solver::<impl at nixie-theories/src/string/regex_solver.rs:157:1: 157:17>::test_star = capped: depth capped by MAX_REGEX_SEARCH_DEPTH (regex_solver.rs)
+nixie_theories::search = follow-up: no budget; tracked in #270
+nixie_theories::set::model::<impl at nixie-theories/src/set/model.rs:182:1: 182:21>::card = follow-up: no budget; tracked in #270
+nixie_theories::set::solver::<impl at nixie-theories/src/set/solver.rs:1213:1: 1213:26>::check = follow-up: no budget; tracked in #270
+nixie_theories::set::solver::<impl at nixie-theories/src/set/solver.rs:1213:1: 1213:26>::pop = follow-up: no budget; tracked in #270
+nixie_theories::set::solver::<impl at nixie-theories/src/set/solver.rs:1213:1: 1213:26>::push = follow-up: no budget; tracked in #270
+nixie_theories::set::solver::<impl at nixie-theories/src/set/solver.rs:1213:1: 1213:26>::reset = follow-up: no budget; tracked in #270
+nixie_theories::set::solver::<impl at nixie-theories/src/set/solver.rs:503:1: 503:15>::add_equal_constraint = follow-up: no budget; tracked in #270
+nixie_theories::set::solver::<impl at nixie-theories/src/set/solver.rs:503:1: 503:15>::add_member_constraint = follow-up: no budget; tracked in #270
+nixie_theories::set::solver::<impl at nixie-theories/src/set/solver.rs:503:1: 503:15>::add_subset_constraint = follow-up: no budget; tracked in #270
+nixie_theories::set::solver::<impl at nixie-theories/src/set/solver.rs:503:1: 503:15>::propagate_subset = follow-up: no budget; tracked in #270
+nixie_theories::support_with = capped: depth capped by MAX_SUPPORT_DEPTH (mod.rs)
+nixie_theories::support_with::{closure#0} = capped: depth capped by MAX_SUPPORT_DEPTH (mod.rs)
+nixie_theories::term_contains_divmod = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_theories::term_contains_divmod::{closure#0} = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_theories::trans::dispatch::<impl at nixie-theories/src/trans/dispatch.rs:879:1: 879:27>::eval_bool = follow-up: no budget; tracked in #270
+nixie_theories::trans::dispatch::<impl at nixie-theories/src/trans/dispatch.rs:879:1: 879:27>::resolve_ite = follow-up: no budget; tracked in #270
+nixie_theories::universe_of = follow-up: no budget; tracked in #270
+nixie_theories::word_level::<impl at nixie-theories/src/bv/word_level.rs:975:1: 975:15>::find = follow-up: no budget; tracked in #270
+nixie_tla::annotations::<impl at nixie-tla/src/annotations.rs:328:1: 328:12>::parse_atom = follow-up: no budget; tracked in #270
+nixie_tla::annotations::<impl at nixie-tla/src/annotations.rs:328:1: 328:12>::parse_fun = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::boolean = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::force_let = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner::{closure#11} = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner::{closure#13} = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner::{closure#14} = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner::{closure#15} = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner::{closure#16} = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner::{closure#17} = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner::{closure#17}::{closure#0} = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner::{closure#18} = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner::{closure#18}::{closure#0} = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner::{closure#22} = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner::{closure#23} = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::go_inner::{closure#5} = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::integer = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::memo = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::path = follow-up: no budget; tracked in #270
+nixie_tla::eval::<impl at nixie-tla/src/eval.rs:397:1: 397:15>::set_of = follow-up: no budget; tracked in #270
+nixie_tla::frames::<impl at nixie-tla/src/lower/frames.rs:7:1: 7:21>::expand = follow-up: no budget; tracked in #270
+nixie_tla::frames::<impl at nixie-tla/src/lower/frames.rs:7:1: 7:21>::expand_apply = follow-up: no budget; tracked in #270
+nixie_tla::frames::<impl at nixie-tla/src/lower/frames.rs:7:1: 7:21>::run_frames = follow-up: no budget; tracked in #270
+nixie_tla::frames::<impl at nixie-tla/src/lower/frames.rs:7:1: 7:21>::try_expand_fold_or_seq_rewire = follow-up: no budget; tracked in #270
+nixie_tla::head_of = follow-up: no budget; tracked in #270
+nixie_tla::head_of_kera = follow-up: no budget; tracked in #270
+nixie_tla::intern = follow-up: no budget; tracked in #270
+nixie_tla::lower::<impl at nixie-tla/src/lower.rs:1879:1: 1879:21>::lower = follow-up: no budget; tracked in #270
+nixie_tla::lower::nest_except = follow-up: no budget; tracked in #270
+nixie_tla::modules::<impl at nixie-tla/src/lower/modules.rs:7:1: 7:21>::collect_recursive = follow-up: no budget; tracked in #270
+nixie_tla::modules::<impl at nixie-tla/src/lower/modules.rs:7:1: 7:21>::index_module = follow-up: no budget; tracked in #270
+nixie_tla::operators::<impl at nixie-tla/src/lower/operators.rs:7:1: 7:21>::as_operator = follow-up: no budget; tracked in #270
+nixie_tla::operators::<impl at nixie-tla/src/lower/operators.rs:7:1: 7:21>::bag_desugar = follow-up: no budget; tracked in #270
+nixie_tla::operators::<impl at nixie-tla/src/lower/operators.rs:7:1: 7:21>::ground_int_expr = follow-up: no budget; tracked in #270
+nixie_tla::operators::<impl at nixie-tla/src/lower/operators.rs:7:1: 7:21>::ground_str_expr = follow-up: no budget; tracked in #270
+nixie_tla::project = follow-up: no budget; tracked in #270
+nixie_tla::resolve_aliases = follow-up: no budget; tracked in #270
+nixie_tla::resolve_aliases::{closure#0} = follow-up: no budget; tracked in #270
+nixie_tla::skolemize_infinite_existentials_cached = follow-up: no budget; tracked in #270
+nixie_tla::skolemize_walk = follow-up: no budget; tracked in #270
+nixie_tla::temporal::<impl at nixie-tla/src/lower/temporal.rs:7:1: 7:21>::temporal_quantifier = follow-up: no budget; tracked in #270
+nixie_tla::temporal::<impl at nixie-tla/src/lower/temporal.rs:7:1: 7:21>::temporal_walk = follow-up: no budget; tracked in #270
+nixie_tla::value::<impl at nixie-tla/src/value.rs:474:1: 474:12>::at = follow-up: no budget; tracked in #270
+nixie_tla::value::<impl at nixie-tla/src/value.rs:474:1: 474:12>::depth = follow-up: no budget; tracked in #270
+nixie_tla::value::<impl at nixie-tla/src/value.rs:474:1: 474:12>::gather = follow-up: no budget; tracked in #270
+nixie_tla::value::<impl at nixie-tla/src/value.rs:474:1: 474:12>::get = follow-up: no budget; tracked in #270
+nixie_tla::value::<impl at nixie-tla/src/value.rs:474:1: 474:12>::get::{closure#4} = follow-up: no budget; tracked in #270
+nixie_tla::value::<impl at nixie-tla/src/value.rs:474:1: 474:12>::insert = follow-up: no budget; tracked in #270
+nixie_tla::value::<impl at nixie-tla/src/value.rs:474:1: 474:12>::len = follow-up: no budget; tracked in #270
+nixie_tla::value_in_set = follow-up: no budget; tracked in #270
+nixie_tla::value_in_set::{closure#2} = follow-up: no budget; tracked in #270
+nixie_tla::value_literal = follow-up: no budget; tracked in #270
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#1} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#2} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#3} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#4} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#5} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#6} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#7} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::term = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::update = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::walk = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::alternatives = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::arena::eq_values = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_check::arena::ite_values = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_check::arena::member_of = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_check::collect_assignments = follow-up: no budget; tracked in #270
+nixie_tla_check::collect_set = capped: depth capped by MAX_DEPTH (trace.rs)
+nixie_tla_check::collect_temporals = follow-up: no budget; tracked in #270
+nixie_tla_check::config_value_to_kera = follow-up: no budget; tracked in #270
+nixie_tla_check::decode_at = capped: depth capped by MAX_DEPTH (trace.rs)
+nixie_tla_check::default_at = capped: depth capped by MAX_DEPTH (trace.rs)
+nixie_tla_check::dom_keys = follow-up: no budget; tracked in #270
+nixie_tla_check::elements = follow-up: no budget; tracked in #270
+nixie_tla_check::enabled_of = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_check::enabled_of::{closure#1} = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::candidates_of = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::frame_members = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::framed_candidates = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::fun_frame_members = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::go = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::go_inner = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::member_value = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::membership = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::native_set_of = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::quantify_symbolic = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::range_members_at = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::reify = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::reify_at = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::reify_struct = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::seq_cross_membership = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::seq_items = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::sequence_domain = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::set = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::set::{closure#0} = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::set_as_arena = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::set_pair = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::set_repr = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::subset_witness_candidates = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::symbolic_element_sort = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::symbolic_element_sort::{closure#1} = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::symbolic_membership = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::value = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::value_at_sort = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::with_bound = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::<impl at nixie-tla-check/src/encode.rs:289:1: 289:13>::with_two_bound = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::arith::<impl at nixie-tla-check/src/encode/arith.rs:6:1: 6:13>::encode_arith = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::arith::<impl at nixie-tla-check/src/encode/arith.rs:6:1: 6:13>::encode_eq = follow-up: no budget; tracked in #270
+nixie_tla_check::encode::arith::<impl at nixie-tla-check/src/encode/arith.rs:6:1: 6:13>::encode_ite = follow-up: no budget; tracked in #270
+nixie_tla_check::encode_value = follow-up: no budget; tracked in #270
+nixie_tla_check::fairness::value_literal = follow-up: no budget; tracked in #270
+nixie_tla_check::fold_in_order = follow-up: no budget; tracked in #270
+nixie_tla_check::fold_temporal = follow-up: no budget; tracked in #270
+nixie_tla_check::fold_temporal::{closure#0} = follow-up: no budget; tracked in #270
+nixie_tla_check::funs::<impl at nixie-tla-check/src/encode/funs.rs:6:1: 6:13>::encode_domain = follow-up: no budget; tracked in #270
+nixie_tla_check::funs::<impl at nixie-tla-check/src/encode/funs.rs:6:1: 6:13>::encode_except = follow-up: no budget; tracked in #270
+nixie_tla_check::funs::<impl at nixie-tla-check/src/encode/funs.rs:6:1: 6:13>::encode_fun_app = follow-up: no budget; tracked in #270
+nixie_tla_check::funs::<impl at nixie-tla-check/src/encode/funs.rs:6:1: 6:13>::encode_fun_def = follow-up: no budget; tracked in #270
+nixie_tla_check::funs::<impl at nixie-tla-check/src/encode/funs.rs:6:1: 6:13>::encode_fun_set = follow-up: no budget; tracked in #270
+nixie_tla_check::funs::<impl at nixie-tla-check/src/encode/funs.rs:6:1: 6:13>::encode_fun_set::{closure#0} = follow-up: no budget; tracked in #270
+nixie_tla_check::funs::<impl at nixie-tla-check/src/encode/funs.rs:6:1: 6:13>::encode_rec_fun = follow-up: no budget; tracked in #270
+nixie_tla_check::go = follow-up: no budget; tracked in #270
+nixie_tla_check::literal_int = follow-up: no budget; tracked in #270
+nixie_tla_check::local = follow-up: no budget; tracked in #270
+nixie_tla_check::member_sort_of = follow-up: no budget; tracked in #270
+nixie_tla_check::members_of_sets = follow-up: no budget; tracked in #270
+nixie_tla_check::membership_of = capped: depth capped by MAX_DEPTH (trace.rs)
+nixie_tla_check::opaque::<impl at nixie-tla-check/src/encode/opaque.rs:6:1: 6:13>::encode_opaque = follow-up: no budget; tracked in #270
+nixie_tla_check::opaque::<impl at nixie-tla-check/src/encode/opaque.rs:6:1: 6:13>::encode_opaque_sequence = follow-up: no budget; tracked in #270
+nixie_tla_check::quant::<impl at nixie-tla-check/src/encode/quant.rs:6:1: 6:13>::encode_choose = follow-up: no budget; tracked in #270
+nixie_tla_check::quant::<impl at nixie-tla-check/src/encode/quant.rs:6:1: 6:13>::encode_choose_unbounded = follow-up: no budget; tracked in #270
+nixie_tla_check::quant::<impl at nixie-tla-check/src/encode/quant.rs:6:1: 6:13>::encode_fold = follow-up: no budget; tracked in #270
+nixie_tla_check::quant::<impl at nixie-tla-check/src/encode/quant.rs:6:1: 6:13>::encode_fold::{closure#1} = follow-up: no budget; tracked in #270
+nixie_tla_check::range_members = follow-up: no budget; tracked in #270
+nixie_tla_check::records::<impl at nixie-tla-check/src/encode/records.rs:6:1: 6:13>::encode_tuple_record_variant = follow-up: no budget; tracked in #270
+nixie_tla_check::search::merge::{closure#0} = follow-up: no budget; tracked in #270
+nixie_tla_check::selects_of = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_check::sets::<impl at nixie-tla-check/src/encode/sets.rs:7:1: 7:13>::encode_in = follow-up: no budget; tracked in #270
+nixie_tla_check::sets::<impl at nixie-tla-check/src/encode/sets.rs:7:1: 7:13>::encode_in::{closure#6} = follow-up: no budget; tracked in #270
+nixie_tla_check::sets::<impl at nixie-tla-check/src/encode/sets.rs:7:1: 7:13>::encode_set_bin = follow-up: no budget; tracked in #270
+nixie_tla_check::sets::<impl at nixie-tla-check/src/encode/sets.rs:7:1: 7:13>::encode_set_construct = follow-up: no budget; tracked in #270
+nixie_tla_check::sets::<impl at nixie-tla-check/src/encode/sets.rs:7:1: 7:13>::encode_set_construct::{closure#3} = follow-up: no budget; tracked in #270
+nixie_tla_check::sorts::sort_of = follow-up: no budget; tracked in #270
+nixie_tla_check::subset_of = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_check::successors::<impl at nixie-tla-check/src/explicit/successors.rs:105:1: 105:9>::bind_plain = capped: depth capped by MAX_NESTING (successors.rs)
+nixie_tla_check::successors::<impl at nixie-tla-check/src/explicit/successors.rs:105:1: 105:9>::try_assign = capped: depth capped by MAX_NESTING (successors.rs)
+nixie_tla_check::successors::<impl at nixie-tla-check/src/explicit/successors.rs:105:1: 105:9>::walk = capped: depth capped by MAX_NESTING (successors.rs)
+nixie_tla_check::successors::<impl at nixie-tla-check/src/explicit/successors.rs:105:1: 105:9>::walk_inner = capped: depth capped by MAX_NESTING (successors.rs)
+nixie_tla_check::temporal::<impl at nixie-tla-check/src/temporal.rs:339:1: 339:13>::build = follow-up: no budget; tracked in #270
+nixie_tla_check::value_to_itf = follow-up: no budget; tracked in #270
+nixie_tla_check::value_to_itf::{closure#0} = follow-up: no budget; tracked in #270
+nixie_tla_syntax::bare_name = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::behavior::<impl at nixie-tla-syntax/src/behavior.rs:769:1: 769:22>::fold = follow-up: no budget; tracked in #270
+nixie_tla_syntax::behavior::<impl at nixie-tla-syntax/src/behavior.rs:769:1: 769:22>::fold::{closure#2} = follow-up: no budget; tracked in #270
+nixie_tla_syntax::brief = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::config::<impl at nixie-tla-syntax/src/config.rs:620:1: 620:7>::value = follow-up: no budget; tracked in #270
+nixie_tla_syntax::copy_and_explode_last = follow-up: no budget; tracked in #270
+nixie_tla_syntax::decompose = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::emit::<impl at nixie-tla-syntax/src/pcal/emit.rs:211:1: 211:9>::stmt = follow-up: no budget; tracked in #270
+nixie_tla_syntax::emit::<impl at nixie-tla-syntax/src/pcal/emit.rs:211:1: 211:9>::stmt_items = follow-up: no budget; tracked in #270
+nixie_tla_syntax::explode_labeled = follow-up: no budget; tracked in #270
+nixie_tla_syntax::explode_seq = follow-up: no budget; tracked in #270
+nixie_tla_syntax::explode_while = follow-up: no budget; tracked in #270
+nixie_tla_syntax::fix_labeled = follow-up: no budget; tracked in #270
+nixie_tla_syntax::fix_stmts = follow-up: no budget; tracked in #270
+nixie_tla_syntax::inner_add_labels = follow-up: no budget; tracked in #270
+nixie_tla_syntax::labels::branch = follow-up: no budget; tracked in #270
+nixie_tla_syntax::labels::flatten = follow-up: no budget; tracked in #270
+nixie_tla_syntax::operand = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::operand_in = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::parse::<impl at nixie-tla-syntax/src/pcal/parse.rs:151:1: 151:16>::c_stmt = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parse::<impl at nixie-tla-syntax/src/pcal/parse.rs:151:1: 151:16>::c_stmt_seq = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parse::<impl at nixie-tla-syntax/src/pcal/parse.rs:151:1: 151:16>::either = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parse::<impl at nixie-tla-syntax/src/pcal/parse.rs:151:1: 151:16>::elsif_chain = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parse::<impl at nixie-tla-syntax/src/pcal/parse.rs:151:1: 151:16>::expand_macros = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parse::<impl at nixie-tla-syntax/src/pcal/parse.rs:151:1: 151:16>::expand_macros_stmt = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parse::<impl at nixie-tla-syntax/src/pcal/parse.rs:151:1: 151:16>::if_stmt = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parse::<impl at nixie-tla-syntax/src/pcal/parse.rs:151:1: 151:16>::stmt = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parse::<impl at nixie-tla-syntax/src/pcal/parse.rs:151:1: 151:16>::stmt_seq = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parse::<impl at nixie-tla-syntax/src/pcal/parse.rs:151:1: 151:16>::while_stmt = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parse::<impl at nixie-tla-syntax/src/pcal/parse.rs:151:1: 151:16>::with = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parse::<impl at nixie-tla-syntax/src/pcal/parse.rs:151:1: 151:16>::with_binding = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_angle = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_angle_body = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_assume_item = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_assume_prove = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_bounds = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_brace = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_brace_body = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_bracket = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_bracket_body = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_call_args = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_case = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_definition = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_expr = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_expr_inner = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_instance = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_junction_list = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_junction_list::{closure#0} = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_keyword_expr = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_keyword_expr::{closure#0} = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_name_or_apply = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_prefix = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_quant = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_subscript = follow-up: no budget; tracked in #270
+nixie_tla_syntax::parser::<impl at nixie-tla-syntax/src/parser.rs:69:1: 69:12>::parse_sym_prefix = follow-up: no budget; tracked in #270
+nixie_tla_syntax::render = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::render_at = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::render_bound_list = follow-up: no budget; tracked in #270
+nixie_tla_syntax::render_postfix_operand = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::render_unit = follow-up: no budget; tracked in #270
+nixie_tla_syntax::subst_stmt = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::subst_stmt::{closure#1} = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::subst_stmt::{closure#2} = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::subst_stmt::{closure#3} = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::subst_stmt::{closure#3}::{closure#0} = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::subst_stmt::{closure#4} = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::subst_stmt::{closure#5} = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
+nixie_tla_syntax::symtab::<impl at nixie-tla-syntax/src/pcal/symtab.rs:72:1: 72:12>::walk_labeled = follow-up: no budget; tracked in #270
+nixie_tla_syntax::symtab::<impl at nixie-tla-syntax/src/pcal/symtab.rs:72:1: 72:12>::walk_stmts = follow-up: no budget; tracked in #270
+nixie_tla_syntax::with_goto = follow-up: no budget; tracked in #270
