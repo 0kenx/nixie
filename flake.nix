@@ -56,7 +56,9 @@
             filter = path: type:
               craneLib.filterCargoSources path type
               || lib.hasSuffix "deny.toml" path
-              || lib.hasSuffix "clippy.toml" path;
+              || lib.hasSuffix "clippy.toml" path
+              # The TLA+ library `nixie-tla-check` embeds with `include_str!`.
+              || lib.hasSuffix ".tla" path;
           }
         else srcRoot;
 
