@@ -230,3 +230,36 @@ fn the_unsat_core_names_the_distinct_and_the_tight_bounds() {
     }
     assert!(!core.contains(&"b8") && !core.contains(&"b9"), "{out:?}");
 }
+
+/// Groups of three confined to two values, with unrelated bounded variables
+/// between them: each group's `distinct` is refuted on its own arguments'
+/// bounds, and the bounds on no `distinct`'s argument conclude nothing.  The
+/// bounds are read once for every `distinct` together (#264).
+#[test]
+fn groups_among_unrelated_bounds() {
+    let mut script = String::from("(set-logic QF_LIA)\n");
+    for g in 0..40 {
+        for j in 0..3 {
+            script.push_str(&format!("(declare-const x{g}_{j} Int)\n"));
+        }
+        script.push_str(&format!("(declare-const y{g} Int)\n"));
+    }
+    for g in 0..40 {
+        for j in 0..3 {
+            script.push_str(&format!("(assert (and (<= 0 x{g}_{j}) (<= x{g}_{j} 1)))\n"));
+        }
+        script.push_str(&format!("(assert (and (<= 0 y{g}) (<= y{g} 9)))\n"));
+        script.push_str(&format!("(assert (distinct x{g}_0 x{g}_1 x{g}_2))\n"));
+    }
+    script.push_str("(check-sat)\n");
+    assert_eq!(run(&script), ["unsat"]);
+
+    // With a third value for every argument there is room for each group.
+    script = script.replace("<= x0_0 1)", "<= x0_0 2)");
+    for g in 0..40 {
+        for j in 0..3 {
+            script = script.replace(&format!("(<= x{g}_{j} 1)"), &format!("(<= x{g}_{j} 2)"));
+        }
+    }
+    assert_eq!(run(&script), ["sat"]);
+}

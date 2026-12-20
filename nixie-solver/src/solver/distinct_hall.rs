@@ -25,6 +25,15 @@ use super::Solver;
 /// The largest arity the rule reads: the sweep is quadratic in it.
 const MAX_HALL_ARITY: usize = 512;
 
+// Test-only: the comparison atoms `Solver::confined_ends` has visited on
+// this thread.  The pass walks the atom table once per check; a walk per
+// `distinct` was quadratic in the root (#264).
+#[cfg(test)]
+thread_local! {
+    // stateless: a diagnostic counter (test builds only) of the comparison atoms the Hall pass visits.
+    static HALL_ATOM_VISITS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+}
+
 /// One end of an argument's confinement: the integer bound, and the atom
 /// that states it.
 struct Bound {
@@ -87,11 +96,17 @@ impl Solver {
     /// scope, and a later check may assert it again.
     pub(super) fn add_distinct_hall_lemmas(&mut self, manager: &mut TermManager) {
         let specs = self.distinct.numeric_distinct_specs.clone();
+        // The bounds are read once for every `distinct`, not once each.  A
+        // scan of the whole comparison-atom table per `distinct` was
+        // quadratic in the root: 4.39 trillion instructions before the
+        // first decision on `QF_IDL/vlsat3_c87`, whose 97,000 pairwise
+        // `distinct`s each walked its 192,000 atoms (#264).
+        let ends = self.confined_ends(&specs, manager);
         for (result, args) in specs {
             if args.len() > MAX_HALL_ARITY {
                 continue;
             }
-            let Some(intervals) = self.confined_intervals(&args, manager) else {
+            let Some(intervals) = confined_intervals(&args, &ends) else {
                 continue;
             };
             let Some(members) = overloaded_window(&intervals) else {
@@ -114,21 +129,32 @@ impl Solver {
         }
     }
 
-    /// The arguments of `args` that both a lower and an upper bound confine:
-    /// each bound the tightest the goal's comparison atoms state on the
-    /// argument, with the atom that states it.  `None` when fewer than two
-    /// arguments are confined, no window being overloadable then.
-    fn confined_intervals(&self, args: &[TermId], manager: &TermManager) -> Option<Vec<Interval>> {
+    /// The bounds the goal's comparison atoms state on the arguments of
+    /// `specs`, by argument: per argument its lower ends, then its upper
+    /// ends, each in `var_to_constraint`'s own order.  One pass over that
+    /// table, and a numeral is read only for an atom that bounds one of the
+    /// arguments.
+    fn confined_ends(
+        &self,
+        specs: &[(TermId, Vec<TermId>)],
+        manager: &TermManager,
+    ) -> FxHashMap<TermId, (Vec<Bound>, Vec<Bound>)> {
         use crate::solver::Constraint;
-        let wanted: FxHashSet<TermId> = args.iter().copied().collect();
+        let mut wanted: FxHashSet<TermId> = FxHashSet::default();
+        for (_, args) in specs {
+            wanted.extend(args.iter().copied());
+        }
+        let is_numeral =
+            |t: TermId| matches!(manager.get(t).map(|d| &d.kind), Some(TermKind::IntConst(_)));
         let numeral = |t: TermId| match manager.get(t).map(|d| &d.kind) {
             Some(TermKind::IntConst(n)) => Some(n.clone()),
             _ => None,
         };
         let one = BigInt::from(1);
-        // Per confined argument: its lower ends, then its upper ends.
         let mut ends: FxHashMap<TermId, (Vec<Bound>, Vec<Bound>)> = FxHashMap::default();
         for (&var, constraint) in &self.atoms.var_to_constraint {
+            #[cfg(test)]
+            HALL_ATOM_VISITS.with(|v| v.set(v.get() + 1));
             let (lhs, rhs) = match constraint {
                 Constraint::Le(lhs, rhs)
                 | Constraint::Ge(lhs, rhs)
@@ -136,9 +162,10 @@ impl Solver {
                 | Constraint::Gt(lhs, rhs) => (*lhs, *rhs),
                 _ => continue,
             };
-            let (term, c, term_is_lhs) = match (numeral(lhs), numeral(rhs)) {
-                (None, Some(c)) => (lhs, c, true),
-                (Some(c), None) => (rhs, c, false),
+            // Which side is the numeral, read without cloning it.
+            let (term, term_is_lhs) = match (is_numeral(lhs), is_numeral(rhs)) {
+                (false, true) => (lhs, true),
+                (true, false) => (rhs, false),
                 _ => continue,
             };
             if !wanted.contains(&term) {
@@ -147,6 +174,12 @@ impl Solver {
             let Some(&atom) = self.atoms.var_to_term.get(var.index()) else {
                 continue;
             };
+            let c = if term_is_lhs {
+                numeral(rhs)
+            } else {
+                numeral(lhs)
+            };
+            let Some(c) = c else { continue };
             // The side the numeral is on flips the comparison: `c ≤ t` bounds
             // `t` below, `t ≤ c` above; a strict comparison moves the end by
             // one, to the first integer it admits.
@@ -172,33 +205,92 @@ impl Solver {
                 entry.1.push(bound(c - &one));
             }
         }
-        let mut intervals: Vec<Interval> = Vec::new();
-        for &arg in args {
-            let Some((los, his)) = ends.get(&arg) else {
-                continue;
-            };
-            let (Some(lo), Some(hi)) = (
-                los.iter().max_by_key(|b| b.value.clone()),
-                his.iter().min_by_key(|b| b.value.clone()),
-            ) else {
-                continue;
-            };
-            // A crossed interval is the arithmetic's to refute.
-            if lo.value > hi.value {
-                continue;
-            }
-            intervals.push(Interval {
-                lo: Bound {
-                    value: lo.value.clone(),
-                    atom: lo.atom,
-                },
-                hi: Bound {
-                    value: hi.value.clone(),
-                    atom: hi.atom,
-                },
-            });
+        ends
+    }
+}
+
+/// The arguments of `args` that both a lower and an upper bound confine
+/// (`ends`, from [`Solver::confined_ends`]): each bound the tightest the
+/// goal's comparison atoms state on the argument, with the atom that states
+/// it.  `None` when fewer than two arguments are confined, no window being
+/// overloadable then.
+fn confined_intervals(
+    args: &[TermId],
+    ends: &FxHashMap<TermId, (Vec<Bound>, Vec<Bound>)>,
+) -> Option<Vec<Interval>> {
+    let mut intervals: Vec<Interval> = Vec::new();
+    for &arg in args {
+        let Some((los, his)) = ends.get(&arg) else {
+            continue;
+        };
+        let (Some(lo), Some(hi)) = (
+            los.iter().max_by_key(|b| b.value.clone()),
+            his.iter().min_by_key(|b| b.value.clone()),
+        ) else {
+            continue;
+        };
+        // A crossed interval is the arithmetic's to refute.
+        if lo.value > hi.value {
+            continue;
         }
-        (intervals.len() >= 2).then_some(intervals)
+        intervals.push(Interval {
+            lo: Bound {
+                value: lo.value.clone(),
+                atom: lo.atom,
+            },
+            hi: Bound {
+                value: hi.value.clone(),
+                atom: hi.atom,
+            },
+        });
+    }
+    (intervals.len() >= 2).then_some(intervals)
+}
+
+/// The atom table is walked once per check, for every `distinct` together.
+/// The same bounded goal with ten `distinct`s and with two hundred: the
+/// walks grow by the atoms the extra `distinct`s add, not by their number.
+#[cfg(all(test, feature = "std"))]
+mod visit_tests {
+    use super::HALL_ATOM_VISITS;
+
+    fn visits_with(distincts: usize) -> (Vec<String>, u64) {
+        let mut script = String::from("(set-logic QF_LIA)\n");
+        for i in 0..600 {
+            script.push_str(&format!("(declare-const x{i} Int)\n"));
+        }
+        for i in 0..600 {
+            script.push_str(&format!("(assert (and (<= 0 x{i}) (<= x{i} 5)))\n"));
+        }
+        for i in 0..distincts {
+            script.push_str(&format!("(assert (distinct x{i} x{}))\n", i + 300));
+        }
+        script.push_str("(check-sat)\n");
+        let mut context = crate::Context::new();
+        HALL_ATOM_VISITS.with(|v| v.set(0));
+        let out = context
+            .execute_script(&script)
+            .expect("script executes")
+            .into_iter()
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        (out, HALL_ATOM_VISITS.with(|v| v.get()))
+    }
+
+    #[test]
+    fn the_bounds_are_read_once_for_every_distinct() {
+        let (few_out, few) = visits_with(10);
+        let (many_out, many) = visits_with(200);
+        assert_eq!(few_out, ["sat"], "{few_out:?}");
+        assert_eq!(many_out, ["sat"], "{many_out:?}");
+        // 1,200 comparison atoms at least: the two bounds of each variable.
+        assert!(few >= 1_200, "visits with ten distincts: {few}");
+        // Twenty times the `distinct`s: the walks are not.  A walk per
+        // `distinct` read 20 times as many atoms here.
+        assert!(
+            many <= 2 * few,
+            "visits with ten distincts {few}, with two hundred {many}"
+        );
     }
 }
 
