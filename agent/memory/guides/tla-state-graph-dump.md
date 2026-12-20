@@ -90,6 +90,18 @@ lowering; they were the *search* on the full model, 2 million generated
 states.) A recipe that hits the encoder's budget under `--engine=explicit`
 on an older build sees this.
 
+## Comparing two dumps
+
+`scripts/tla_graph_diff.py tlc.dot nixie.dot` compares two graphs as that
+reader parses them – states by their variables, steps by their two states and
+their name, a self-step dropped, a step written twice kept once – streaming,
+for graphs of millions of steps (Kernel, 1.6 GB a file, in about seven
+minutes). The recipe for a configuration:
+
+    tlc -dump dot,actionlabels tlc.dot -config M.cfg M.tla
+    nixie-tla check --engine=explicit --config=M.cfg --dump=nixie.dot M.tla
+    scripts/tla_graph_diff.py tlc.dot nixie.dot
+
 ## What was held
 
 `tests/dump/NameRules.tla` states one action per rule; `tests/dump/NameRules.dot`
