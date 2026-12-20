@@ -176,7 +176,7 @@ const MR_LARGE_EXTRA_BASES: [u64; 58] = [
 fn classify_primality(n: &BigUint) -> Primality {
     use num_integer::Integer;
 
-    debug_assert!(n >= &BigUint::from(2u8));
+    assert!(n >= &BigUint::from(2u8));
 
     // Trial division by small primes: cheap, and exact below 101² = 10201.
     for p in [

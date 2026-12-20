@@ -254,7 +254,7 @@ fn rup_check(active: &HashMap<i64, Vec<i32>>, clause: &[i32], hints: &[i64]) -> 
                 // Exactly one literal left undetermined: it must be true for
                 // the clause to hold, so propagate it.
                 let ok = assigned.assign_true(lit);
-                debug_assert!(
+                assert!(
                     ok,
                     "a literal reported Unassigned by `status` cannot already \
                      disagree with its own forced value"

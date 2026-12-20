@@ -93,6 +93,7 @@ lint:
     just unsafe-gate
     just overflow-gate
     just ledger-gate
+    just debug-only-gate
     just state-gate
     just cite-gate
     just config-gate
@@ -195,6 +196,7 @@ verify:
     just unsafe-gate
     just overflow-gate
     just ledger-gate
+    just debug-only-gate
     just state-gate
     just cite-gate
     just config-gate
@@ -315,6 +317,20 @@ ledger-gate:
     #!/usr/bin/env bash
     set -uo pipefail
     python3 scripts/soundness_ledger.py
+
+# A `debug_assert!` compiles to nothing in an optimized build, and so does
+# the code behind `#[cfg(debug_assertions)]`: in a debug build a false check
+# is a loud panic, in a release one whatever it feared simply happens.  The
+# rule (spec/system/verification.md §2.7): a check whose failure would be a
+# wrong verdict is an `assert!`, and a `debug_assert!` stays only with a row
+# in agent/memory/debug-only-ledger.md saying what the worst outcome in a
+# release build is and what catches it.  The audit is
+# `scripts/debug_only_places.py`: it fails on a place without a row, on a
+# count that moved, on a stale row and on a row with no class.
+debug-only-gate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    python3 scripts/debug_only_places.py
 
 # Functional state is the solver's own (ADR 0025): no map, flag or cache a
 # verdict depends on lives on the thread or in a static, where two solvers

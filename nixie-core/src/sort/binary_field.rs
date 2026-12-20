@@ -133,7 +133,7 @@ fn product(a: &BigUint, b: &BigUint) -> BigUint {
 
 // Internal callers establish a nonzero divisor. Each step decreases degree.
 fn remainder(mut a: BigUint, divisor: &BigUint) -> BigUint {
-    debug_assert!(!divisor.is_zero());
+    assert!(!divisor.is_zero());
     while a.bits() >= divisor.bits() {
         let shift = a.bits() - divisor.bits();
         a ^= divisor << shift;

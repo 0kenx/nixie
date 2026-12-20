@@ -165,7 +165,7 @@ impl Assignment {
             .arith_values
             .get(var as usize)
             .is_some_and(|v| v.is_some());
-        debug_assert_eq!(
+        assert_eq!(
             assigned,
             self.arith_value(var).is_some() || self.arith_point(var).is_some(),
             "assignedness must cover the algebraic slot as well as the rational one"
