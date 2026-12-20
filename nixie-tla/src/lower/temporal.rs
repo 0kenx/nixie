@@ -531,9 +531,61 @@ impl<'a> Lowerer<'a> {
                     work.push(else_branch);
                 }
                 ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } => work.push(inner),
+                // A bounded quantifier or a `LET` around a temporal formula is
+                // temporal by its body, which the walk expands into instances
+                // and enters. Read as state-level, a conjunction holding one
+                // was lowered whole as a state formula, and met the `<>`.
+                ExprKind::Quant { body, .. } | ExprKind::Let { body, .. } => work.push(body),
                 _ => {}
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Temporal;
+    use crate::Lowerer;
+    use nixie_tla_syntax::ast::UnitKind;
+
+    /// The `[]` nodes of a lowered property.
+    fn always(t: &Temporal) -> usize {
+        match t {
+            Temporal::Always(x) => 1 + always(x),
+            Temporal::Eventually(x) => always(x),
+            Temporal::Not(x) => always(x),
+            Temporal::And(a, b)
+            | Temporal::Or(a, b)
+            | Temporal::Implies(a, b)
+            | Temporal::Equiv(a, b) => always(a) + always(b),
+            Temporal::Ite(c, x, y) => always(c) + always(x) + always(y),
+            Temporal::Node(_) => 0,
+        }
+    }
+
+    /// A conjunction holding quantified temporal formulas lowers as the
+    /// conjunction of their instances. Read as state-level, a quantifier
+    /// under a conjunction made the whole property one state formula, which
+    /// the lowering refused: "the temporal operator `[]` has no kernel
+    /// form" – a property of the corpus, with seventeen cells.
+    #[test]
+    fn a_quantified_temporal_formula_under_a_conjunction_is_temporal() {
+        let src = "---- MODULE M ----\nEXTENDS Naturals\nD == /\\ \\A p \\in {1, 2, 3} : [](p > 0)\n     /\\ \\A p \\in {1, 2, 3} : [](p > 1)\n====\n";
+        let parsed = nixie_tla_syntax::parse_file(src).expect("parses");
+        let module = parsed.module;
+        let levels = nixie_tla_syntax::level::check_module(&module);
+        let d = module
+            .units
+            .iter()
+            .find_map(|u| match &u.kind {
+                UnitKind::OpDef { name, body, .. } if name.name == "D" => Some(body),
+                _ => None,
+            })
+            .expect("`D` is defined");
+        let mut low = Lowerer::new();
+        low.add_module(&module);
+        let out = low.lower_temporal(&module, d, &levels).expect("lowers");
+        assert_eq!(always(&out), 6, "{out:?}");
     }
 }

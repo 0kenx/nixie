@@ -77,7 +77,11 @@ rather than slipping through a catch-all.
    `F ~> G` is `[](F => <>G)`, and a bounded quantifier around a temporal
    formula, over a set the constants decide, is the conjunction
    (disjunction) of its instances. A quantifier over a set that depends on
-   the state is refused by name.
+   the state is refused by name. A bounded quantifier, or a `LET`, around a
+   temporal formula is temporal by its body wherever it stands – as a
+   conjunct of the property as at its top – and is expanded there: read as
+   state-level, a conjunction holding one was lowered whole as a state
+   formula, and met the `<>`.
 6. A `SPECIFICATION` conjunct guarded by the configuration's constants –
    `Fair => WF_v(A)`, `IF Fair THEN … ELSE …` – is settled before it is
    classified (`safety_form_under`): the conjunct a true guard leaves, or
