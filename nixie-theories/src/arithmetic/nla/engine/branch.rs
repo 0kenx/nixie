@@ -253,7 +253,7 @@ impl NlaEngine<'_> {
 
             match outcome {
                 NodeOutcome::Sat(model) => {
-                    debug_assert_eq!(
+                    assert_eq!(
                         self.lia.scope_depth(),
                         entry_depth,
                         "a case must restore the scope depth it was entered at"
@@ -265,7 +265,7 @@ impl NlaEngine<'_> {
             }
         }
 
-        debug_assert_eq!(
+        assert_eq!(
             self.lia.scope_depth(),
             entry_depth,
             "every case must restore the scope depth it was entered at"
@@ -347,7 +347,7 @@ impl NlaEngine<'_> {
         }
 
         for lemma in &pending {
-            debug_assert_eq!(
+            assert_eq!(
                 lemma.scope,
                 LemmaScope::BranchLocal,
                 "a lemma emitted under a branch premise must be branch-local"
@@ -373,7 +373,7 @@ impl NlaEngine<'_> {
             }
         }
         for lemma in &pending {
-            debug_assert_eq!(
+            assert_eq!(
                 lemma.scope,
                 LemmaScope::BranchLocal,
                 "a lemma emitted under a branch premise must be branch-local"

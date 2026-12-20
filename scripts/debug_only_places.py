@@ -44,7 +44,15 @@ CRATES = [
 KINDS = ("assert", "cfg")
 
 ASSERT = re.compile(r"\bdebug_assert(?:_eq|_ne|_matches)?!")
-DEBUG_CFG = re.compile(r"cfg!?\(\s*debug_assertions\s*\)")
+# A `cfg(...)` / `cfg!(...)` whose condition turns on debug assertions,
+# alone or inside `all(...)` / `any(...)`; `not(debug_assertions)` is the
+# release-only twin and is not a debug-only place.
+DEBUG_CFG = re.compile(r"cfg!?\(\s*(?:all|any)?\(?[^()]*\)?\s*\)")
+NOT_DEBUG = re.compile(r"not\(\s*debug_assertions\s*\)")
+
+
+def is_debug_cfg(text: str) -> bool:
+    return "debug_assertions" in text and not NOT_DEBUG.search(text)
 TEST_CFG = re.compile(r"#\[\s*cfg\(\s*(?:all\(\s*)?test\b")
 
 
@@ -192,7 +200,10 @@ def scan(with_sites: bool = False):
             lines = production_lines(path.read_text(encoding="utf-8", errors="replace"))
             for index, (_, line) in enumerate(lines):
                 for kind, pattern in (("assert", ASSERT), ("cfg", DEBUG_CFG)):
-                    hits = len(pattern.findall(line))
+                    found = pattern.findall(line)
+                    if kind == "cfg":
+                        found = [text for text in found if is_debug_cfg(text)]
+                    hits = len(found)
                     if hits:
                         key = (crate, rel, enclosing(lines, index, kind), kind)
                         places[key] = places.get(key, 0) + hits
@@ -215,8 +226,11 @@ def ledger_rows() -> dict[tuple[str, str, str, str], dict[str, str]]:
         crate = cells[0].strip("`")
         file = cells[1].strip("`")
         item = cells[2].strip("`")
-        classes = cells[5]
-        for kind, count, cls in zip(KINDS, (cells[3], cells[4]), classes.split("/")):
+        # One letter classes both kinds; `A/B` classes the checks A and the
+        # cfg sites B.
+        letters = cells[5].split("/")
+        letters = (letters + letters[:1])[: len(KINDS)]
+        for kind, count, cls in zip(KINDS, (cells[3], cells[4]), letters):
             number = int(count) if count.isdigit() else 0
             key = (crate, file, item, kind)
             if number:

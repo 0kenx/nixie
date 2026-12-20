@@ -650,7 +650,7 @@ impl BinaryImplicationGraph {
             acc += count;
             *end = acc;
         }
-        debug_assert_eq!(acc, total);
+        assert_eq!(acc, total);
         self.edges.clear();
         self.edges
             .resize(acc as usize, (Lit::pos(Var::new(0)), ClauseId::new(0)));

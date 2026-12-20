@@ -463,7 +463,7 @@ impl BvSolver {
     /// `sat` from inside `f` – the borrow checker enforces the latter by
     /// construction.
     pub fn build_with<R>(&mut self, sat: &mut SatSolver, f: impl FnOnce(&mut Self) -> R) -> R {
-        debug_assert_eq!(
+        assert_eq!(
             self.build_target,
             BuildTarget::Embedded,
             "external build windows must not nest"
@@ -756,7 +756,7 @@ impl BvSolver {
     /// older than the circuit, e.g. an atom the Tseitin encoder created
     /// before the BV blast ran).
     pub fn link_bool_vars(&mut self, a: Var, b: Var) {
-        debug_assert_eq!(self.build_target, BuildTarget::External);
+        assert_eq!(self.build_target, BuildTarget::External);
         if a != b {
             self.emit_bit_eq(a, b);
         }

@@ -237,11 +237,11 @@ impl FuncDecl {
     ///
     /// # Panics (debug only)
     ///
-    /// Panics in debug builds if the number of arguments does not match the
-    /// arity declared in `domain`.
+    /// Panics if the number of arguments does not match the arity declared
+    /// in `domain`.
     #[must_use]
     pub fn apply(&self, ctx: &Z3Context, args: &[TermId]) -> TermId {
-        debug_assert_eq!(
+        assert_eq!(
             args.len(),
             self.domain.len(),
             "FuncDecl::apply arity mismatch: declared {}, got {}",

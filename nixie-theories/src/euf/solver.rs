@@ -184,7 +184,7 @@ impl ENode {
         fingerprint: ENodeFingerprint,
         term: TermId,
     ) -> Self {
-        debug_assert!(
+        assert!(
             func != Self::NO_FUNC,
             "func must not be u32::MAX (reserved sentinel)"
         );

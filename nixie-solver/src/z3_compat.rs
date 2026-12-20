@@ -910,7 +910,7 @@ impl BV {
     /// Panics in debug mode if `high < low`.
     #[must_use]
     pub fn extract(ctx: &Z3Context, high: u32, low: u32, arg: &BV) -> Self {
-        debug_assert!(
+        assert!(
             high >= low,
             "extract: high ({}) must be >= low ({})",
             high,

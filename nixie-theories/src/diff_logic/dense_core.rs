@@ -316,7 +316,7 @@ impl DenseDlCore {
         key: u32,
         pol: bool,
     ) -> DlAssert {
-        debug_assert!(offset.unsigned_abs() <= DL_MAX_ABS_WEIGHT as u64);
+        assert!(offset.unsigned_abs() <= DL_MAX_ABS_WEIGHT as u64);
 
         // Z3 `add_edge`: conflict iff the reverse path is known and
         // `-d(dst,src) > offset` (cycle weight `offset + d(dst,src) < 0`).
@@ -449,7 +449,7 @@ impl DenseDlCore {
             } else {
                 // Atom reads `y − x ≤ a.k` (registered on the reversed pair),
                 // so the improved cell (y,x) is its REVERSE direction.
-                debug_assert!(a.s == x && a.t == y);
+                assert!(a.s == x && a.t == y);
                 if a.is_eq {
                     // An equality is entailed TRUE once BOTH directions are
                     // bounded: the reverse here (d(y,x) ≤ −k) and the forward

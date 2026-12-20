@@ -244,7 +244,7 @@ fn next_random64(generator: &mut u64) -> u64 {
 /// randomized frontier (`NIXIE_SWEEP_RAND`, kissat `sweeprand`).
 #[inline]
 pub(crate) fn pick_random(generator: &mut u64, l: u32, r: u32) -> u32 {
-    debug_assert!(l <= r);
+    assert!(l <= r);
     if l == r {
         return l;
     }
@@ -428,7 +428,7 @@ impl Kitten {
 
     fn enlarge_internal(&mut self, new_lits: usize) {
         let old_lits = self.lits;
-        debug_assert!(old_lits < new_lits);
+        assert!(old_lits < new_lits);
         let old_size = self.size;
         let old_vars = old_lits / 2;
         let new_vars = new_lits / 2;
@@ -550,7 +550,7 @@ impl Kitten {
 
     /// Antecedent refs of a learned klause (stored after its literals).
     fn klause_antecedents(&self, reference: u32) -> &[u32] {
-        debug_assert!(self.is_learned_klause(reference));
+        assert!(self.is_learned_klause(reference));
         let start = (reference + 3) as usize;
         let size = self.klause_size(reference);
         let aux = self.klause_aux(reference) as usize;
@@ -740,7 +740,7 @@ impl Kitten {
         // Contract guard: kissat aborts on `REQUIRE_STATUS (0)` misuse;
         // an honest no-op (nothing shuffled) is the non-aborting
         // equivalent for a library.
-        debug_assert!(
+        assert!(
             self.status == Status::Unsolved,
             "shuffle_clauses requires an unsolved kitten"
         );
@@ -783,7 +783,7 @@ impl Kitten {
 
     /// Register an assumption literal (external encoding).
     pub(crate) fn assume(&mut self, elit: u32) {
-        debug_assert!(external_literal_sane(elit));
+        assert!(external_literal_sane(elit));
         if !external_literal_sane(elit) {
             return;
         }
@@ -801,12 +801,12 @@ impl Kitten {
         if self.status != Status::Unsolved {
             self.reset_incremental();
         }
-        debug_assert!(self.klause.is_empty());
+        assert!(self.klause.is_empty());
         for &elit in elits {
             if elit == except {
                 continue;
             }
-            debug_assert!(external_literal_sane(elit));
+            assert!(external_literal_sane(elit));
             if !external_literal_sane(elit) {
                 // A sentinel/garbage code would resize the import table
                 // by billions of entries; skip the literal (weakening the
@@ -863,7 +863,7 @@ impl Kitten {
     }
 
     fn assign(&mut self, lit: u32, reason: u32) {
-        debug_assert!(self.values[lit as usize] == 0);
+        assert!(self.values[lit as usize] == 0);
         self.values[lit as usize] = 1;
         self.values[(lit ^ 1) as usize] = -1;
         let idx = (lit >> 1) as usize;
@@ -871,7 +871,7 @@ impl Kitten {
         self.trail.push(lit);
         let mut reason = reason;
         if self.level == 0 {
-            debug_assert!(reason != INVALID);
+            assert!(reason != INVALID);
             let size = self.klause_size(reason);
             if size > 1 {
                 // Wrap the level-0 propagation into a learned unit klause
@@ -888,7 +888,7 @@ impl Kitten {
                             if other != lit {
                                 let other_idx = (other >> 1) as usize;
                                 let other_ref = self.vars[other_idx].reason;
-                                debug_assert!(other_ref != INVALID);
+                                assert!(other_ref != INVALID);
                                 self.resolved.push(other_ref);
                             }
                         }
@@ -907,7 +907,7 @@ impl Kitten {
             level: self.level,
             reason,
         };
-        debug_assert!(self.unassigned > 0);
+        assert!(self.unassigned > 0);
         self.unassigned -= 1;
     }
 
@@ -916,7 +916,7 @@ impl Kitten {
     /// list in place with the C's two-pointer scan (`q`/`p`) – moved
     /// watches are dropped in O(1), not `Vec::remove`'s O(n) shift.
     fn propagate_literal(&mut self, lit: u32) -> Option<u32> {
-        debug_assert!(self.values[lit as usize] > 0);
+        assert!(self.values[lit as usize] > 0);
         let not_lit = lit ^ 1;
         let mut ticks = (self.watches[not_lit as usize].len() / 16) as u64 + 1;
         let mut conflict = None;
@@ -975,7 +975,7 @@ impl Kitten {
                 }
             }
             if replacement_value >= 0 {
-                debug_assert!(replacement != INVALID);
+                assert!(replacement != INVALID);
                 // Swap `not_lit` out of the watch slots; move the watch
                 // to `replacement` (the C mutates the klause body
                 // in place and re-watches). The current entry is dropped
@@ -1010,7 +1010,7 @@ impl Kitten {
 
     /// Propagate the trail; returns a conflicting klause ref (`propagate`).
     fn propagate(&mut self) -> Option<u32> {
-        debug_assert!(self.inconsistent.is_none());
+        assert!(self.inconsistent.is_none());
         let mut conflict = None;
         while conflict.is_none() && self.propagated < self.trail.len() {
             let lit = self.trail[self.propagated];
@@ -1037,7 +1037,7 @@ impl Kitten {
     }
 
     fn backtrack(&mut self, jump: u32) {
-        debug_assert!(jump < self.level);
+        assert!(jump < self.level);
         while let Some(&lit) = self.trail.last() {
             let level = self.vars[(lit >> 1) as usize].level;
             if level == jump {
@@ -1064,7 +1064,7 @@ impl Kitten {
         // hot-starts instead of cold-starting like the reference.
         for i in 0..self.units.len() {
             let reference = self.units[i];
-            debug_assert!(self.klause_size(reference) == 1);
+            assert!(self.klause_size(reference) == 1);
             let unit = self.klauses[(reference + 3) as usize];
             if self.values[unit as usize] > 0 {
                 self.unassign(unit);
@@ -1125,8 +1125,8 @@ impl Kitten {
     /// First-UIP analysis + learning (`analyze`). Iterative by
     /// construction (trail walk like the C).
     fn analyze(&mut self, conflict: u32) {
-        debug_assert!(self.level > 0);
-        debug_assert!(self.inconsistent.is_none());
+        assert!(self.level > 0);
+        assert!(self.inconsistent.is_none());
         self.klause.push(INVALID); // placeholder for the negated UIP
         let mut reason = conflict;
         let level = self.level;
@@ -1137,7 +1137,7 @@ impl Kitten {
         // The loop expression breaks with the final UIP, so the binding
         // needs no (never-read) initializer.
         let uip = loop {
-            debug_assert!(reason != INVALID);
+            assert!(reason != INVALID);
             self.resolved.push(reason);
             let start = (reason + 3) as usize;
             let rsize = self.klause_size(reason);
@@ -1147,7 +1147,7 @@ impl Kitten {
                 if self.marks[idx as usize] != 0 {
                     continue;
                 }
-                debug_assert!(self.values[lit as usize] < 0);
+                assert!(self.values[lit as usize] < 0);
                 self.marks[idx as usize] = 1;
                 self.analyzed.push(idx);
                 let v_level = self.vars[idx as usize].level;
@@ -1169,14 +1169,14 @@ impl Kitten {
                 }
             }
             let uip = loop {
-                debug_assert!(p > 0);
+                assert!(p > 0);
                 p -= 1;
                 let candidate = self.trail[p];
                 if self.marks[(candidate >> 1) as usize] != 0 {
                     break candidate;
                 }
             };
-            debug_assert!(open > 0);
+            assert!(open > 0);
             open -= 1;
             if open == 0 {
                 break uip;
@@ -1205,8 +1205,8 @@ impl Kitten {
     /// Failed-assumption analysis producing the final core clause
     /// (`failing`). Iterative walk exactly like the C.
     fn failing(&mut self) {
-        debug_assert!(self.inconsistent.is_none());
-        debug_assert!(!self.assumptions.is_empty());
+        assert!(self.inconsistent.is_none());
+        assert!(!self.assumptions.is_empty());
         let mut failed_clashing = INVALID;
         let mut first_failed = INVALID;
         let mut failed_unit = INVALID;
@@ -1234,13 +1234,13 @@ impl Kitten {
         } else {
             first_failed
         };
-        debug_assert!(failed != INVALID);
+        assert!(failed != INVALID);
         let failed_idx = (failed >> 1) as usize;
         let failed_reason = self.vars[failed_idx].reason;
         self.failed[failed as usize] = true;
 
         if failed_unit != INVALID {
-            debug_assert!(self.klause_size(failed_reason) == 1);
+            assert!(self.klause_size(failed_reason) == 1);
             self.failing = Some(failed_reason);
             return;
         }
@@ -1248,7 +1248,7 @@ impl Kitten {
         let not_failed = failed ^ 1;
         if failed_clashing != INVALID {
             self.failed[not_failed as usize] = true;
-            debug_assert!(self.failing.is_none());
+            assert!(self.failing.is_none());
             return;
         }
 
@@ -1265,7 +1265,7 @@ impl Kitten {
             }
             open -= 1;
             let uip = loop {
-                debug_assert!(p > 0);
+                assert!(p > 0);
                 p -= 1;
                 let candidate = self.trail[p];
                 if self.marks[(candidate >> 1) as usize] != 0 {
@@ -1279,7 +1279,7 @@ impl Kitten {
                 if self.values[lit as usize] < 0 {
                     lit ^= 1;
                 }
-                debug_assert!(!self.failed[lit as usize]);
+                assert!(!self.failed[lit as usize]);
                 self.failed[lit as usize] = true;
                 self.klause.push(lit ^ 1);
             } else {
@@ -1292,9 +1292,9 @@ impl Kitten {
                     if self.marks[other_idx as usize] != 0 {
                         continue;
                     }
-                    debug_assert!(other_idx != idx);
+                    assert!(other_idx != idx);
                     self.marks[other_idx as usize] = 1;
-                    debug_assert!(self.values[other as usize] != 0);
+                    assert!(self.values[other as usize] != 0);
                     if self.vars[other_idx as usize].level > 0 {
                         open += 1;
                     } else {
@@ -1314,7 +1314,7 @@ impl Kitten {
                 if self.values[lit as usize] < 0 {
                     lit ^= 1;
                 }
-                debug_assert!(!self.failed[lit as usize]);
+                assert!(!self.failed[lit as usize]);
                 self.failed[lit as usize] = true;
                 self.klause.push(lit ^ 1);
             } else {
@@ -1328,7 +1328,7 @@ impl Kitten {
         self.analyzed.clear();
 
         let resolved = self.resolved.len();
-        debug_assert!(resolved > 0);
+        assert!(resolved > 0);
         if resolved == 1 {
             self.failing = Some(self.resolved[0]);
         } else {
@@ -1347,7 +1347,7 @@ impl Kitten {
     // ======== decisions / solving ========
 
     fn flush_trail(&mut self) {
-        debug_assert!(self.level == 0);
+        assert!(self.level == 0);
         self.propagated = 0;
         self.trail.clear();
     }
@@ -1427,31 +1427,31 @@ impl Kitten {
     /// Iteratively resolve the root-level conflict into the inconsistent
     /// klause, tracking antecedents (`inconsistent`).
     fn register_inconsistent(&mut self, mut reference: u32) {
-        debug_assert!(self.inconsistent.is_none());
+        assert!(self.inconsistent.is_none());
 
         if !self.antecedents {
             self.inconsistent = Some(reference);
             return;
         }
-        debug_assert!(self.analyzed.is_empty());
-        debug_assert!(self.resolved.is_empty());
+        assert!(self.analyzed.is_empty());
+        assert!(self.resolved.is_empty());
         // The root conflict klause itself – the fallback `inconsistent`
         // ref if the arena exhausts while wrapping the resolution chain.
         let root_conflict = reference;
         let mut next = 0usize;
         loop {
-            debug_assert!(reference != INVALID);
+            assert!(reference != INVALID);
             self.resolved.push(reference);
             let start = (reference + 3) as usize;
             let size = self.klause_size(reference);
             for i in 0..size {
                 let lit = self.klauses[start + i];
                 let idx = lit >> 1;
-                debug_assert!(self.vars[idx as usize].level == 0);
+                assert!(self.vars[idx as usize].level == 0);
                 if self.marks[idx as usize] != 0 {
                     continue;
                 }
-                debug_assert!(self.values[lit as usize] < 0);
+                assert!(self.values[lit as usize] < 0);
                 self.marks[idx as usize] = 1;
                 self.analyzed.push(idx);
             }
@@ -1461,13 +1461,13 @@ impl Kitten {
             let idx = self.analyzed[next];
             next += 1;
             let v = self.vars[idx as usize];
-            debug_assert!(v.level == 0);
+            assert!(v.level == 0);
             reference = v.reason;
             if reference == INVALID {
                 break;
             }
         }
-        debug_assert!(self.klause.is_empty());
+        assert!(self.klause.is_empty());
         let learned = self.new_learned_klause();
         if learned != INVALID {
             self.inconsistent = Some(learned);
@@ -1496,7 +1496,7 @@ impl Kitten {
         while next < self.units.len() {
             let reference = self.units[next];
             next += 1;
-            debug_assert!(self.klause_size(reference) == 1);
+            assert!(self.klause_size(reference) == 1);
             let unit = self.klause_lits(reference)[0];
             let value = self.values[unit as usize];
             if value > 0 {
@@ -1596,7 +1596,7 @@ impl Kitten {
         // `REQUIRE_STATUS (10)` in the C aborts on misuse; 0 ("no
         // model value") is the honest non-aborting answer outside a
         // satisfied state.
-        debug_assert!(
+        assert!(
             self.status == Status::Satisfied,
             "kitten_value requires a satisfied kitten"
         );
@@ -1668,7 +1668,7 @@ impl Kitten {
         // after learning" abort in the C; a no-op is the honest
         // non-aborting equivalent (tracking stays disarmed, cores stay
         // sound – untracked learned klauses are resolution leaves).
-        debug_assert!(
+        assert!(
             self.status == Status::Unsolved && !self.learned,
             "kitten_track_antecedents contract violated"
         );
@@ -1688,7 +1688,7 @@ impl Kitten {
         // `REQUIRE_STATUS (20)` + "antecedents not tracked" abort in the
         // C; the honest non-aborting equivalent is "no core": zero
         // originals, status untouched (callers' traversals no-op).
-        debug_assert!(
+        assert!(
             self.status == Status::Inconsistent && self.antecedents,
             "kitten_compute_clausal_core contract violated"
         );
@@ -1696,8 +1696,8 @@ impl Kitten {
             *learned_ptr = 0;
             return 0;
         }
-        debug_assert!(self.resolved.is_empty());
-        debug_assert!(self.core.is_empty());
+        assert!(self.resolved.is_empty());
+        assert!(self.core.is_empty());
 
         let mut original = 0u32;
         let mut learned = 0u64;
@@ -1753,7 +1753,7 @@ impl Kitten {
     /// (`kitten_traverse_core_clauses`): calls `traverse(learned, elits)`
     /// for each core klause in extraction order.
     pub(crate) fn traverse_core_clauses(&self, mut traverse: impl FnMut(bool, &[u32])) {
-        debug_assert!(
+        assert!(
             self.status == Status::InconsistentCore,
             "kitten_traverse_core_clauses requires a computed core"
         );
@@ -1762,7 +1762,7 @@ impl Kitten {
         }
         let mut eclause: Vec<u32> = Vec::new();
         for &c_ref in &self.core {
-            debug_assert!(self.is_core_klause(c_ref));
+            assert!(self.is_core_klause(c_ref));
             let learned = self.is_learned_klause(c_ref);
             eclause.clear();
             for &ilit in self.klause_lits(c_ref) {
@@ -1784,7 +1784,7 @@ impl Kitten {
     /// future `definition.c` port (gate extraction for definition-based
     /// elimination) is its consumer.
     pub(crate) fn traverse_core_ids(&self, mut traverse: impl FnMut(u32)) {
-        debug_assert!(
+        assert!(
             self.status == Status::InconsistentCore,
             "kitten_traverse_core_ids requires a computed core"
         );
@@ -1813,7 +1813,7 @@ impl Kitten {
     /// Part of the `kitten.h` API contract carried for parity; the
     /// sweeper does not consume it (exercised by the unit tests).
     pub(crate) fn shrink_to_clausal_core(&mut self) {
-        debug_assert!(
+        assert!(
             self.status == Status::InconsistentCore,
             "kitten_shrink_to_clausal_core requires a computed core"
         );
@@ -1906,7 +1906,7 @@ impl Kitten {
     /// satisfied (status 10).
     pub(crate) fn flip_literal(&mut self, elit: u32) -> bool {
         // `REQUIRE_STATUS (10)`: no model to flip in – refuse.
-        debug_assert!(
+        assert!(
             self.status == Status::Satisfied,
             "kitten_flip_literal requires a satisfied kitten"
         );
@@ -1936,7 +1936,7 @@ impl Kitten {
         if self.values[lit as usize] < 0 {
             lit ^= 1;
         }
-        debug_assert!(self.values[lit as usize] > 0);
+        assert!(self.values[lit as usize] > 0);
         let not_lit = lit ^ 1;
         let mut ticks = (self.watches[lit as usize].len() / 16) as u64 + 1;
         let mut res = true;
@@ -1972,7 +1972,7 @@ impl Kitten {
             let mut r_pos = start + size;
             for rr in (start + 2)..(start + size) {
                 replacement = self.klauses[rr];
-                debug_assert!(replacement != lit);
+                assert!(replacement != lit);
                 replacement_value = self.values[replacement as usize];
                 r_pos = rr;
                 if replacement_value > 0 {
@@ -1980,14 +1980,14 @@ impl Kitten {
                 }
             }
             if replacement_value > 0 {
-                debug_assert!(replacement != INVALID);
+                assert!(replacement != INVALID);
                 self.klauses[start] = other;
                 self.klauses[start + 1] = replacement;
                 self.klauses[r_pos] = lit;
                 self.watch_klause(replacement, reference, false);
                 // Moved watch: drop the entry (the C's `q--`).
             } else {
-                debug_assert!(replacement_value < 0);
+                assert!(replacement_value < 0);
                 res = false;
                 // The C writes the katch before breaking; keep it and
                 // flush the unprocessed tail below.

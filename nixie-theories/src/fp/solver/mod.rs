@@ -791,7 +791,7 @@ impl FpSolver {
     /// (LSB-first: index 0 is the least significant bit), returning a fully
     /// reified variable: `result <=> (a < b)` as unsigned integers.
     fn encode_ult(&mut self, a_bits: &[Var], b_bits: &[Var]) -> Var {
-        debug_assert_eq!(a_bits.len(), b_bits.len());
+        assert_eq!(a_bits.len(), b_bits.len());
         let width = a_bits.len();
         if width == 0 {
             let result = self.sat.new_var();

@@ -142,7 +142,7 @@ pub fn eval_ground_bool(manager: &TermManager, term: TermId) -> Option<bool> {
     // are deliberately NOT run, so `model` stays empty and no variable is ever
     // interpreted.
     let builder = ModelBuilder::new(manager, &[]);
-    debug_assert!(builder.model.is_empty(), "ground evaluation must be closed");
+    assert!(builder.model.is_empty(), "ground evaluation must be closed");
     builder.eval(term, 0)?.as_bool()
 }
 

@@ -691,7 +691,7 @@ impl Solver {
             self.theory_lazy_reasons_enabled(),
             "theory reasons must be materialized while a proof is connected"
         );
-        debug_assert!(
+        assert!(
             reason_lits
                 .iter()
                 .all(|&r| self.trail.lit_value(r).is_true()),
@@ -751,7 +751,7 @@ impl Solver {
         reason_lits: &[Lit],
         propagated_lit: Lit,
     ) -> ClauseId {
-        debug_assert!(
+        assert!(
             !reason_lits.is_empty(),
             "add_theory_reason_clause requires non-empty reasons; empty-reason \
              theory facts must go through force_theory_unit"
@@ -762,7 +762,7 @@ impl Solver {
 
         // After dedup at least propagated_lit + one distinct reason remain.
         let n = clause_lits.len();
-        debug_assert!(
+        assert!(
             n >= 2,
             "theory reason clause collapsed to a unit; route through force_theory_unit"
         );
@@ -855,7 +855,7 @@ impl Solver {
     /// Installing the fact at level 0 keeps it out of 1-UIP resolution (the
     /// `level > 0` filter in `analyze`) while still constraining the search.
     pub(super) fn force_theory_unit(&mut self, lit: Lit) {
-        debug_assert_eq!(
+        assert_eq!(
             self.trail.decision_level(),
             0,
             "force_theory_unit requires decision level 0 (caller backtracks first)"

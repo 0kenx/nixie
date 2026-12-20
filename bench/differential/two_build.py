@@ -29,7 +29,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CAP_SECONDS = 60
+CAP_SECONDS = 60  # the default; `--cap SECONDS` raises it on a loaded box
 VERDICT = re.compile(rb"^(sat|unsat|unknown)\s*$", re.M)
 
 
@@ -59,10 +59,10 @@ def instances() -> list[tuple[pathlib.Path, bool]]:
     return found
 
 
-def run(binary: pathlib.Path, path: pathlib.Path, is_cnf: bool) -> str:
+def run(binary: pathlib.Path, path: pathlib.Path, is_cnf: bool, cap: int = CAP_SECONDS) -> str:
     command = [str(binary)] + (["--dimacs", str(path)] if is_cnf else [str(path)])
     try:
-        done = subprocess.run(command, capture_output=True, timeout=CAP_SECONDS)
+        done = subprocess.run(command, capture_output=True, timeout=cap)
     except subprocess.TimeoutExpired:
         return "timeout"
     verdict = VERDICT.findall(done.stdout)
@@ -80,7 +80,7 @@ def compare(debug: str, release: str) -> tuple[str, str]:
     return "red", f"debug {debug}, release {release}"
 
 
-def differential(dev: pathlib.Path, release: pathlib.Path, quiet: bool = False) -> tuple[int, int, int, list[str]]:
+def differential(dev: pathlib.Path, release: pathlib.Path, quiet: bool = False, cap: int = CAP_SECONDS) -> tuple[int, int, int, list[str]]:
     red = amber = green = 0
     lines: list[str] = []
     with tempfile.TemporaryDirectory(prefix="nixie-two-build-") as scratch:
@@ -89,7 +89,7 @@ def differential(dev: pathlib.Path, release: pathlib.Path, quiet: bool = False) 
             if path.name.endswith(".xz"):
                 fed = pathlib.Path(scratch) / path.name[:-3]
                 fed.write_bytes(lzma.decompress(path.read_bytes()))
-            outcome = compare(run(dev, fed, is_cnf), run(release, fed, is_cnf))
+            outcome = compare(run(dev, fed, is_cnf, cap), run(release, fed, is_cnf, cap))
             colour, why = outcome
             red += colour == "red"
             amber += colour == "amber"
@@ -163,6 +163,7 @@ def main() -> int:
     parser.add_argument("--quiet", action="store_true", help="list the instances that are not green only")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--control", action="store_true")
+    parser.add_argument("--cap", type=int, default=CAP_SECONDS, help=f"seconds per run (default {CAP_SECONDS})")
     args = parser.parse_args()
     if args.self_test:
         return self_test()
@@ -173,7 +174,7 @@ def main() -> int:
         if not binary.is_file():
             print(f"error: {binary} is not built – build both profiles first", file=sys.stderr)
             return 2
-    red, amber, green, lines = differential(dev, release, args.quiet)
+    red, amber, green, lines = differential(dev, release, args.quiet, args.cap)
     for line in lines:
         print(line)
     print(f"two-build differential: {green} green, {amber} amber (a timeout, no verdict), {red} red")
