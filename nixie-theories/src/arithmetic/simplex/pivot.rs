@@ -1294,7 +1294,7 @@ impl Simplex {
     /// no pivot, no tableau change.  `false` declines without side
     /// effects.
     pub(crate) fn try_patch_column(&mut self, v: VarId, j: VarId, delta: i64) -> bool {
-        debug_assert_eq!(
+        assert_eq!(
             self.assignment.get(v as usize).map(|a| a.delta.is_zero()),
             Some(true)
         );

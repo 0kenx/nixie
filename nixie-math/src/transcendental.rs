@@ -132,7 +132,7 @@ pub fn f64_next_down(x: f64) -> f64 {
 /// (remainder, dropped low bits), which is exactly when the ceiling must
 /// round one ulp up.
 fn rat_nonneg_to_f64_dir(num: &BigInt, den: &BigInt, up: bool) -> f64 {
-    debug_assert!(num.sign() != num_bigint::Sign::Minus && den.is_positive());
+    assert!(num.sign() != num_bigint::Sign::Minus && den.is_positive());
     if num.is_zero() {
         return 0.0;
     }
@@ -230,7 +230,7 @@ fn rat_to_f64(v: &BigRational, down: bool) -> f64 {
 
 /// The exact rational value of a finite `f64` (dyadic).
 fn f64_to_rational(x: f64) -> BigRational {
-    debug_assert!(x.is_finite());
+    assert!(x.is_finite());
     if x == 0.0 {
         return BigRational::zero();
     }
@@ -522,7 +522,7 @@ impl Ifx {
     }
     /// Divide by a strictly positive IFX, outward.
     fn div_pos(&self, o: &Self) -> Self {
-        debug_assert!(o.lo.is_positive());
+        assert!(o.lo.is_positive());
         let s = ifx_scale();
         // Corners of self/o over the boxes (self may straddle 0).
         let mut cands_lo: Vec<BigInt> = Vec::new();
@@ -560,7 +560,7 @@ impl Ifx {
     /// brackets already dominate – handled by clamping to the nearer of
     /// 0/±1 unit).
     fn from_f64(x: f64) -> Self {
-        debug_assert!(x.is_finite());
+        assert!(x.is_finite());
         let r = f64_to_rational(x);
         let s = ifx_scale();
         let lo = floor_div(&(r.numer() * &s), r.denom());
@@ -1156,7 +1156,7 @@ pub fn sin_cos_rational(x: &BigRational, want_cos: bool) -> (BigRational, BigRat
 /// bracket.
 #[must_use]
 pub fn log_rational(x: &BigRational) -> (BigRational, BigRational) {
-    debug_assert!(x > &BigRational::zero());
+    assert!(x > &BigRational::zero());
     // Normalize x = m · 2^e with m ∈ [1, 2), exact in rationals.
     let n = x.numer();
     let d = x.denom();
@@ -1192,7 +1192,7 @@ pub fn log_rational(x: &BigRational) -> (BigRational, BigRational) {
 /// bracket.
 #[must_use]
 pub fn sqrt_rational(x: &BigRational) -> (BigRational, BigRational) {
-    debug_assert!(*x >= BigRational::zero());
+    assert!(*x >= BigRational::zero());
     // √(n/d) = √(n·d)/d with integer isqrt on a scaled product.
     let n = x.numer();
     let d = x.denom();
@@ -1206,7 +1206,7 @@ pub fn sqrt_rational(x: &BigRational) -> (BigRational, BigRational) {
 /// Rigorous f64 bracket for `log(x)`, `x > 0` finite:
 /// `x = m·2^e` exactly; `log x = e·ln2 + 2·atanh(t)`, `t = (m−1)/(m+1)`.
 fn log_point(x: f64) -> (f64, f64) {
-    debug_assert!(x > 0.0 && x.is_finite());
+    assert!(x > 0.0 && x.is_finite());
     let bits = x.to_bits();
     let biased = ((bits >> 52) & 0x7ff) as i64;
     let mant = if biased == 0 {
@@ -1722,7 +1722,7 @@ fn exp_point_cached(x: f64) -> (f64, f64) {
 }
 #[cfg(feature = "std")]
 fn log_point_cached(x: f64) -> (f64, f64) {
-    debug_assert!(x > 0.0);
+    assert!(x > 0.0);
     cache_get_or_insert(1, x, log_point)
 }
 #[cfg(feature = "std")]

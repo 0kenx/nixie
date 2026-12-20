@@ -1140,18 +1140,18 @@ fn materialize_lin(row: &IntRow) -> LinExpr {
     // invariant; a violation is a constructor bug, never a runtime
     // guess.)
     let d = row.denom as i128;
-    debug_assert!(d > 0 && d <= INT_ROW_BUDGET as i128);
-    debug_assert!(
+    assert!(d > 0 && d <= INT_ROW_BUDGET as i128);
+    assert!(
         row.terms
             .iter()
             .all(|(_, n)| n.unsigned_abs() <= INT_ROW_BUDGET)
     );
-    debug_assert!(row.const_num.unsigned_abs() <= INT_ROW_BUDGET);
+    assert!(row.const_num.unsigned_abs() <= INT_ROW_BUDGET);
     let mk = |n: i128| -> Rational64 {
         let g = gcd_i128(n, d);
         let g = if g == 0 { 1 } else { g };
         let (nn, dd) = (n / g, d / g);
-        debug_assert!(nn.unsigned_abs() <= i64::MAX as u128 && (dd as u128) <= i64::MAX as u128);
+        assert!(nn.unsigned_abs() <= i64::MAX as u128 && (dd as u128) <= i64::MAX as u128);
         Rational64::new_raw(nn as i64, dd as i64)
     };
     let mut out = LinExpr::new();
@@ -1218,7 +1218,7 @@ fn entering_big_from(lin: &Option<LinExpr>, born: &Option<IntRow>) -> BigLinExpr
 /// then the leaving row's terms in order – so downstream iteration,
 /// column maintenance and content addressing see the same shape.
 fn born_entering_row(leaving: &IntRow, n_e: i128, basic_var: VarId, nonbasic_var: VarId) -> IntRow {
-    debug_assert!(n_e != 0, "entering coefficient is nonzero");
+    assert!(n_e != 0, "entering coefficient is nonzero");
     let d = leaving.denom as i128;
     let s: i128 = if n_e < 0 { -1 } else { 1 };
     let mut terms: SmallVec<[(VarId, i128); 4]> = SmallVec::with_capacity(leaving.terms.len());
@@ -1231,7 +1231,7 @@ fn born_entering_row(leaving: &IntRow, n_e: i128, basic_var: VarId, nonbasic_var
         }
     }
     let denom = s * n_e;
-    debug_assert!(denom > 0 && denom <= INT_ROW_BUDGET as i128);
+    assert!(denom > 0 && denom <= INT_ROW_BUDGET as i128);
     IntRow {
         terms,
         const_num: -s * leaving.const_num,
@@ -1241,7 +1241,7 @@ fn born_entering_row(leaving: &IntRow, n_e: i128, basic_var: VarId, nonbasic_var
 
 /// Exact `lcm` on `i128` inputs, `None` on overflow.
 fn lcm_i128(a: i128, b: i128) -> Option<i128> {
-    debug_assert!(a > 0 && b > 0, "denominators are positive");
+    assert!(a > 0 && b > 0, "denominators are positive");
     let g = gcd_i128(a, b);
     (a / g).checked_mul(b)
 }
@@ -1276,10 +1276,8 @@ fn substitute_row_ff(
     // Budget invariants (structural: entries only come from budget-checked
     // builders) – every product below is ≤ 2^124 and every sum ≤ 2^125,
     // inside `i128` without checked arithmetic on the hot path.
-    debug_assert!(n_e != 0, "entering coefficient is nonzero");
-    debug_assert!(
-        d_r > 0 && d_e > 0 && d_r <= INT_ROW_BUDGET as i128 && d_e <= INT_ROW_BUDGET as i128
-    );
+    assert!(n_e != 0, "entering coefficient is nonzero");
+    assert!(d_r > 0 && d_e > 0 && d_r <= INT_ROW_BUDGET as i128 && d_e <= INT_ROW_BUDGET as i128);
     debug_assert!(
         row.terms
             .iter()
@@ -1311,7 +1309,7 @@ fn substitute_row_ff(
             // The entering row references the leaving basic (its first
             // term) – always an append, like every absent variable.
             let n = n_e * m_v;
-            debug_assert!(n != 0, "appended terms carry nonzero entering numerators");
+            assert!(n != 0, "appended terms carry nonzero entering numerators");
             if n != 0 {
                 nums.push((*v, n));
             }
@@ -1319,7 +1317,7 @@ fn substitute_row_ff(
     }
     let mut const_num = d_e * row.const_num + n_e * entering.const_num;
     let mut d = d_r * d_e;
-    debug_assert!(d > 0, "denominators are positive, so their product is");
+    assert!(d > 0, "denominators are positive, so their product is");
     // One joint reduction: gcd chain over (denominator, numerators,
     // constant) with early exit at 1.  After it, the form is
     // joint-canonical (see [`IntRow`]); unreduced large products come back

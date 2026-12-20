@@ -68,7 +68,7 @@ impl LiaSolver {
             // evaluates to its positive right-hand side at the current LP point
             // (every non-basic slack `y_j` is zero there), so it must separate.
             // A non-separating "cut" would mean the derivation was corrupted.
-            debug_assert!(
+            assert!(
                 {
                     let mut at_current = cut.constant;
                     for (v, c) in &cut.terms {
@@ -271,7 +271,7 @@ impl LiaSolver {
     pub(crate) fn check_balanced(&mut self) -> Result<Option<FxHashMap<VarId, Rational64>>> {
         let entry_depth = self.simplex.scope_depth();
         let outcome = self.check_balanced_inner();
-        debug_assert_eq!(
+        assert_eq!(
             self.simplex.scope_depth(),
             entry_depth,
             "check_balanced must leave the simplex at its entry scope depth"

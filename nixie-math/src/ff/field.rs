@@ -244,7 +244,7 @@ impl FieldCtx {
                 borrow = 1;
             }
         }
-        debug_assert_eq!(borrow, 0, "a < p guarantees p - a does not underflow");
+        assert_eq!(borrow, 0, "a < p guarantees p - a does not underflow");
         out
     }
 
@@ -450,7 +450,7 @@ fn sub_assign_p(v: &mut Limbs, p: &Limbs) {
 
 /// `-n^{-1} mod 2^{64}` (Newton iteration; exact for odd `n0`).
 fn inv64_wrapped(a: u64) -> u64 {
-    debug_assert!(!a.is_multiple_of(2));
+    assert!(!a.is_multiple_of(2));
     // inv = a^{2^63 - 1} mod 2^64 by Fermat for the group of odd residues.
     let mut inv = 1u64;
     for _ in 0..63 {

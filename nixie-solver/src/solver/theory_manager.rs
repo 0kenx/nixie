@@ -1246,7 +1246,7 @@ impl TheoryCallback for TheoryManager<'_> {
                 .position(|&l| l > level)
             {
                 while i < self.sat.assignment_trail.len() {
-                    debug_assert_eq!(
+                    assert_eq!(
                         self.sat.assignment_trail_levels[i], self.sat.assignment_trail[i].level,
                         "levels array out of lockstep"
                     );

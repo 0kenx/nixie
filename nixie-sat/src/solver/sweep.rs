@@ -689,7 +689,7 @@ impl Solver {
                     return false;
                 }
                 1 => {
-                    debug_assert!(unit != INVALID);
+                    assert!(unit != INVALID);
                     if !self.sweep_assign_unit(unit) {
                         return false;
                     }

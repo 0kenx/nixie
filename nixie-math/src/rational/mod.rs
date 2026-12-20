@@ -1077,7 +1077,7 @@ fn pollard_rho_attempt(n: &BigInt, attempt: u64) -> Option<BigInt> {
 /// guessing.
 fn factorize_verified(n: &BigInt) -> Result<Vec<BigInt>, (Vec<BigInt>, BigInt)> {
     let one = BigInt::one();
-    debug_assert!(n > &one, "factorize_verified expects n > 1");
+    assert!(n > &one, "factorize_verified expects n > 1");
 
     let mut factors = Vec::new();
     let mut remaining = n.clone();

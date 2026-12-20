@@ -3274,7 +3274,7 @@ fn solve_ring_equations(
             }
             pair_poly[j] = poly_diff(new_a, manager, &mut memo);
         }
-        debug_assert!(mentions.get(&var).is_none_or(|s| s.is_empty()));
+        assert!(mentions.get(&var).is_none_or(|s| s.is_empty()));
         eliminations.push((var, def));
     }
     if trace_rounds {

@@ -100,10 +100,10 @@ impl FastRational {
     ///
     /// # Panics
     ///
-    /// Panics in debug builds if `den == 0`.
+    /// Panics if `den == 0`.
     #[inline]
     pub(crate) fn new_small(num: i64, den: i64) -> Self {
-        debug_assert!(den != 0, "FastRational: denominator must not be zero");
+        assert!(den != 0, "FastRational: denominator must not be zero");
         if num == 0 {
             return FastRational::Small { num: 0, den: 1 };
         }

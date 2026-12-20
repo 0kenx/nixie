@@ -56,7 +56,7 @@ impl LinearAtom {
     /// of `Greater`/`GreaterEqual`/`Less`/`LessEqual` (callers normalize
     /// away `Equal`/`NotEqual` first) and `poly` is linear.
     fn from_polynomial(poly: &Polynomial, relation: Relation) -> Self {
-        debug_assert!(matches!(
+        assert!(matches!(
             relation,
             Relation::Greater | Relation::GreaterEqual | Relation::Less | Relation::LessEqual
         ));

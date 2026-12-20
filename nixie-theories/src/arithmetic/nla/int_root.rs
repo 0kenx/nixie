@@ -46,7 +46,7 @@ fn pow_big(n: &BigInt, e: u32) -> BigInt {
 
 /// The largest integer `r` with `r^e <= n`, for `n >= 0` and `e >= 1`.
 fn nth_root_floor(n: &BigInt, e: u32) -> BigInt {
-    debug_assert!(
+    assert!(
         !n.is_negative(),
         "nth_root_floor needs a non-negative input"
     );

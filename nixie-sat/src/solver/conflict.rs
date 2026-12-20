@@ -2352,7 +2352,7 @@ impl Solver {
                 return (0, 0);
             };
             let repl = self.trail.assignments()[uip_pos].negate();
-            debug_assert_eq!(self.trail.level(repl.var()), blevel);
+            assert_eq!(self.trail.level(repl.var()), blevel);
             self.analysis.learnt[end] = repl;
             for k in start..end {
                 self.analysis.learnt[k] = sentinel;

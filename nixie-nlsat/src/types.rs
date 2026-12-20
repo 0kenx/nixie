@@ -254,7 +254,7 @@ pub struct RootAtom {
 impl RootAtom {
     /// Create a new root atom.
     pub fn new(kind: AtomKind, var: Var, root_index: u32, poly: Polynomial) -> Self {
-        debug_assert!(kind.is_root());
+        assert!(kind.is_root());
         Self {
             kind,
             var,

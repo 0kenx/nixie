@@ -282,7 +282,7 @@ impl Circuit {
             let lz = self.leading_zeros(sig, ew);
             (self.shl(sig, lz), self.sub(exp, lz))
         } else {
-            debug_assert_eq!(sig.width, p);
+            assert_eq!(sig.width, p);
             (sig, exp)
         }
     }
@@ -387,7 +387,7 @@ impl Circuit {
             self.is_inf(y, f),
             self.not(self.eq(self.sign(x), self.sign(y))),
         ]);
-        debug_assert_eq!(ea.width, ew);
+        assert_eq!(ea.width, ew);
         self.ite(
             self.or(&[self.is_nan(x, f), self.is_nan(y, f), invalid]),
             self.constant(FpValue::nan(f)),

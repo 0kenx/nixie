@@ -166,7 +166,7 @@ impl<'a> NlaEngine<'a> {
     pub(crate) fn solve(&mut self) -> NodeOutcome {
         let entry_depth = self.lia.scope_depth();
         let outcome = self.node(0);
-        debug_assert_eq!(
+        assert_eq!(
             self.lia.scope_depth(),
             entry_depth,
             "the search must leave the solver at its entry scope depth"
@@ -622,7 +622,7 @@ impl<'a> NlaEngine<'a> {
             }
 
             for lemma in &pending {
-                debug_assert!(
+                assert!(
                     lemma.scope == LemmaScope::Global || !lemma.premises.is_empty(),
                     "a branch-local lemma must record the premises it leans on"
                 );

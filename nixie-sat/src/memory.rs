@@ -611,7 +611,7 @@ impl ClauseArena {
         if lits.is_empty() {
             #[cfg(feature = "std")]
             tracing::debug!("ARENA-FORENSIC: alloc(empty) called");
-            debug_assert!(false, "alloc of empty");
+            panic!("alloc of an empty clause");
         }
         let start = self.pos;
         let Some((r, end)) = allocation_extent(start, lits.len()) else {
@@ -941,7 +941,7 @@ impl ClauseArena {
                 *slot = relocated;
                 dst += slot_size(hdr.len as usize);
             }
-            debug_assert_eq!(dst, live_bytes, "pass-1 measurement must equal the copy");
+            assert_eq!(dst, live_bytes, "pass-1 measurement must equal the copy");
 
             // Existing destination bytes (including shrink padding) were
             // already initialized. The tombstone may extend the Vec into
@@ -1009,7 +1009,7 @@ impl ClauseArena {
         if new_lits.is_empty() {
             #[cfg(feature = "std")]
             tracing::debug!("ARENA-FORENSIC: shrink(id -> empty) called");
-            debug_assert!(false, "shrink to empty");
+            panic!("shrink of a clause to empty");
         }
         // SAFETY: `r` validated; writing at most `new_lits.len()` literals
         // over an array that holds `v.lits.len() >= new_lits.len()`.

@@ -34,6 +34,16 @@ A contribution lands on `main` only after:
    Its name joins the row of the invariant it holds in the
    [`soundness-ledger.md`](soundness-ledger.md), and a wrong answer joins
    the record that page cites; `just ledger-gate` holds both to the tree.
+7. **A check that is compiled out is accounted for.**  A check whose
+   failure would be a wrong verdict is an `assert!`; a `debug_assert!` – and
+   the code behind `#[cfg(debug_assertions)]` – stays only with a row in the
+   [`agent/memory/debug-only-ledger.md`](../../agent/memory/debug-only-ledger.md)
+   saying what the worst outcome in a release build is and what catches it.
+   `just debug-only-gate` fails on a place without a row, on a count that
+   moved and on a stale row.  And a release build answers as the debug build
+   does: `bench/differential/two_build.py` runs the parity corpus and the
+   soundness pins through both binaries and is red on any verdict that
+   differs (§6.4).
 3. **A test that cannot run its input never reports success**
    ([`tooling.md`](tooling.md) §4.3): the soundness pins that read the
    external corpora fail loudly without them, and the two pins whose
@@ -69,6 +79,7 @@ A gate is a recipe that fails on a rule violation. Each names its rule.
 | `unsafe` opt-outs | `just unsafe-gate` | an `unsafe_code` opt-out without a `reason`, or in a file outside the audited list of `scripts/unsafe_optouts.py` | [`engineering.md`](engineering.md) §3.6 |
 | overflow | `just overflow-gate` | rustc builds a profile that ships without `overflow_checks`, or builds `competition` with it | [`engineering.md`](engineering.md) §1.4 (ADR [0032](../ADRs/0032-overflow-is-a-panic-in-every-build.md)) |
 | soundness ledger | `just ledger-gate` | an invariant or a census row names no test, a named test is not a function in the tree, or a census row's study is missing | [`soundness-ledger.md`](soundness-ledger.md) §2 |
+| debug-only checks | `just debug-only-gate` | a `debug_assert!` or `cfg(debug_assertions)` site in a library crate's production code with no row in the debug-only ledger, a row whose count moved, a stale row or a row with no class | [`verification.md`](verification.md) §2.7 |
 | unused dependencies | `cargo machete` in `just lint`; the edge count in `just doc-gate` | a third-party dependency no source of the member names; a workspace edge no production file of the dependent names | [`engineering.md`](engineering.md) §4.4 |
 | public API | `just audit-pub` | the number of public items no other crate names rises above the recorded ceiling | [`engineering.md`](engineering.md) §3.4 |
 | manifests | `just manifest-gate` | a member does not inherit `rust-version`, `version` or `edition` from `[workspace.package]` | [`engineering.md`](engineering.md) §1.5 |
@@ -108,3 +119,11 @@ message names the rule's page.
 3. A reference solver's disagreement with Nixie on a goal is a finding
    until the goal is decided by hand; the decision is recorded with the
    test that pins it.
+4. **The two-build differential** (`bench/differential/two_build.py`) is
+   run before a landing that changes what a debug build checks or what a
+   release one runs: every instance of the parity corpus and every soundness
+   pin through the debug and the release binary, red on any verdict that
+   differs, on a debug binary that panics and on one build deciding where
+   the other answers `unknown`.  Its controls are run with it
+   (`--self-test`, `--control`): a planted debug-only verdict change must go
+   red.

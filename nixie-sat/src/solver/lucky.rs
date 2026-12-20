@@ -225,7 +225,7 @@ impl Solver {
                 self.restarts.ticks_focused = tf;
                 self.restarts.ticks_stable = ts;
                 self.stats.propagations = prop;
-                debug_assert_eq!(
+                assert_eq!(
                     self.trail.decision_level(),
                     0,
                     "lucky left a non-root trail on failure"
@@ -241,7 +241,7 @@ impl Solver {
     /// *negative* literal (set everything false). A pure `O(|literals|)` scan
     /// first – zero propagation on a doomed guess.
     fn lucky_trivially(&mut self, want_positive: bool) -> LuckyOutcome {
-        debug_assert_eq!(self.trail.decision_level(), 0);
+        assert_eq!(self.trail.decision_level(), 0);
 
         // Phase 1 – pure scan: bail before assigning anything if any clause
         // lacks an unassigned literal of the wanted polarity.
@@ -309,7 +309,7 @@ impl Solver {
     /// true, else its first *negative* literal; remaining free variables are
     /// set to the *opposite* polarity.
     fn lucky_horn(&mut self, want_positive: bool) -> LuckyOutcome {
-        debug_assert_eq!(self.trail.decision_level(), 0);
+        assert_eq!(self.trail.decision_level(), 0);
 
         let ids: Vec<ClauseId> = self.clauses.iter_ids().collect();
         for &id in &ids {
@@ -393,7 +393,7 @@ impl Solver {
     /// per-variable flips, so it finds models a single all-false/all-true
     /// cascade cannot.
     fn lucky_ordered(&mut self, want_positive: bool, forward: bool) -> LuckyOutcome {
-        debug_assert_eq!(self.trail.decision_level(), 0);
+        assert_eq!(self.trail.decision_level(), 0);
         let n = self.num_vars;
         if n == 0 {
             return LuckyOutcome::Sat;
