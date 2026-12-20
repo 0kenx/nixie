@@ -100,6 +100,30 @@ rather than slipping through a catch-all.
    that inlines itself, which reach both in a fraction of a second, and
    room for a model's definitions, which nest past a hundred and lower
    past a hundred thousand steps.
+8. A name in the kernel (`Name`) is an index into the process's table of
+   names, with the hash of its text: equal names are one entry, a clone
+   copies the index, and a lookup hashes by the hash taken once at
+   interning. A counted pointer cost an atomic change of a cache line
+   every thread of a search held, once per clone, and the search clones a
+   name with every assignment; at eight threads a third of the search's
+   cycles were spent counting names and values. The table is kept in chunks
+   set once and never moved, so reading a name's text takes no lock and
+   writes nothing. A string literal is interned when it is lowered
+   (`Kera::Str`), not each time it is evaluated. A value's identity for a
+   memo key (`Ident`) is its name's index for a string and its allocation
+   for a set, a tuple, a record or a function.
+9. A term read again and again from one state has its heavy subterms that
+   read the current state alone memoised, wherever they stand
+   (`memo::plan_state`), each keyed by the identities of the values of the
+   names it reads. A fairness step is read on every edge out of a state and
+   in the probe of its enabledness, and its LET-bound sums and
+   comprehensions are a function of the state alone. A recursive call is
+   among them, keyed by the names its arguments show **and** those its
+   definition's body reads beyond its parameters, transitively through the
+   operators it calls – to a fixed point, two operators being able to call
+   one another. Inside loops alone (`memo::plan`) a call is left alone, as
+   before. Nothing is memoised under a `'` or `ENABLED`, nor the set
+   operand of a membership test.
 
 ## 4. Bounded model checking
 
@@ -268,9 +292,16 @@ rather than slipping through a catch-all.
     as the path to the failure followed by stuttering; one that fails under
     fairness is decided with the rest of its property, since the failing
     step may lie on no fair behaviour. The rest is decided on the full
-    state graph by the search of (11), its fairness facts exact – `ENABLED`
-    by enumerating the step's successors – and a lasso it finds is verified
-    on its own before it is reported. The states are kept collapsed (each
+    state graph by the search of (11), its fairness facts exact – a step
+    enabled in a state by enumerating its successors from the state, taken
+    on an edge when the edge's target is one of them, and on an edge past
+    the enumeration (a step with more successors than its state has edges)
+    by evaluating the step on it, as every edge was before – and a lasso
+    it finds is verified on its own before it is reported. The step of a
+    fairness clause with a tuple subscript is read as `~(v' = v)`, one
+    guard: a disjunction of the components' changes is a branch to the
+    enumeration, and the same successor came out once per component
+    changed. The states are kept collapsed (each
     variable's distinct values once, a state the row of their indices),
     and the index from states to their rows is exact: no fingerprint. The outcome `NoError` is a proof for the
     configuration: the reachable states were exhausted. It rests on the
@@ -422,7 +453,16 @@ rather than slipping through a catch-all.
     thread whatever N is. The default is one thread.
     `NIXIE_TLA_DEBUG_FACTS=1` reads the facts by a pass over the finished
     graph as well and refuses (`Unknown`) where the two differ.
->>>>>>> 8ff1b950 (feat(tla-check), perf(tla-check), test(tla-check), spec: the explicit search on several threads, a layer merged as one thread would have found it)
+19. **The memo of the properties' step conjuncts**: an `[A]_v` conjunct of
+    a temporal property is read on every step as the search goes (14), and
+    its truth on a step depends on the two states' values of the variables
+    it reads alone; it SHALL be evaluated once per distinct pair of the
+    projections of a layer's steps onto them and kept from that evaluation
+    otherwise: the states of a layer share their values, and most steps
+    settle as one before them. A conjunct whose read set the analysis
+    cannot name, or that is every variable, is evaluated on every step.
+    The table is the layer's own and the thread's own, and nothing of it
+    is reported: which thread sees which step is not a thing a run says.
 
 ## 5. The encoding
 

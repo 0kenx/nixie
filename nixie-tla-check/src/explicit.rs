@@ -115,6 +115,15 @@ pub struct Spec<'a> {
     /// its evaluations are kept. `None` for an invariant the analysis
     /// cannot read in full.
     invariant_reads: Vec<Option<Vec<usize>>>,
+    /// What each property's step conjunct reads of a step's two states, by
+    /// the variables' positions in a row: the conjuncts of each property
+    /// in order, at [`Self::property_step_slots`]. `None` when not known in
+    /// full, or everything: nothing to keep a verdict by.
+    step_reads: Vec<Option<Rc<[usize]>>>,
+    /// Per property: where its step conjuncts start in [`Self::step_reads`].
+    property_step_slots: Vec<usize>,
+    /// Per step conjunct: its property's name, for a message.
+    step_names: Vec<String>,
     var_set: Rc<HashSet<Name>>,
     init: KeraRef,
     next: KeraRef,
@@ -581,6 +590,68 @@ impl<'a> Spec<'a> {
             .collect();
         let state_constraints = state_constraints.iter().map(plan).collect();
         let action_constraints = action_constraints.iter().map(plan).collect();
+        // The fairness steps and the properties' step conjuncts are read on
+        // every edge out of a state, once per instance, and a step's
+        // enabledness is probed in every state: their state-only subterms
+        // are memoised across those readings (`nixie_tla::memo::plan_state`),
+        // a recursive call keyed by every name its body reads.
+        // What each property's step conjunct reads, read before the plan
+        // wraps the term: a verdict on a step is kept by the two states'
+        // values of what the conjunct reads.
+        let projection = |k: &KeraRef| -> Option<Rc<[usize]>> {
+            let read = actions::reads_of(k, &var_set, &recursive)?;
+            let pos: Vec<usize> = vars
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| read.contains(*v))
+                .map(|(i, _)| i)
+                .collect();
+            (!(read.is_empty() || read.len() == vars.len())).then_some(pos.into())
+        };
+        let mut step_reads: Vec<Option<Rc<[usize]>>> = Vec::new();
+        let mut property_step_slots: Vec<usize> = Vec::new();
+        let mut step_names: Vec<String> = Vec::new();
+        for (name, p) in &props {
+            property_step_slots.push(step_reads.len());
+            for k in split_property(p).steps {
+                step_reads.push(projection(&k));
+                step_names.push(format!("`{name}`"));
+            }
+        }
+        let plan_state = |k: &KeraRef| nixie_tla::memo::plan_state(k, &recursive);
+        let instances: Vec<Instance> = instances
+            .into_iter()
+            .map(|mut i| {
+                // The subscript's change as one guard, `~(v' = v)`. The
+                // search enumerates a step to read its facts, and the
+                // disjunction of the components' changes is a branch to
+                // the enumerator: a branch per component changed, and the
+                // same successor emitted from each.
+                i.step = Kera::And(vec![
+                    Rc::clone(&i.action),
+                    Kera::Not(
+                        Kera::Eq(
+                            Kera::Prime(Rc::clone(&i.subscript)).rc(),
+                            Rc::clone(&i.subscript),
+                        )
+                        .rc(),
+                    )
+                    .rc(),
+                ])
+                .rc();
+                i.guards = i.guards.iter().map(&plan_state).collect();
+                i.step = plan_state(&i.step);
+                i
+            })
+            .collect();
+        let split: Vec<Split> = props
+            .iter()
+            .map(|(_, p)| {
+                let mut sp = split_property(p);
+                sp.steps = sp.steps.iter().map(&plan_state).collect();
+                sp
+            })
+            .collect();
         let recursive = Rc::new(
             recursive
                 .iter()
@@ -644,9 +715,12 @@ impl<'a> Spec<'a> {
             next,
             invariants: invs,
             action_invariants: action_invs,
-            split: props.iter().map(|(_, p)| split_property(p)).collect(),
+            split,
             properties: props,
             fairness: instances,
+            step_reads,
+            property_step_slots,
+            step_names,
             state_constraints,
             action_constraints,
             recursive,

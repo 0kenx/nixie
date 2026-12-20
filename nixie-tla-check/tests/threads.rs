@@ -533,6 +533,117 @@ fn the_fairness_facts_the_threads_read_are_the_pass_s_own() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A counter under two fairness clauses: one step with two successors
+/// from a state, each changing both variables of its subscript; one with
+/// five, of which `Next` makes one an edge.
+const FAIR: &str = r#"
+---- MODULE Fair ----
+EXTENDS Naturals
+VARIABLES x, pc
+Init == x = 0 /\ pc = "go"
+Tick == pc = "go" /\ x' \in {x + 1, x + 2} /\ pc' = IF x' > 3 THEN "stop" ELSE "go"
+Wide == pc = "go" /\ x < 60 /\ x' \in {x + 10, x + 20, x + 30, x + 40, x + 50} /\ pc' = pc
+Next == \/ Tick
+        \/ (pc = "go" /\ x < 60 /\ x' = x + 50 /\ pc' = pc)
+        \/ (pc = "stop" /\ UNCHANGED <<x, pc>>)
+vars == <<x, pc>>
+Fair == WF_vars(Tick) /\ WF_vars(Wide)
+Spec == Init /\ [][Next]_vars /\ Fair
+NoFair == Init /\ [][Next]_vars
+Kept == [][x <= 161]_vars
+Stops == pc = "go" ~> pc = "stop"
+Bounded == [][x' <= 4]_vars
+====
+"#;
+
+/// TLC 2.19: 45 states generated, 24 distinct states found, depth 6;
+/// `Kept` and `Stops` hold; `Bounded` is violated on the step from
+/// `(0, "go")` to `(50, "go")`, where its sibling steps, to 1 and to 2,
+/// keep it – a fair lasso `(0, "go")`, `(50, "go")`, `(51, "stop")`; and
+/// without fairness, reported on the edge itself: `(0, "go")`, `(50, "go")`,
+/// the third edge out of its source.
+///
+/// The fairness facts the search reads are the pass's own: each step is
+/// enumerated once per instance and its edges compared to the rows, an
+/// edge past the enumeration read by evaluating the step (`Wide` has more
+/// successors than its state has edges, and one of them is an edge);
+/// `NIXIE_TLA_DEBUG_FACTS` refuses the check where the two differ. And a
+/// step property is read on each edge by the two states' values of what it
+/// reads, never by the state the step leaves alone: the edge to 50
+/// violates `Bounded` where the edges from the same state to 1 and 2 keep
+/// it.
+#[test]
+fn the_facts_of_a_step_with_more_successors_than_edges_are_the_pass_s_own() {
+    use std::process::Command;
+    let dir = std::env::temp_dir().join(format!("nixie-tla-fair-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    std::fs::write(dir.join("Fair.tla"), FAIR).expect("the specification is written");
+    std::fs::write(
+        dir.join("Fair.cfg"),
+        "SPECIFICATION Spec\nPROPERTIES Kept Stops\n",
+    )
+    .expect("a configuration is written");
+    std::fs::write(
+        dir.join("Bounded.cfg"),
+        "SPECIFICATION Spec\nPROPERTIES Bounded\n",
+    )
+    .expect("a configuration is written");
+    std::fs::write(
+        dir.join("Direct.cfg"),
+        "SPECIFICATION NoFair\nPROPERTIES Bounded\n",
+    )
+    .expect("a configuration is written");
+    for workers in ["1", "8"] {
+        let check = |cfg: &str| {
+            let out = Command::new(env!("CARGO_BIN_EXE_nixie-tla"))
+                .args(["check", "--engine=explicit", "Fair.tla"])
+                .arg(format!("--workers={workers}"))
+                .arg(format!("--config={cfg}"))
+                .current_dir(&dir)
+                .env("NIXIE_TLA_DEBUG_FACTS", "1")
+                .output()
+                .expect("the binary runs");
+            let mut said = String::from_utf8_lossy(&out.stdout).into_owned();
+            said.push_str(&String::from_utf8_lossy(&out.stderr));
+            said
+        };
+        let said = check("Fair.cfg");
+        assert!(
+            said.contains("24 distinct state(s) found, 45 generated, depth 6"),
+            "{workers} thread(s): {said}"
+        );
+        assert!(
+            said.contains("PROVED: `Kept`, `Stops`"),
+            "{workers} thread(s): {said}"
+        );
+        assert!(!said.contains("differ"), "{workers} thread(s): {said}");
+
+        let said = check("Bounded.cfg");
+        assert!(
+            said.contains("`Bounded` is violated by a fair lasso (the loop starts at state 2)"),
+            "{workers} thread(s): {said}"
+        );
+        let xs: Vec<&str> = said
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("/\\ x = "))
+            .collect();
+        assert_eq!(xs, ["0", "50", "51"], "{workers} thread(s): {said}");
+        assert!(!said.contains("differ"), "{workers} thread(s): {said}");
+
+        let said = check("Direct.cfg");
+        assert!(
+            said.contains("4 distinct state(s) found, 4 generated, depth 1"),
+            "{workers} thread(s): {said}"
+        );
+        let xs: Vec<&str> = said
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("/\\ x = "))
+            .collect();
+        assert_eq!(xs, ["0", "50"], "{workers} thread(s): {said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Fairness behind a constant, written as a disjunction: `~Flaky \/ WF`,
 /// `~On("b") \/ SF` – `Flaky => …` – the condition decided from the
 /// constants, as `Fair => WF_v(A)` is.

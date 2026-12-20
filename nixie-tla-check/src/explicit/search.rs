@@ -40,12 +40,12 @@
 //! `--reduce`) runs on one thread, as its replay reads the whole graph.
 
 use super::successors::{Gen, Mode};
-use super::{Explored, Options, Proved, Spec, Stats, Table, Verdict, enabled, holds, stuttered};
+use super::{Explored, Options, Proved, Spec, Stats, Table, Verdict, holds, stuttered};
 use crate::bmc::prove::Facts;
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
 use nixie_tla::memo::Ident;
-use nixie_tla::{Evaluator, Value};
+use nixie_tla::{Evaluator, KeraRef, Name, Value};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
@@ -158,11 +158,28 @@ struct Handback {
     fair_errors: Vec<FairError>,
     events: Vec<Event>,
     failed: Vec<bool>,
+    /// Per property's step conjunct: its verdicts on the layer's steps, by
+    /// the two states' values of what it reads. The layer's own: the states
+    /// of one share their values, and a table of every step would be the
+    /// graph twice over. Counted nowhere: which thread sees which step is
+    /// not a thing a run reports.
+    step_memo: StepMemo,
+}
+
+/// The verdicts of a step conjunct, by the projections of the step's two
+/// states onto what it reads.
+type StepMemoTable = nixie_tla::Map<(Box<[u32]>, Box<[u32]>), bool>;
+type StepMemo = Vec<StepMemoTable>;
+
+/// A row's values at `pos`: what a term reading those variables reads.
+fn project(row: &[u32], pos: &[usize]) -> Box<[u32]> {
+    pos.iter().map(|&p| row[p]).collect()
 }
 
 impl Handback {
-    fn new(vars: usize, invariants: usize, properties: usize) -> Self {
+    fn new(vars: usize, invariants: usize, properties: usize, steps: usize) -> Self {
         Self {
+            step_memo: (0..steps).map(|_| nixie_tla::Map::default()).collect(),
             local: (0..vars).map(|_| LocalTable::default()).collect(),
             memo: (0..invariants).map(|_| nixie_tla::Map::default()).collect(),
             offered: nixie_tla::Map::default(),
@@ -361,17 +378,19 @@ impl<'s> Thread<'s> {
         }
         let s = layer.parent(f);
         let mut env = read.ex.env(vars, s);
+        let s_row: &[u32] = read.ex.rows.get(s as usize).map_or(&[], |r| &r[..]);
         // The state's fairness facts, read before `Next` is walked: per
-        // instance, whether it is assumed and enabled here, and the
-        // state's environment under its bindings, for its edges.
-        let (mut facts, scoped) = if layer.facts {
+        // instance, whether it is assumed here. Whether its step is enabled
+        // here, and which of the state's edges take it, are read from the
+        // edges, once they are known ([`Self::fairness_on`]).
+        let facts = layer.facts.then(|| {
             let mut facts = StateFacts::default();
-            let scoped = self.assumed_and_enabled(s, &env, &mut facts, &mut hb.fair_errors);
-            (Some(facts), scoped)
-        } else {
-            (None, None)
-        };
-        let mut scoped = scoped;
+            if !self.assumed(s, &env, &mut facts, &mut hb.fair_errors) {
+                return None;
+            }
+            Some(facts)
+        });
+        let facts = facts.flatten();
         let mut succs: Vec<State> = Vec::new();
         if let Err(st) = self
             .succ
@@ -474,45 +493,54 @@ impl<'s> Thread<'s> {
                 }
             };
             // The properties' `[A]_v` on this step: an edge of the graph,
-            // its target in the model.
-            for (kk, ((name, _), sp)) in spec.properties.iter().zip(&spec.split).enumerate() {
-                if hb.failed[kk] || layer.failed[kk].load(Ordering::Relaxed) {
-                    continue;
-                }
-                for p in &sp.steps {
-                    match holds(
-                        &mut self.ev_step,
-                        p,
-                        &mut env,
-                        Some(a),
-                        &spec.var_set,
-                        &format!("`{name}`"),
-                    ) {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            if layer.fair {
-                                hb.failed[kk] = true;
-                                layer.failed[kk].store(true, Ordering::Relaxed);
+            // its target in the model. A verdict is kept by the step's two
+            // states' values of what the conjunct reads: the states of a
+            // layer share them, and most steps settle as one before them.
+            {
+                let Handback {
+                    step_memo,
+                    cands,
+                    events,
+                    failed,
+                    ..
+                } = hb;
+                let t_row: &[u32] = match target {
+                    Target::Known(t) => &read.ex.rows[t as usize],
+                    Target::Pending(c) => &cands[c as usize].row,
+                };
+                for (kk, sp) in spec.split.iter().enumerate() {
+                    if failed[kk] || layer.failed[kk].load(Ordering::Relaxed) {
+                        continue;
+                    }
+                    for (jj, p) in sp.steps.iter().enumerate() {
+                        let slot = spec.property_step_slots[kk] + jj;
+                        match self.step_holds(p, slot, &mut env, a, s_row, t_row, step_memo) {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                if layer.fair {
+                                    failed[kk] = true;
+                                    layer.failed[kk].store(true, Ordering::Relaxed);
+                                    break;
+                                }
+                                events.push(Event::StepProperty {
+                                    f,
+                                    k,
+                                    property: kk,
+                                    target,
+                                });
+                                stopped = true;
                                 break;
                             }
-                            hb.events.push(Event::StepProperty {
-                                f,
-                                k,
-                                property: kk,
-                                target,
-                            });
-                            stopped = true;
-                            break;
-                        }
-                        Err(why) => {
-                            hb.events.push(Event::Error { f, k, why });
-                            stopped = true;
-                            break;
+                            Err(why) => {
+                                events.push(Event::Error { f, k, why });
+                                stopped = true;
+                                break;
+                            }
                         }
                     }
-                }
-                if stopped {
-                    break;
+                    if stopped {
+                        break;
+                    }
                 }
             }
             if stopped {
@@ -526,33 +554,18 @@ impl<'s> Thread<'s> {
                     },
                 ))
             {
-                let j = u32::try_from(edges.len()).unwrap_or(u32::MAX);
-                if let (Some(facts), Some(scoped)) = (facts.as_mut(), scoped.as_mut()) {
-                    for (i, inst) in spec.fairness.iter().enumerate() {
-                        if facts.enabled >> i & 1 == 0 {
-                            facts.taken.push(false);
-                            continue;
-                        }
-                        match self.taken(inst, &mut scoped[i], a) {
-                            Ok(b) => facts.taken.push(b),
-                            Err(why) => {
-                                facts.taken.push(false);
-                                hb.fair_errors.push(FairError {
-                                    s,
-                                    phase: 1,
-                                    edge: j,
-                                    instance: i,
-                                    why,
-                                });
-                            }
-                        }
-                    }
-                }
                 edges.push(target);
             }
         }
         hb.gens.push((f, generated));
-        if let Some(facts) = facts {
+        if let Some(mut facts) = facts
+            && !stopped
+        {
+            // The edges are the state's own only when the expansion ran to
+            // its end; a stop leaves them, and their facts, unread.
+            if let Some(edges) = &edges {
+                self.fairness_on(s, &env, edges, &mut facts, read.ex, hb);
+            }
             hb.facts.push((s, facts));
         }
         if let Some(edges) = edges {
@@ -564,19 +577,56 @@ impl<'s> Thread<'s> {
         stopped
     }
 
-    /// The state's own fairness facts: per instance, whether its assumption
-    /// holds and its step is enabled. Also the state's environment under
-    /// each instance's bindings, for its edges; `None` once a fact could
-    /// not be read.
-    fn assumed_and_enabled(
+    /// A property's step conjunct on the step from the state of `s_row`
+    /// to the state of `t_row`: kept, from an earlier step of the layer whose
+    /// states had the same values of what it reads.
+    fn step_holds(
+        &mut self,
+        p: &KeraRef,
+        slot: usize,
+        env: &mut State,
+        next: &mut State,
+        s_row: &[u32],
+        t_row: &[u32],
+        memo: &mut StepMemo,
+    ) -> Result<bool, String> {
+        let spec = self.spec;
+        let Some(pos) = spec.step_reads[slot].as_deref() else {
+            return holds(
+                &mut self.ev_step,
+                p,
+                env,
+                Some(next),
+                &spec.var_set,
+                &spec.step_names[slot],
+            );
+        };
+        let key = (project(s_row, pos), project(t_row, pos));
+        if let Some(&b) = memo[slot].get(&key) {
+            return Ok(b);
+        }
+        let b = holds(
+            &mut self.ev_step,
+            p,
+            env,
+            Some(next),
+            &spec.var_set,
+            &spec.step_names[slot],
+        )?;
+        memo[slot].insert(key, b);
+        Ok(b)
+    }
+
+    /// The state's own fairness assumptions: per instance, whether it
+    /// holds here. `false` once a fact could not be read, which is recorded.
+    fn assumed(
         &mut self,
         s: u32,
         env: &State,
         facts: &mut StateFacts,
         errors: &mut Vec<FairError>,
-    ) -> Option<Vec<State>> {
+    ) -> bool {
         let spec = self.spec;
-        let mut scoped = Vec::with_capacity(spec.fairness.len());
         for (i, inst) in spec.fairness.iter().enumerate() {
             let mut under = env.clone();
             for (name, value) in &inst.bindings {
@@ -584,7 +634,8 @@ impl<'s> Thread<'s> {
             }
             let mut holds = true;
             for g in &inst.guards {
-                match self.ev_fair.eval_in(g, &mut under, None, &spec.var_set) {
+                let read = self.ev_fair.eval_in(g, &mut under, None, &spec.var_set);
+                match read {
                     Ok(Value::Bool(b)) => holds &= b,
                     Ok(v) => {
                         errors.push(FairError {
@@ -597,7 +648,7 @@ impl<'s> Thread<'s> {
                                 inst.rendered
                             ),
                         });
-                        return None;
+                        return false;
                     }
                     Err(e) => {
                         errors.push(FairError {
@@ -610,33 +661,184 @@ impl<'s> Thread<'s> {
                                 inst.rendered
                             ),
                         });
-                        return None;
+                        return false;
                     }
                 }
             }
             if holds {
                 facts.assumed |= 1 << i;
             }
-            scoped.push(under);
-            if !holds {
+        }
+        true
+    }
+
+    /// The state's fairness facts on its edges: per instance assumed in
+    /// the state, whether its step is enabled here, and which of the edges
+    /// take it.
+    ///
+    /// A step is taken on an edge exactly when the edge's target is a
+    /// successor of the step from the state, and enabledness is the step
+    /// having a successor at all. So the step's successors are enumerated
+    /// as `ENABLED` enumerates them, each by its row, and an edge whose
+    /// target is one of them is taken without a reading of the step: where
+    /// evaluating the step on each edge cost a reading per instance, per
+    /// edge.
+    ///
+    /// The enumeration goes one successor further than the state has
+    /// edges, or until every edge is accounted for: an action of the
+    /// specification has no successor that is not an edge, so each of its
+    /// successors is matched to an edge, and one more than the edges tells
+    /// a step with no further successor from one cut short. Past that, an
+    /// edge the rows do not hold is read by evaluating the step on it, as
+    /// every edge was.
+    ///
+    /// Enumeration before evaluation: a step read on an edge evaluates its
+    /// every branch, where enumerating it stops each at its first failing
+    /// guard – a step choosing among branches costs a walk per successor
+    /// to enumerate, and all of them to read.
+    #[allow(clippy::too_many_lines)]
+    fn fairness_on(
+        &mut self,
+        s: u32,
+        env: &State,
+        edges: &[Target],
+        facts: &mut StateFacts,
+        ex: &Explored,
+        hb: &mut Handback,
+    ) {
+        let spec = self.spec;
+        let Handback {
+            local,
+            cands,
+            fair_errors,
+            ..
+        } = hb;
+        let target_row = |target: &Target| -> &[u32] {
+            match *target {
+                Target::Known(t) => &ex.rows[t as usize],
+                Target::Pending(c) => &cands[c as usize].row,
+            }
+        };
+        // Per instance: the rows of its step's successors from the state,
+        // and whether they decide every edge; and the state's environment
+        // under its bindings, for an edge read by evaluation.
+        let mut steps: Vec<(Vec<Vec<u32>>, bool)> = Vec::with_capacity(spec.fairness.len());
+        let mut scoped: Vec<State> = Vec::with_capacity(spec.fairness.len());
+        for (i, inst) in spec.fairness.iter().enumerate() {
+            if facts.assumed >> i & 1 == 0 {
+                steps.push((Vec::new(), true));
+                scoped.push(State::default());
                 continue;
             }
-            match enabled(&mut self.succ, inst, env) {
-                Ok(true) => facts.enabled |= 1 << i,
-                Ok(false) => {}
-                Err(why) => {
-                    errors.push(FairError {
+            let mut under = env.clone();
+            for (name, value) in &inst.bindings {
+                under.insert(name.clone(), value.clone());
+            }
+            let mut rows: Vec<Vec<u32>> = Vec::new();
+            let mut why = None;
+            // One more than the edges: the method's doc says why.
+            let want = edges.len() + 1;
+            let out = self
+                .succ
+                .enumerate(Mode::Action, &inst.step, &mut under, &mut |a| {
+                    match row_of(&spec.vars, &ex.tables, local, a) {
+                        Ok(row) => {
+                            // A successor reached by more branches than one is
+                            // one successor.
+                            if !rows.contains(&row) {
+                                rows.push(row);
+                            }
+                        }
+                        Err(e) => {
+                            why = Some(e);
+                            return false;
+                        }
+                    }
+                    rows.len() < want
+                        && edges
+                            .iter()
+                            .any(|t| !rows.iter().any(|r| r == target_row(t)))
+                });
+            let complete = match (out, why) {
+                (Ok(true), None) => true,
+                (Ok(false), None) => false,
+                (_, why) => {
+                    fair_errors.push(FairError {
                         s,
                         phase: 0,
                         edge: 0,
                         instance: i,
-                        why,
+                        why: why.unwrap_or_else(|| "`ENABLED` of the step was stopped".to_string()),
                     });
-                    return None;
+                    steps.push((Vec::new(), true));
+                    scoped.push(State::default());
+                    continue;
                 }
+            };
+            if !rows.is_empty() {
+                facts.enabled |= 1 << i;
+            }
+            steps.push((rows, complete));
+            scoped.push(under);
+        }
+        for (j, target) in edges.iter().enumerate() {
+            let row = target_row(target);
+            for (i, inst) in spec.fairness.iter().enumerate() {
+                if facts.assumed >> i & 1 == 0 {
+                    facts.taken.push(false);
+                    continue;
+                }
+                let (rows, complete) = &steps[i];
+                let by_rows = rows.iter().any(|r| r == row);
+                let taken = by_rows
+                    || (!*complete
+                        && self.read_taken(
+                            s,
+                            j,
+                            i,
+                            inst,
+                            row,
+                            ex,
+                            local,
+                            &mut scoped[i],
+                            fair_errors,
+                        ));
+                facts.taken.push(taken);
             }
         }
-        Some(scoped)
+    }
+
+    /// An edge the enumerated rows did not hold, read by evaluating the
+    /// instance's step on it: `false` where the step could not be read,
+    /// which is recorded.
+    #[allow(clippy::too_many_arguments)]
+    fn read_taken(
+        &mut self,
+        s: u32,
+        edge: usize,
+        instance: usize,
+        inst: &Instance,
+        row: &[u32],
+        ex: &Explored,
+        local: &[LocalTable],
+        scoped: &mut State,
+        errors: &mut Vec<FairError>,
+    ) -> bool {
+        let mut next = row_env(&self.spec.vars, &ex.tables, local, row);
+        let r = self.taken(inst, scoped, &mut next);
+        match r {
+            Ok(b) => b,
+            Err(why) => {
+                errors.push(FairError {
+                    s,
+                    phase: 1,
+                    edge: u32::try_from(edge).unwrap_or(u32::MAX),
+                    instance,
+                    why,
+                });
+                false
+            }
+        }
     }
 
     /// Whether the instance's step is taken on the step from its scoped
@@ -695,38 +897,70 @@ impl<'s> Thread<'s> {
     /// in the search's table or, when the table does not hold it yet, in
     /// the thread's own.
     fn row(&mut self, ex: &Explored, hb: &mut Handback, a: &State) -> Result<Vec<u32>, String> {
-        let vars = &self.spec.vars;
-        let mut row = Vec::with_capacity(vars.len());
-        for (v, (table, local)) in vars.iter().zip(ex.tables.iter().zip(&mut hb.local)) {
-            let Some(x) = a.get(v) else {
-                return Err(format!(
-                    "internal: `{v}` missing from a complete assignment"
-                ));
-            };
-            // Found by identity first: a successor's unchanged variable is
-            // the very value the table holds.
-            let ident = Ident::of(x);
-            let id = if let Some(id) = ident
-                && let Some(&i) = table.by_ident.get(&id)
-            {
-                i
-            } else if let Some(&i) = table.index.get(x) {
-                i
-            } else if let Some(&i) = local.index.get(x) {
-                LOCAL | i
-            } else {
-                let i = u32::try_from(local.values.len()).map_err(|_| {
-                    "more than 2^31 values of one variable were found in one layer".to_string()
-                })?;
-                local.values.push(x.clone());
-                local.index.insert(x.clone(), i);
-                LOCAL | i
-            };
-            row.push(id);
-        }
-        Ok(row)
+        row_of(&self.spec.vars, &ex.tables, &mut hb.local, a)
     }
+}
 
+/// The state a row spells: each variable's value from the search's tables
+/// or the thread's own.
+fn row_env(vars: &[Name], tables: &[Table], local: &[LocalTable], row: &[u32]) -> State {
+    vars.iter()
+        .zip(row)
+        .zip(tables.iter().zip(local))
+        .map(|((v, &x), (table, local))| (v.clone(), value_of(table, local, x)))
+        .collect()
+}
+
+/// The value a row's entry names: the search's table's, or the thread's.
+fn value_of(table: &Table, local: &LocalTable, x: u32) -> Value {
+    if x & LOCAL == 0 {
+        table.values[x as usize].as_ref().clone()
+    } else {
+        local.values[(x & !LOCAL) as usize].clone()
+    }
+}
+
+/// The row of a complete assignment: each variable's value by its index in
+/// the search's tables or, when they do not hold it yet, in the thread's
+/// own.
+fn row_of(
+    vars: &[Name],
+    tables: &[Table],
+    local: &mut [LocalTable],
+    a: &State,
+) -> Result<Vec<u32>, String> {
+    let mut row = Vec::with_capacity(vars.len());
+    for (v, (table, local)) in vars.iter().zip(tables.iter().zip(local)) {
+        let Some(x) = a.get(v) else {
+            return Err(format!(
+                "internal: `{v}` missing from a complete assignment"
+            ));
+        };
+        // Found by identity first: a successor's unchanged variable is
+        // the very value the table holds.
+        let ident = Ident::of(x);
+        let id = if let Some(id) = ident
+            && let Some(&i) = table.by_ident.get(&id)
+        {
+            i
+        } else if let Some(&i) = table.index.get(x) {
+            i
+        } else if let Some(&i) = local.index.get(x) {
+            LOCAL | i
+        } else {
+            let i = u32::try_from(local.values.len()).map_err(|_| {
+                "more than 2^31 values of one variable were found in one layer".to_string()
+            })?;
+            local.values.push(x.clone());
+            local.index.insert(x.clone(), i);
+            LOCAL | i
+        };
+        row.push(id);
+    }
+    Ok(row)
+}
+
+impl<'s> Thread<'s> {
     /// A state no thread has seen: constrained, checked, and offered.
     fn fresh(
         &mut self,
@@ -1242,6 +1476,7 @@ fn pool_thread<'a>(
                 thread.spec.vars.len(),
                 thread.spec.invariants.len(),
                 thread.spec.properties.len(),
+                thread.spec.step_reads.len(),
             );
             {
                 let ex = ex.read().unwrap_or_else(|e| e.into_inner());
@@ -1277,6 +1512,7 @@ fn layer_of<'a>(
             main.spec.vars.len(),
             main.spec.invariants.len(),
             main.spec.properties.len(),
+            main.spec.step_reads.len(),
         )
     };
     let mut hands = Vec::new();
