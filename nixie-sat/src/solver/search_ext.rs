@@ -414,7 +414,9 @@ impl Solver {
                     self.stats.conflicts += 1;
                     // Candidate theory lemma for downstream proof
                     // consumers (certified mode re-verifies before use).
-                    theory.record_lemma(&conflict_lits);
+                    if theory.records_lemmas() {
+                        theory.record_lemma(&conflict_lits);
+                    }
 
                     if self.trail.decision_level() == 0 {
                         self.drat_emit_empty(None);
@@ -492,14 +494,13 @@ impl Solver {
                     continue;
                 }
 
+                let record_lemmas = theory.records_lemmas();
                 let mut made_propagation = false;
                 for (lit, reason_lits) in theory_propagations {
                     // The explanation clause `lit ∨ ¬r₁ ∨ … ∨ ¬rₖ` is a
                     // theory lemma whether or not it is materialized below
-                    // (the lazy path keeps it immaterialized, but conflict
-                    // analysis still resolves through it, so the final
-                    // refutation depends on it either way).
-                    if !reason_lits.is_empty() {
+                    // (recorded only in certified/proof mode, issue #146).
+                    if record_lemmas && !reason_lits.is_empty() {
                         let mut lemma_clause: SmallVec<[Lit; 8]> =
                             SmallVec::with_capacity(reason_lits.len() + 1);
                         lemma_clause.push(lit);
@@ -749,7 +750,9 @@ impl Solver {
                         self.stats.conflicts += 1;
                         // Candidate theory lemma for downstream proof
                         // consumers (certified mode re-verifies before use).
-                        theory.record_lemma(&conflict_lits);
+                        if theory.records_lemmas() {
+                            theory.record_lemma(&conflict_lits);
+                        }
 
                         if self.trail.decision_level() == 0 {
                             self.drat_emit_empty(None);
@@ -813,12 +816,12 @@ impl Solver {
                             // level-0 state (final_check fired at a full
                             // assignment, so the forced unit opens new search).
                         } else {
+                            let record_lemmas = theory.records_lemmas();
                             for (lit, reason_lits) in props {
                                 // Same lemma recording as the assignment-
-                                // sweep site above: the explanation clause
-                                // is a valid theory lemma whether it is
-                                // materialized or lazily resolved.
-                                if !reason_lits.is_empty() {
+                                // sweep site above: recorded only in
+                                // certified/proof mode (issue #146).
+                                if record_lemmas && !reason_lits.is_empty() {
                                     let mut lemma_clause: SmallVec<[Lit; 8]> =
                                         SmallVec::with_capacity(reason_lits.len() + 1);
                                     lemma_clause.push(lit);
@@ -878,7 +881,9 @@ impl Solver {
             // unit-clause lemma; the certified gate's congruence-closure
             // check verifies it (e.g. a reflexivity fact `t = t` verifies,
             // anything contingent fails and the certification declines).
-            theory.record_lemma(core::slice::from_ref(&lit));
+            if theory.records_lemmas() {
+                theory.record_lemma(core::slice::from_ref(&lit));
+            }
             // The theory's view was just rewound to level 0, so a unit may now
             // collide with a pre-existing level-0 fact.
             match self.trail.lit_value(lit) {

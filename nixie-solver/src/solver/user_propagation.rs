@@ -536,6 +536,9 @@ impl<T: TheoryCallback> TheoryCallback for UserCallback<'_, T> {
         let lit = self.state.literals.get(&term).copied()?;
         Some(if phase { lit } else { !lit })
     }
+    fn records_lemmas(&self) -> bool {
+        self.inner.records_lemmas()
+    }
     fn record_lemma(&mut self, clause: &[Lit]) {
         self.inner.record_lemma(clause);
     }

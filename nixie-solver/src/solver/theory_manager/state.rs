@@ -128,6 +128,10 @@ pub(crate) struct Round<'a> {
     pub(crate) sparse_dl: bool,
     /// Whether the goal has set or bag terms (arms their element propagation).
     pub(crate) has_set_or_bag_terms: bool,
+    /// Whether theory lemmas must be logged (certified or proof-producing mode,
+    /// issue #146). When `false`, the search skips per-propagation lemma
+    /// recording.
+    pub(crate) record_lemmas: bool,
 }
 
 /// What the round reports back to the solver: the statistics it counts in

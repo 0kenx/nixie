@@ -609,6 +609,7 @@ impl<'a> TheoryManager<'a> {
             pure_dl,
             sparse_dl,
             has_set_or_bag_terms,
+            record_lemmas,
         } = round;
         let Accounting {
             statistics,
@@ -650,6 +651,7 @@ impl<'a> TheoryManager<'a> {
                 pure_dl,
                 sparse_dl,
                 has_set_or_bag_terms,
+                record_lemmas,
             },
             tables: AtomTables {
                 bv_terms,
@@ -805,6 +807,10 @@ impl TheoryCallback for TheoryManager<'_> {
         true
     }
 
+    fn records_lemmas(&self) -> bool {
+        self.round.record_lemmas
+    }
+
     /// Record a candidate theory lemma. Recordable atoms: `Eq` over
     /// non-Bool operands, **Bool-sorted applications** `f(x…)` (a
     /// `(S…)->Bool` function's atom is the equality `f(x…) = true/false`, so
@@ -814,7 +820,7 @@ impl TheoryCallback for TheoryManager<'_> {
     /// poisons the log: the gate then declines to use it (fail closed to
     /// the skeleton-only path).
     fn record_lemma(&mut self, clause: &[Lit]) {
-        if clause.is_empty() {
+        if !self.round.record_lemmas || clause.is_empty() {
             return;
         }
         let bool_sort = self.manager.sorts.bool_sort;
