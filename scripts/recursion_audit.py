@@ -28,7 +28,11 @@ cycles.  A function on a cycle recurses.  Each one must then be one of:
             a constructor, a constant's evaluation;
 * `follow-up`  a recursion still unchecked, with the issue that tracks it.
 
-The classes are kept in `scripts/recursion_allowed.txt`, one line per function.
+The classes are kept in `scripts/recursion_allowed.txt`, one line per function,
+named `crate::module::Type::method` (a trait impl's: `Type[path::Trait]::method`,
+the trait as it is written;
+a closure's: its function's name and `::{closure#N}`) – by what it is, not
+by the line its impl block stands on.
 The gate (`just recursion-gate`) fails on a recursion with no line, on a line
 that excuses nothing, and on a `budget` line whose function neither calls a
 budget nor is covered by a check on every path back to it.  `--list` prints
@@ -160,10 +164,11 @@ def skeleton(path: str) -> tuple[str, ...]:
 _SOURCE_LINES: dict[str, list[str]] = {}
 
 
-def impl_head(key: str) -> tuple[str, bool] | None:
-    """The type an impl-block header in `key` is for, and whether it is a
-    trait impl: `(Type, True)` for `impl Tr for Type`, read from the source
-    line the header's `<impl at …>` points at."""
+def impl_head(key: str) -> tuple[str, str | None] | None:
+    """The type an impl-block header in `key` is for, and the trait it is
+    for when it is one: `(Type, None)` for `impl Type`, `(Type, Tr)` for
+    `impl Tr for Type` – read from the source line the header's
+    `<impl at …>` points at."""
     at = IMPL_AT.search(key)
     if not at:
         return None
@@ -180,14 +185,36 @@ def impl_head(key: str) -> tuple[str, bool] | None:
     head = head.group(0)
     after_for = re.search(r"\bfor\s+([A-Za-z_]\w*)", head)
     if after_for:
-        return after_for.group(1), True
+        trait = re.search(r"\bimpl\s*(?:<[^<>]*>\s*)?((?:[A-Za-z_]\w*::)*[A-Z]\w*)\s+for\b", head)
+        return after_for.group(1), (trait.group(1) if trait else None)
     plain = re.search(r"\bimpl\s*(?:<[^<>]*>\s*)?(?:const\s+)?(?:[A-Za-z_]\w*::)*([A-Z]\w*)", head)
-    return (plain.group(1), False) if plain else None
+    return (plain.group(1), None) if plain else None
 
 
 def impl_type(key: str) -> str | None:
     head = impl_head(key)
     return head[0] if head else None
+
+
+def stable_key(key: str) -> str:
+    """A function's name in the ledger: its module, its impl's type (with the
+    trait where there is one) and the method – not the impl block's line.
+
+    The MIR names an impl block by where it stands, `<impl at file:line>`, so
+    a key holding the line moves whenever anything above it does: three
+    times on the day the ledger was written, a line shift in a TLA+ file
+    left every function under it stale.  A type and a method do not move.
+    """
+    match = re.match(r"^(.*?)::<impl at [^>]*>(.*)$", key)
+    if not match:
+        return key
+    module, rest = match.group(1), match.group(2)
+    head = impl_head(key)
+    if head is None:
+        return key
+    typ, trait = head
+    label = f"{typ}[{trait}]" if trait else typ
+    return f"{module}::{label}{rest}"
 
 
 def parse_mir(path: pathlib.Path) -> tuple[dict[str, Body], int, int]:
@@ -253,7 +280,7 @@ def parse_mir(path: pathlib.Path) -> tuple[dict[str, Body], int, int]:
     # `T::f` is the inherent method when the type has one; a trait impl's
     # forwarder of the same name (`impl Tr for T { fn f() { T::f(self) } }`)
     # is reached only by a dispatch, which the MIR spells `<T as Tr>::f`.
-    inherent = {k for k in bodies if impl_head(k) == (impl_type(k), False)}
+    inherent = {k for k in bodies if impl_head(k) is not None and impl_head(k)[1] is None}
 
     # A call into another crate is spelled from that crate's name; the
     # crate's own paths are trimmed and never start with it.  A crate's name
@@ -421,11 +448,11 @@ def audit(crates: list[str], target_dir: pathlib.Path, emit: bool) -> tuple[list
             checking = {m for m in component if checks_budget(bodies[m], component)}
             for member in component:
                 members += 1
-                key = prefix + member
+                key = prefix + stable_key(member)
                 checked = member in checking
                 budget_checked += checked
                 if not checked and checking and not still_recurses_without(bodies, member, checking):
-                    guard = prefix + sorted(checking)[0]
+                    guard = prefix + stable_key(sorted(checking)[0])
                     state = f"guarded by `{guard}`'s check"
                     covered = True
                 else:
