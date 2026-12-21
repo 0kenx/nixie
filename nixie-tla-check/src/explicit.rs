@@ -79,6 +79,7 @@
 
 pub(crate) mod actions;
 pub(crate) mod names;
+pub(crate) mod packed;
 pub(crate) mod search;
 pub(crate) mod successors;
 
@@ -102,12 +103,10 @@ use successors::{Gen, Mode};
 
 /// A specification lowered for the explicit-state engine.
 ///
-/// It keeps what it was lowered from: a thread of the search (`search`)
-/// lowers it again for itself, its terms carrying memo tables that no two
-/// threads may write at once.
-pub struct Spec<'a> {
-    /// What the threads lower.
-    setup: search::Setup<'a>,
+/// A thread of the search (`search`) copies it for itself ([`packed`]):
+/// its terms carry memo tables that no two threads may write at once, so
+/// each thread has its own.
+pub struct Spec {
     /// The state variables, sorted: the order a state's values are kept in.
     vars: Vec<Name>,
     /// For each state invariant, the positions in `vars` of the variables
@@ -359,7 +358,7 @@ pub enum Verdict {
 }
 
 /// Lowering, without the solver.
-impl<'a> Spec<'a> {
+impl<'a> Spec {
     /// Lower `roles`, the invariants and the temporal properties under
     /// `config`, with recursive operators called rather than inlined.
     ///
@@ -377,7 +376,7 @@ impl<'a> Spec<'a> {
         properties: &'a [String],
         fairness: &'a [nixie_tla_syntax::FairnessClause<'a>],
         config: &'a TlcConfig,
-    ) -> Result<Spec<'a>, SetupError> {
+    ) -> Result<Spec, SetupError> {
         let mut low = Lowerer::new()
             .with_recursive_calls()
             .with_enabled()
@@ -726,15 +725,6 @@ impl<'a> Spec<'a> {
             recursive,
             actions,
             notes,
-            setup: search::Setup {
-                spec,
-                root,
-                roles,
-                invariants,
-                properties,
-                fairness,
-                config,
-            },
         })
     }
 
@@ -1512,11 +1502,10 @@ fn search_inner(
     // that took each step, which the loop reads as it generates the step
     // and the threads keep no record of; the whole graph, on one thread.
     if (built.is_none() || (!reducing && gate.is_none())) && opts.dump.is_none() {
-        let (ex, failed, facts) =
-            match search::run(spec, opts, stats, &inits, want_graph, &spec.setup, gate)? {
-                search::End::Done(x) => x,
-                search::End::Verdict(v) => return Ok(v),
-            };
+        let (ex, failed, facts) = match search::run(spec, opts, stats, &inits, want_graph, gate)? {
+            search::End::Done(x) => x,
+            search::End::Verdict(v) => return Ok(v),
+        };
         times.lap("the explicit search");
         return graph_phase(spec, &mut succ, ex, failed, want_graph, &mut times, facts);
     }
@@ -1810,7 +1799,7 @@ fn search_inner(
 /// the search alone settles those made of safety conjuncts alone, under no
 /// fairness; the rest is `--prove`'s search.
 fn graph_phase(
-    spec: &Spec<'_>,
+    spec: &Spec,
     succ: &mut Gen,
     ex: Explored,
     failed: Vec<bool>,

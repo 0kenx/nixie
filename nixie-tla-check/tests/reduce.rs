@@ -8,7 +8,7 @@ use nixie_tla_syntax::{BehaviorSpec, LoadedSpec};
 /// Lower `src` under `cfg` for the explicit engine, and run `body` on what
 /// it lowered: the terms borrow what they were lowered from, so both are
 /// kept in one frame.
-fn with_spec<R>(src: &str, cfg: &str, body: impl FnOnce(&explicit::Spec<'_>) -> R) -> R {
+fn with_spec<R>(src: &str, cfg: &str, body: impl FnOnce(&explicit::Spec) -> R) -> R {
     let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(src).expect("parses"));
     let module = spec.root_module().expect("a root module");
     let config = nixie_tla_syntax::parse_config(cfg).expect("config parses");
@@ -59,7 +59,7 @@ fn options(cfg: &str, reduce: bool, audit: bool) -> Options {
     }
 }
 
-fn check(spec: &explicit::Spec<'_>, opts: &Options) -> (Verdict, Stats) {
+fn check(spec: &explicit::Spec, opts: &Options) -> (Verdict, Stats) {
     let mut stats = Stats::default();
     (explicit::check(spec, opts, &mut stats), stats)
 }

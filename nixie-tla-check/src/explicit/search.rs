@@ -9,10 +9,11 @@
 //! it was given, which state it was first reached from. So a layer is
 //! expanded on several threads and **merged** when they are all done.
 //!
-//! Each thread lowers the specification for itself (its terms carry memo
-//! tables of their own), keeps its own enumerator and evaluators, and reads
-//! the search's tables of states and values without a lock: nothing writes
-//! them while a layer runs. A successor whose row the index holds is known
+//! Each thread builds its own copy of the lowered terms from the calling
+//! thread's ([`super::packed`]; the terms carry memo tables of their own),
+//! keeps its own enumerator and evaluators, and reads the search's tables
+//! of states and values without a lock: nothing writes them while a layer
+//! runs. A successor whose row the index holds is known
 //! at once; one it does not hold is a **candidate**, its values in the
 //! thread's own tables until the merge.
 //!
@@ -371,7 +372,7 @@ struct Thread<'s> {
     /// Which thread: the calling thread 0, the pool's `i`th `i + 1`, as
     /// the merge numbers their handbacks.
     w: u32,
-    spec: &'s Spec<'s>,
+    spec: &'s Spec,
     succ: Gen,
     ev: Evaluator,
     ev_step: Evaluator,
@@ -1512,24 +1513,6 @@ fn merge(
     Ok(Merged::Layer(deeper))
 }
 
-/// What a thread needs to lower the specification for itself.
-pub(super) struct Setup<'a> {
-    /// The loaded modules.
-    pub spec: &'a nixie_tla_syntax::LoadedSpec,
-    /// The root module.
-    pub root: &'a nixie_tla_syntax::Module,
-    /// The roles the configuration names.
-    pub roles: &'a crate::bmc::SpecRoles<'a>,
-    /// The state invariants' names.
-    pub invariants: &'a [String],
-    /// The temporal properties' names.
-    pub properties: &'a [String],
-    /// The specification's fairness clauses.
-    pub fairness: &'a [nixie_tla_syntax::FairnessClause<'a>],
-    /// The configuration.
-    pub config: &'a nixie_tla_syntax::TlcConfig,
-}
-
 /// What the threads wait for.
 enum Job<'a> {
     Idle,
@@ -1578,7 +1561,7 @@ impl Drop for Active<'_, '_> {
 
 /// `ENABLED A`, wherever it is evaluated: one successor of `A` from the
 /// state, by the same enumeration `Next` gets.
-pub(super) fn enabled_oracle(spec: &Spec<'_>) -> nixie_tla::eval::EnabledOracle {
+pub(super) fn enabled_oracle(spec: &Spec) -> nixie_tla::eval::EnabledOracle {
     let vars = Rc::clone(&spec.var_set);
     Rc::new(move |a, env| {
         let mut succ = Gen::new(Rc::clone(&vars));
@@ -1593,34 +1576,27 @@ pub(super) fn enabled_oracle(spec: &Spec<'_>) -> nixie_tla::eval::EnabledOracle 
     })
 }
 
-/// One thread of the pool, from its waking to `Quit`: it lowers the
-/// specification for itself, then takes states of each layer in turn.
+/// One thread of the pool, from its waking to `Quit`: it builds its own
+/// copy of the specification the calling thread lowered, then takes states
+/// of each layer in turn.
 fn pool_thread<'a>(
     w: usize,
     pool: &Pool<'a>,
     ex: &RwLock<Explored>,
     memo: &RwLock<Memo>,
-    setup: &Setup<'_>,
+    packed: &super::packed::Packed,
 ) {
-    // A thread that could not lower the specification says so and stays:
-    // it takes part in every layer's count and hands nothing back, and the
-    // calling thread reads why as soon as the layer is done.
-    let spec = Spec::prepare(
-        setup.spec,
-        setup.root,
-        setup.roles,
-        setup.invariants,
-        setup.properties,
-        setup.fairness,
-        setup.config,
-    )
-    .inspect_err(|e| {
-        let mut stuck = pool.stuck.lock().unwrap_or_else(|e| e.into_inner());
-        *stuck = Some(format!(
-            "a search thread could not lower the specification: {e}"
-        ));
-    })
-    .ok();
+    // A thread that could not build its copy says so and stays: it takes
+    // part in every layer's count and hands nothing back, and the calling
+    // thread reads why as soon as the layer is done.
+    let spec = Spec::unpacked(packed)
+        .inspect_err(|e| {
+            let mut stuck = pool.stuck.lock().unwrap_or_else(|e| e.into_inner());
+            *stuck = Some(format!(
+                "a search thread could not build its copy of the specification: {e}"
+            ));
+        })
+        .ok();
     // The scopes the calling thread enters in `check`: each thread has its
     // own, a thread-local being what an evaluator reads.
     let _recursive = spec
@@ -1788,8 +1764,7 @@ pub(super) fn run(
     stats: &mut Stats,
     inits: &[State],
     want_graph: bool,
-    setup: &Setup<'_>,
-    gate: Option<(usize, &mut dyn FnMut(&Spec<'_>) -> Vec<Proved>)>,
+    gate: Option<(usize, &mut dyn FnMut(&Spec) -> Vec<Proved>)>,
 ) -> Result<End, String> {
     let vars = &spec.vars;
     let ex = RwLock::new(Explored {
@@ -1828,10 +1803,16 @@ pub(super) fn run(
         // Whichever way the layers end, the threads are told to go before
         // the scope joins them: the guard lives as long as the scope.
         let _quit = threads.map(|p| QuitOnDrop { pool: p });
-        if let Some(p) = threads {
+        // What the other threads copy, built once here.
+        let packed = threads
+            .as_ref()
+            .and_then(|_| spec.packed().ok())
+            .map(Arc::new);
+        if let (Some(p), Some(packed)) = (threads, packed.as_ref()) {
             let (ex, memo) = (&ex, &memo);
             for w in 0..opts.workers - 1 {
-                scope.spawn(move || pool_thread(w, p, ex, memo, setup));
+                let packed = Arc::clone(packed);
+                scope.spawn(move || pool_thread(w, p, ex, memo, &packed));
             }
         }
         let mut frontier: Arc<[u32]> = Arc::from(Vec::new());
@@ -1883,7 +1864,7 @@ pub(super) fn run(
 /// The graph's fairness facts from what the threads read, each edge by the
 /// id `to_graph` gives it: a state's successors in the order recorded, then
 /// its stuttering step, where no successor is the state itself.
-fn graph_facts(spec: &Spec<'_>, ex: &Explored, facts: &[StateFacts]) -> Vec<Facts> {
+fn graph_facts(spec: &Spec, ex: &Explored, facts: &[StateFacts]) -> Vec<Facts> {
     let n = ex.rows.len();
     let out = ex.out.as_deref().unwrap_or(&[]);
     let instances = spec.fairness.len();
@@ -1938,7 +1919,7 @@ fn layers<'a>(
     inits: &'a [State],
     want_graph: bool,
     pool: Option<&Pool<'a>>,
-    mut gate: Option<(usize, &mut dyn FnMut(&Spec<'_>) -> Vec<Proved>)>,
+    mut gate: Option<(usize, &mut dyn FnMut(&Spec) -> Vec<Proved>)>,
     frontier: &mut Arc<[u32]>,
 ) -> Result<Merged, String> {
     let mut inits_layer = true;

@@ -60,7 +60,7 @@ fn prepare<'a>(
     fairness: &'a [nixie_tla_syntax::FairnessClause<'a>],
     config: &'a nixie_tla_syntax::TlcConfig,
     invariants: &'a [String],
-) -> explicit::Spec<'a> {
+) -> explicit::Spec {
     explicit::Spec::prepare(spec, module, roles, invariants, &[], fairness, config)
         .unwrap_or_else(|e| panic!("prepares: {e}"))
 }
