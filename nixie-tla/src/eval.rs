@@ -510,7 +510,6 @@ impl Evaluator {
     /// The value of a `LET` binding not yet in the environment: evaluated
     /// as it is written – primed or not – and kept there when it may be.
     fn force_let(&mut self, n: &Name, env: &mut Env) -> Result<Option<Value>> {
-        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         let Some(entry) = self.lets.get(n).cloned() else {
             return Ok(None);
         };
@@ -537,7 +536,6 @@ impl Evaluator {
         table: &crate::memo::MemoTable,
         env: &mut Env,
     ) -> Result<Value> {
-        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         use crate::memo::Ident;
         if self.primed {
             return self.go(body, env);
@@ -693,7 +691,6 @@ impl Evaluator {
     }
 
     fn go(&mut self, term: &KeraRef, env: &mut Env) -> Result<Value> {
-        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         self.depth += 1;
         if self.depth > self.max_depth {
             self.depth -= 1;
@@ -707,7 +704,15 @@ impl Evaluator {
     }
 
     fn go_inner(&mut self, term: &KeraRef, env: &mut Env) -> Result<Value> {
-        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
+        // The stack budget, every eighth level rather than every step: a
+        // level's frames between two of these are a few kilobytes, and the
+        // budget's reserve is 128 KiB, so seven levels past the budget's
+        // mark cannot overrun the stack before the next check refuses –
+        // and this is the hottest statement of the search. `go` is the one
+        // caller, and it counts the level.
+        if self.depth & 0b111 == 0 {
+            nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
+        }
         match term.as_ref() {
             Kera::Bool(b) => Ok(Value::Bool(*b)),
             Kera::Str(s) => Ok(Value::Str(s.clone())),
@@ -1629,7 +1634,6 @@ impl Evaluator {
     /// `v[a]…[k]` rooted at a variable term, by reference: `None` when the
     /// chain is not rooted at one.
     fn path(&mut self, term: &KeraRef, env: &mut Env) -> Result<Option<Value>> {
-        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         let mut indices: Vec<&KeraRef> = Vec::new();
         let mut head = term;
         while let Kera::FunApp(f, a) = head.as_ref() {
@@ -1688,7 +1692,6 @@ impl Evaluator {
     }
 
     fn boolean(&mut self, t: &KeraRef, env: &mut Env) -> Result<bool> {
-        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         match self.go(t, env)? {
             Value::Bool(b) => Ok(b),
             other => Err(EvalErrorKind::Type {
@@ -1699,7 +1702,6 @@ impl Evaluator {
     }
 
     fn integer(&mut self, t: &KeraRef, env: &mut Env) -> Result<i128> {
-        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         match self.go(t, env)? {
             Value::Int(i) => Ok(i),
             other => Err(EvalErrorKind::Type {
@@ -1714,7 +1716,6 @@ impl Evaluator {
         t: &KeraRef,
         env: &mut Env,
     ) -> Result<std::sync::Arc<crate::value::Members>> {
-        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         match self.go(t, env)? {
             Value::Set(s) => Ok(s),
             other => Err(EvalErrorKind::Type {
@@ -2332,7 +2333,23 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
 /// This exists so a structural rewrite – `f \in [S -> T]`'s pointwise half –
 /// can test a *value* it already holds rather than re-wrapping it in a term.
 fn value_in_set(this: &mut Evaluator, v: Value, set: &KeraRef, env: &mut Env) -> Result<bool> {
-    nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
+    // The stack budget where the reading recurses down the set's own term:
+    // these kinds read their parts by this function again. Every other kind
+    // is read by `set_of`, whose evaluation `go_inner` checks – and a set
+    // the lowering folded to a value, asked of thousands of values a step,
+    // is read by a search of its members, with no recursion to guard.
+    if matches!(
+        set.as_ref(),
+        Kera::SetBin(..)
+            | Kera::FunSet { .. }
+            | Kera::Powerset(_)
+            | Kera::RecordSet(_)
+            | Kera::Times(_)
+            | Kera::Opaque(..)
+            | Kera::Filter { .. }
+    ) {
+        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
+    }
     if let Some(which) = standard_infinite_set(set) {
         return Ok(match (which, &v) {
             ("Nat", Value::Int(i)) => *i >= 0,
