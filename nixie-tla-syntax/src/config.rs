@@ -63,6 +63,18 @@ pub struct ConfigError {
     pub span: Span,
 }
 
+impl ConfigError {
+    /// A recursive walker was refused a level of the thread's stack budget
+    /// (`nixie_base::stack`): the operation stops here, at no position.
+    #[must_use]
+    pub fn stack_budget_exhausted() -> Self {
+        Self {
+            kind: ConfigErrorKind::StackBudgetExhausted,
+            span: Span::default(),
+        }
+    }
+}
+
 impl core::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{}: {}", self.span, self.kind)
@@ -72,6 +84,13 @@ impl core::fmt::Display for ConfigError {
 /// The kinds of `.cfg` error.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ConfigErrorKind {
+    /// A recursive walker was refused a level of the thread's stack
+    /// budget (`nixie_base::stack`): the input nests too deeply for the
+    /// stack this run has.
+    #[error(
+        "the stack budget was exhausted here: the input nests too deeply for this thread's stack"
+    )]
+    StackBudgetExhausted,
     /// A character that cannot begin any `.cfg` lexeme.
     #[error("unexpected character {0:?}")]
     UnexpectedChar(char),
@@ -698,6 +717,7 @@ impl P {
     }
 
     fn value(&mut self) -> Result<ConfigValue> {
+        nixie_base::stack_guard!(Err(ConfigError::stack_budget_exhausted()));
         match self.bump() {
             Some(Tok::Ident(n)) => Ok(ConfigValue::ModelValue(n)),
             Some(Tok::Number(n)) => Ok(ConfigValue::Int(n)),
@@ -751,6 +771,16 @@ impl P {
 /// silent omission, because a silently dropped `CONSTANT` changes which
 /// specification is being checked.
 pub fn parse_config(src: &str) -> Result<TlcConfig> {
+    let _ = nixie_base::stack::StackBudget::take_exhausted();
+    let config = parse_config_within_budget(src);
+    if config.is_ok() && nixie_base::stack::StackBudget::take_exhausted() {
+        return Err(ConfigError::stack_budget_exhausted());
+    }
+    config
+}
+
+/// [`parse_config`]: the read itself.
+fn parse_config_within_budget(src: &str) -> Result<TlcConfig> {
     let mut p = P {
         toks: lex(src)?,
         at: 0,

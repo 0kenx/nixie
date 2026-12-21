@@ -73,6 +73,7 @@ impl Solver {
         strategy: CertStrategy,
         manager: &mut TermManager,
     ) -> CertOutcome {
+        nixie_core::stack_guard!(CertOutcome::Declined("stack budget exhausted".to_string()));
         match strategy {
             CertStrategy::IndependentExit => match self.certify_sat(manager) {
                 Ok(()) => CertOutcome::Certified,
@@ -125,6 +126,7 @@ impl Solver {
         raw_result: SolverResult,
         manager: &mut TermManager,
     ) -> SolverResult {
+        nixie_core::stack_guard!(SolverResult::Unknown);
         if raw_result == SolverResult::Unknown && self.user_state.active() {
             return raw_result;
         }
@@ -691,6 +693,7 @@ impl BooleanLratChecker {
     /// Full, polarity-independent Tseitin encoding driven by an explicit heap
     /// stack. Each node is emitted only after all children have their literals.
     fn encode(&mut self, root: TermId, manager: &mut TermManager) -> Result<Lit, String> {
+        nixie_core::stack_guard!(Err("stack budget exhausted".to_string()));
         let mut stack = vec![(root, false)];
         while let Some((term_id, combine)) = stack.pop() {
             if self.encoded.contains_key(&term_id) {

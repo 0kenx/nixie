@@ -353,14 +353,38 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(1024);
+    let stack_bytes = stack_mb.saturating_mul(1024 * 1024);
     let worker = std::thread::Builder::new()
-        .stack_size(stack_mb.saturating_mul(1024 * 1024))
-        .spawn(|| {
+        .stack_size(stack_bytes)
+        .spawn(move || {
+            // The stack budget (`nixie_base::stack`): this thread's stack
+            // less an eighth for the runtime's frames above the solving ones
+            // and for the reserve.  A recursive walker that reaches it
+            // returns a stand-in and the check answers `unknown` with the
+            // reason `stack budget exhausted`, where before the process
+            // died with `abort`.  `NIXIE_STACK_REPORT=1` prints the most
+            // stack a walk spent once the run is over: what the floor of
+            // the deepest input is measured with.
+            let budget = stack_bytes - stack_bytes / 8;
+            nixie_core::stack::StackBudget::set_limit(budget);
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
                 .unwrap_or_else(|e| panic!("tokio runtime: {e}"));
             rt.block_on(cli_main());
+            if std::env::var_os("NIXIE_STACK_REPORT").is_some() {
+                let kib = |bytes: usize| bytes / 1024;
+                eprintln!(
+                    "stack: budget {} KiB on a {} MiB stack; the deepest walk spent {} KiB below its top frame{}",
+                    kib(budget),
+                    stack_mb,
+                    kib(nixie_core::stack::StackBudget::high_water()),
+                    match nixie_core::stack::StackBudget::refusals() {
+                        0 => String::new(),
+                        n => format!("; the budget refused {n} levels"),
+                    }
+                );
+            }
         })
         .unwrap_or_else(|e| panic!("stack worker spawn ({stack_mb} MiB): {e}"));
     if worker.join().is_err() {

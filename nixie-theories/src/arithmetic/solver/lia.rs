@@ -812,6 +812,7 @@ impl ArithSolver {
 
     /// Gomory-cut rounds, then branch-and-bound, inside the caller's scope.
     pub(crate) fn lia_cuts_then_bnb(&mut self) -> Result<TheoryResult> {
+        nixie_core::stack_guard!(Ok(TheoryResult::Unknown));
         // The conflict collection is NOT cleared here: this runs once per
         // branch of a sign split, and the union of the branches' conflicts
         // is the core (`lia_branch_and_bound` clears it, once per check).
@@ -973,6 +974,7 @@ impl ArithSolver {
     /// value of `u`, so an all-`Unsat` outcome is a proof; a `Sat` leaf is
     /// a found model; `Unknown` propagates honestly.
     pub(crate) fn close_free_vars_then_bnb(&mut self, free_vars: &[VarId]) -> Result<TheoryResult> {
+        nixie_core::stack_guard!(Ok(TheoryResult::Unknown));
         let Some((&u, _rest)) = free_vars.split_first() else {
             // Leaf: every previously-free variable is bounded on one side
             // now, so nonbasics rest at bounds and the Gomory cut machinery
@@ -1250,6 +1252,7 @@ impl ArithSolver {
     /// cap bounds the worst case (2^depth) and merely falls back to the
     /// ordinary search.
     pub(crate) fn integral_dive(&mut self, int_vars: &[VarId], nodes: &mut usize) -> bool {
+        nixie_core::stack_guard!(false);
         /// Probe budget: beyond this the dive declines (the ordinary
         /// branch-and-bound takes over); the dive is a heuristic repair for
         /// the free-nonbasic divergence, not a decision procedure.

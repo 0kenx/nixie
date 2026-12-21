@@ -628,6 +628,7 @@ impl super::Polynomial {
 
     /// Compute the square-free part of a polynomial (removes repeated factors).
     pub fn square_free(&self) -> Polynomial {
+        nixie_base::stack_guard!(self.clone());
         if self.is_zero() || self.is_constant() {
             return self.clone();
         }

@@ -362,6 +362,7 @@ impl Gen {
         items: &mut Vec<String>,
         scope: &[String],
     ) {
+        nixie_base::stack_guard!();
         match stmt {
             FlatStmt::Assign(ass) => {
                 for group in group_assigns(ass, self_expr, self_vars, changed) {
@@ -525,6 +526,7 @@ impl Gen {
         changed: &mut Changed,
         scope: &[String],
     ) -> Vec<String> {
+        nixie_base::stack_guard!(Vec::new());
         let mut items = Vec::new();
         for s in stmts {
             self.stmt(s, col, self_expr, self_vars, changed, &mut items, scope);

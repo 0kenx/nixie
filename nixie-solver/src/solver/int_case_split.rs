@@ -753,6 +753,7 @@ fn tighten(
 
 /// Floor division `num / den` (rounds toward −∞).  `den` must be non-zero.
 fn floor_div(num: i64, den: i64) -> Option<i64> {
+    nixie_core::stack_guard!(None);
     if den == 0 {
         return None;
     }
@@ -765,6 +766,7 @@ fn floor_div(num: i64, den: i64) -> Option<i64> {
 
 /// Ceiling division `num / den` (rounds toward +∞).  `den` must be non-zero.
 fn ceil_div(num: i64, den: i64) -> Option<i64> {
+    nixie_core::stack_guard!(None);
     if den == 0 {
         return None;
     }

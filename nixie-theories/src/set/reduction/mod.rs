@@ -224,6 +224,7 @@ fn support_with(
     depth: usize,
     pins: &Pins,
 ) -> Option<Vec<TermId>> {
+    nixie_core::stack_guard!(None);
     // Bounded: the walk follows a term the user wrote.
     const MAX_SUPPORT_DEPTH: usize = 64;
     if depth > MAX_SUPPORT_DEPTH {
@@ -512,6 +513,7 @@ fn confined_by(
     manager: &TermManager,
     memo: &mut FxHashMap<TermId, Confined>,
 ) -> Confined {
+    nixie_core::stack_guard!(FxHashMap::default());
     if let Some(c) = memo.get(&t) {
         return c.clone();
     }

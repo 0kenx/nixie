@@ -33,6 +33,7 @@ const _: () = assert!(!nixie_time::IS_FROZEN, "nixie-time/std must be forwarded"
 
 pub mod knobs;
 pub mod prelude;
+pub mod stack;
 
 /// The process environment, read once per process and served from a snapshot.
 ///
@@ -51,18 +52,36 @@ pub mod prelude;
 /// Without an operating system the snapshot is empty and every lookup
 /// answers [`env::VarError::NotPresent`] / `None`, so a `no_std` build compiles
 /// the same call sites and every knob table is its typed default – exactly
-/// as on `wasm32-unknown-unknown`, where there is no environment either.
+/// as on `wasm32-unknown-unknown`, where there is no environment either:
+/// that target has `std`, but `std::env` panics there ("not supported on
+/// this platform"), so the snapshot is gated on having an environment –
+/// `std` on a target that is not `wasm32-unknown-unknown` – not on `std`.
 /// The typed `Config` structs are the public interface and carry the tables;
 /// the knobs are diagnostics and experiment switches, listed in
 /// `agent/memory/guides/environment.md`.
 pub mod env {
+    /// The string a lookup returns where there is no environment, whichever
+    /// way `alloc` is reached: through `std` (on `wasm32-unknown-unknown`),
+    /// or directly in a `no_std` build.
+    #[cfg(all(feature = "std", all(target_arch = "wasm32", target_os = "unknown")))]
+    type LookupString = std::string::String;
+    /// The string a lookup returns in a `no_std` build.
+    #[cfg(not(feature = "std"))]
+    type LookupString = alloc::string::String;
+
     /// Why a [`get`] lookup failed.
-    #[cfg(feature = "std")]
+    #[cfg(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
     pub use std::env::VarError;
 
     /// Why a [`get`] lookup failed. Without an operating system every lookup
     /// is [`VarError::NotPresent`].
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    )))]
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum VarError {
         /// The variable is not set (always, without an operating system).
@@ -71,15 +90,24 @@ pub mod env {
         NotUnicode,
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
     use std::ffi::OsStr;
     /// The platform string [`get_os`] returns.
-    #[cfg(feature = "std")]
+    #[cfg(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
     pub use std::ffi::OsString;
 
     /// The platform string [`get_os`] returns: a type with no values, since
     /// there is no environment to read one from.
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    )))]
     pub type OsString = core::convert::Infallible;
 
     /// The environment as it stood at the first lookup of the process.
@@ -88,12 +116,18 @@ pub mod env {
     /// environment: a single `vars_os` pass, kept as a map so that a lookup
     /// is a hash probe. Captured lazily, so a test that sets a knob as its
     /// first statement is honoured.
-    #[cfg(feature = "std")]
+    #[cfg(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
     pub struct Snapshot {
         vars: std::collections::HashMap<OsString, OsString>,
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
     impl Snapshot {
         fn capture() -> Self {
             Self {
@@ -102,24 +136,36 @@ pub mod env {
         }
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
     static SNAPSHOT: std::sync::OnceLock<Snapshot> = std::sync::OnceLock::new();
 
     /// The process's environment snapshot, capturing it on first use.
-    #[cfg(feature = "std")]
+    #[cfg(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
     pub fn snapshot() -> &'static Snapshot {
         SNAPSHOT.get_or_init(Snapshot::capture)
     }
 
     /// The process's environment snapshot: there is no environment to
     /// snapshot without an operating system, and nothing to return.
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    )))]
     pub fn snapshot() {}
 
     /// The environment variable `key`, as it stood at the first lookup of the
     /// process ([`snapshot`]). `Err(VarError::NotPresent)` when unset,
     /// `Err(VarError::NotUnicode(_))` when set but not Unicode.
-    #[cfg(feature = "std")]
+    #[cfg(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
     #[inline]
     pub fn get<K: AsRef<OsStr>>(key: K) -> Result<std::string::String, VarError> {
         match snapshot().vars.get(key.as_ref()) {
@@ -129,15 +175,21 @@ pub mod env {
     }
 
     /// The environment variable `key`: never set, without an operating system.
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    )))]
     #[inline]
-    pub fn get<K: AsRef<str>>(_key: K) -> Result<alloc::string::String, VarError> {
+    pub fn get<K: AsRef<str>>(_key: K) -> Result<LookupString, VarError> {
         Err(VarError::NotPresent)
     }
 
     /// The environment variable `key` as a platform string, as it stood at the
     /// first lookup of the process ([`snapshot`]).
-    #[cfg(feature = "std")]
+    #[cfg(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
     #[inline]
     pub fn get_os<K: AsRef<OsStr>>(key: K) -> Option<OsString> {
         snapshot().vars.get(key.as_ref()).cloned()
@@ -145,7 +197,10 @@ pub mod env {
 
     /// The environment variable `key` as a platform string: there is none
     /// without an operating system.
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    )))]
     #[inline]
     pub fn get_os<K: AsRef<str>>(_key: K) -> Option<OsString> {
         None
@@ -155,7 +210,10 @@ pub mod env {
     /// `None` when unset or not Unicode. The knob tables' read
     /// ([`crate::knobs`]): no allocation, so a table of a hundred rows
     /// costs a hundred hash probes once.
-    #[cfg(feature = "std")]
+    #[cfg(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
     #[inline]
     pub fn get_str<K: AsRef<OsStr>>(key: K) -> Option<&'static str> {
         snapshot()
@@ -165,21 +223,30 @@ pub mod env {
     }
 
     /// The environment variable `key`: none, without an operating system.
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    )))]
     #[inline]
     pub fn get_str<K: AsRef<str>>(_key: K) -> Option<&'static str> {
         None
     }
 
     /// Whether `key` is set in the snapshot (a bare on/off knob).
-    #[cfg(feature = "std")]
+    #[cfg(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
     #[inline]
     pub fn is_set<K: AsRef<OsStr>>(key: K) -> bool {
         snapshot().vars.contains_key(key.as_ref())
     }
 
     /// Whether `key` is set: never, without an operating system.
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(all(
+        feature = "std",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    )))]
     #[inline]
     pub fn is_set<K: AsRef<str>>(_key: K) -> bool {
         false

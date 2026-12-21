@@ -230,6 +230,7 @@ impl Solver {
         rhs: TermId,
         manager: &mut TermManager,
     ) -> bool {
+        nixie_core::stack_guard!(false);
         let is_numeric = manager
             .get(lhs)
             .is_some_and(|t| t.sort == manager.sorts.int_sort || t.sort == manager.sorts.real_sort);
@@ -397,6 +398,7 @@ impl Solver {
         manager: &TermManager,
         visited: &mut FxHashSet<SortId>,
     ) -> Option<u64> {
+        nixie_core::stack_guard!(None);
         let s = manager.sorts.get(sort)?;
         match &s.kind {
             SortKind::Bool => Some(2),
@@ -491,6 +493,7 @@ impl Solver {
         manager: &mut TermManager,
         depth: u32,
     ) -> bool {
+        nixie_core::stack_guard!(false);
         let n = args.len();
         let result = Lit::pos(result_var);
         let Some(s_sort) = Self::common_distinct_sort(args, manager) else {

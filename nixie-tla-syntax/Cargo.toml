@@ -13,10 +13,16 @@ categories = ["parser-implementations", "science"]
 # Deliberately dependency-light: this is a leaf crate below `nixie-tla`, and a
 # fast build here keeps the parser differential suite cheap to iterate on. It
 # does not depend on `nixie-core` -- the AST owns its strings, and interning
-# happens when the surface tree is lowered to the IR.
+# happens when the surface tree is lowered to the IR. It takes `nixie-base`
+# for one thing, the stack budget (`nixie_base::stack`), which every
+# recursive walker of this crate checks as its first statement.
 autotests = false
 
 [dependencies]
+# The stack budget (`nixie_base::stack`): every recursive walker's guard.
+# Without the `std` feature, as everywhere in a `no_std` build, so that the
+# configuration stays what it is; the budget's cells are then the shared ones.
+nixie-base.workspace = true
 thiserror = { workspace = true, default-features = true }
 
 [lints]

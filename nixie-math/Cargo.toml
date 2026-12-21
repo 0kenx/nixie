@@ -12,6 +12,10 @@ categories = ["algorithms", "mathematics"]
 autotests = false
 
 [dependencies]
+# The stack budget (`nixie_base::stack`): every recursive walker's guard.
+# Without the `std` feature, as everywhere in a `no_std` build, so that the
+# configuration stays what it is; the budget's cells are then the shared ones.
+nixie-base.workspace = true
 # The single place this crate reads a clock (wasm-safe; see nixie-time).
 nixie-time = { workspace = true }
 # Diagnostics are `tracing` events (issue #56); the binary picks the subscriber.

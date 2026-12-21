@@ -603,6 +603,7 @@ fn extract_linear_expr(
     acc: &mut FxHashMap<TermId, BigRational>,
     c: &mut BigRational,
 ) -> bool {
+    nixie_core::stack_guard!(false);
     let Some(node) = tm.get(term) else {
         return false;
     };

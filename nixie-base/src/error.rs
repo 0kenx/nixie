@@ -317,6 +317,16 @@ pub fn extract_context_snippet(source: &str, location: &SourceSpan) -> Option<St
 }
 
 impl NixieError {
+    /// A recursive walker was refused a level of the thread's stack budget
+    /// (`nixie_base::stack`): the operation stops here, and a check that
+    /// finds the refusal answers `unknown` with this reason.
+    #[must_use]
+    pub fn stack_budget_exhausted() -> Self {
+        Self::ResourceExhausted {
+            reason: "stack budget exhausted".to_string(),
+        }
+    }
+
     /// Create a sort mismatch error with location
     pub fn sort_mismatch(
         location: SourceSpan,

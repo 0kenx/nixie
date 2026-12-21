@@ -542,6 +542,9 @@ impl<'a> ChcParser<'a> {
     /// [`ParseError`]: the caller learns the input was refused instead of
     /// receiving a truncated term that would silently mean something else.
     fn parse_term(&mut self, expr: &SExpr) -> Result<TermId, ParseError> {
+        nixie_core::stack_guard!(Err(ParseError::InvalidSyntax(
+            "stack budget exhausted".to_string()
+        )));
         if self.term_depth >= MAX_TERM_NESTING {
             return Err(ParseError::InvalidSyntax(format!(
                 "term nesting exceeds the supported limit of {MAX_TERM_NESTING} levels"
@@ -633,6 +636,9 @@ impl<'a> ChcParser<'a> {
 
     /// Parse a function/predicate application
     fn parse_application(&mut self, items: &[SExpr]) -> Result<TermId, ParseError> {
+        nixie_core::stack_guard!(Err(ParseError::InvalidSyntax(
+            "stack budget exhausted".to_string()
+        )));
         if items.is_empty() {
             return Err(ParseError::InvalidSyntax("empty application".to_string()));
         }
@@ -784,6 +790,9 @@ impl<'a> ChcParser<'a> {
 
     /// Parse a quantified formula: (forall ((x Int) (y Bool)) body)
     fn parse_quantifier(&mut self, items: &[SExpr], is_forall: bool) -> Result<TermId, ParseError> {
+        nixie_core::stack_guard!(Err(ParseError::InvalidSyntax(
+            "stack budget exhausted".to_string()
+        )));
         if items.len() != 3 {
             return Err(ParseError::InvalidSyntax(
                 "quantifier requires variable list and body".to_string(),

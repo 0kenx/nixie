@@ -495,6 +495,7 @@ impl<'a> Enc<'a> {
     /// The literal of a Boolean term: constants, the connectives, and the
     /// equalities of the fragment.  `None` for anything else.
     fn lit(&mut self, term: TermId, depth: u32) -> Option<Lit> {
+        nixie_core::stack_guard!(None);
         if let Some(l) = self.lit.get(&term) {
             return *l;
         }

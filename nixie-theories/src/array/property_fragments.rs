@@ -154,6 +154,7 @@ impl ArrayTerm {
     }
 
     fn collect_variables(&self, vars: &mut FxHashSet<u32>) {
+        nixie_core::stack_guard!();
         match self {
             ArrayTerm::Variable { id, .. } => {
                 vars.insert(*id);

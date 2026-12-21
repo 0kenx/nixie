@@ -231,6 +231,7 @@ impl<'a> FpModelFinder<'a> {
     /// `fp.to_sbv`/`fp.to_ubv` over a pinned FP operand, encoded at the
     /// target width).  `None` for anything else – callers decline honestly.
     fn eval_bv(&mut self, term: TermId) -> Option<num_bigint::BigInt> {
+        nixie_core::stack_guard!(None);
         let td = self.manager.get(term)?;
         match &td.kind {
             TermKind::BitVecConst { value, .. } => Some(value.clone()),
@@ -272,6 +273,7 @@ impl<'a> FpModelFinder<'a> {
         b: TermId,
         fp_memo: &mut FxHashMap<TermId, Option<FpValue>>,
     ) -> bool {
+        nixie_core::stack_guard!(false);
         let mut underspec = |conv: TermId, other: TermId, slf: &mut Self| {
             let Some(td) = slf.manager.get(conv) else {
                 return false;
@@ -509,6 +511,7 @@ impl<'a> FpModelFinder<'a> {
     /// frame per FP→Bool crossing, which is why the crossing is counted and
     /// capped – see `FpModelFinder::ite_condition_depth`.
     fn eval_ite_condition(&mut self, cond: TermId) -> Option<bool> {
+        nixie_core::stack_guard!(None);
         if self.ite_condition_depth >= MAX_ITE_CONDITION_ALTERNATION {
             return None;
         }
@@ -519,6 +522,7 @@ impl<'a> FpModelFinder<'a> {
     }
 
     fn eval_fp(&mut self, term: TermId) -> Option<FpValue> {
+        nixie_core::stack_guard!(None);
         let mut fp_memo: FxHashMap<TermId, Option<FpValue>> = FxHashMap::default();
         let mut real_memo: FxHashMap<TermId, Option<f64>> = FxHashMap::default();
         self.eval_fp_core(term, &mut fp_memo, &mut real_memo)
@@ -534,6 +538,7 @@ impl<'a> FpModelFinder<'a> {
         fp_memo: &mut FxHashMap<TermId, Option<FpValue>>,
         _real_memo: &mut FxHashMap<TermId, Option<f64>>,
     ) -> Option<FpValue> {
+        nixie_core::stack_guard!(None);
         let mut stack: Vec<Task<FpOp>> = vec![Task::Visit(root)];
         while let Some(task) = stack.pop() {
             match task {
@@ -820,6 +825,7 @@ impl<'a> FpModelFinder<'a> {
     /// Thin entry point over [`Self::eval_bool_core`] with fresh per-call
     /// memos (see the module doc for why the memos must not outlive a call).
     fn eval_bool(&mut self, term: TermId) -> Option<bool> {
+        nixie_core::stack_guard!(None);
         let mut bool_memo: FxHashMap<TermId, Option<bool>> = FxHashMap::default();
         let mut fp_memo: FxHashMap<TermId, Option<FpValue>> = FxHashMap::default();
         let mut real_memo: FxHashMap<TermId, Option<f64>> = FxHashMap::default();
@@ -837,6 +843,7 @@ impl<'a> FpModelFinder<'a> {
         fp_memo: &mut FxHashMap<TermId, Option<FpValue>>,
         real_memo: &mut FxHashMap<TermId, Option<f64>>,
     ) -> Option<bool> {
+        nixie_core::stack_guard!(None);
         let mut stack: Vec<Task<BoolOp>> = vec![Task::Visit(root)];
         while let Some(task) = stack.pop() {
             match task {
@@ -1071,6 +1078,7 @@ impl<'a> FpModelFinder<'a> {
         fp_memo: &mut FxHashMap<TermId, Option<FpValue>>,
         real_memo: &mut FxHashMap<TermId, Option<f64>>,
     ) -> Option<bool> {
+        nixie_core::stack_guard!(None);
         // Fewer than two operands are vacuously distinct.
         if args.len() < 2 {
             return Some(true);
@@ -1109,6 +1117,7 @@ impl<'a> FpModelFinder<'a> {
         fp_memo: &mut FxHashMap<TermId, Option<FpValue>>,
         real_memo: &mut FxHashMap<TermId, Option<f64>>,
     ) -> Option<(FpValue, FpValue)> {
+        nixie_core::stack_guard!(None);
         let va = self.eval_fp_core(a, fp_memo, real_memo)?;
         let vb = self.eval_fp_core(b, fp_memo, real_memo)?;
         Some((va, vb))

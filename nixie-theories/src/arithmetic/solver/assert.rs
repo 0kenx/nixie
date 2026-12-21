@@ -512,6 +512,7 @@ impl ArithSolver {
         reason: TermId,
         bound: Ineq,
     ) {
+        nixie_core::stack_guard!();
         // `-rhs` beyond `Rational64` (the `i64::MIN` corner): the row is
         // interned EXACTLY (rescaled into width or captured in the wide
         // store) instead of declined – the constraint is represented, not

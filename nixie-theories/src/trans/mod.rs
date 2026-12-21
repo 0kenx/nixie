@@ -609,6 +609,7 @@ fn widen_f64(x: f64) -> BigRational {
 
 /// Whether the sub-DAG under `node` reads the variable slot `slot`.
 fn reads_node_helper(nodes: &[Node], node: u32, slot: u32, seen: &mut Vec<bool>) -> bool {
+    nixie_core::stack_guard!(true);
     if seen[node as usize] {
         return false;
     }

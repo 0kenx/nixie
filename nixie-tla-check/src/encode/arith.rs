@@ -12,6 +12,7 @@ impl Encoder {
         e: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let c = self.go(c, tm)?;
         let (tv, ev) = (self.value(t, tm)?, self.value(e, tm)?);
         // An `IF` over values that are not one term, read part by
@@ -117,6 +118,7 @@ impl Encoder {
         b: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         // A function read out of a set, a record or a tuple is the
         // datatype term; compared with the pair form elsewhere, it
         // is unpacked first, and the equality is the pair's.
@@ -183,6 +185,7 @@ impl Encoder {
         b: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let x = self.go(a, tm)?;
         let y = self.go(b, tm)?;
         scalar(match op {

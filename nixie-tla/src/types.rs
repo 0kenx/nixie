@@ -245,6 +245,13 @@ impl fmt::Display for Type {
 /// Why inference failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TypeError {
+    /// A recursive walker was refused a level of the thread's stack
+    /// budget (`nixie_base::stack`): the input nests too deeply for the
+    /// stack this run has.
+    #[error(
+        "the stack budget was exhausted here: the input nests too deeply for this thread's stack"
+    )]
+    StackBudgetExhausted,
     /// Two types that had to be equal are not.
     #[error("type mismatch: {left} and {right} cannot be the same type")]
     Mismatch {
@@ -2113,10 +2120,12 @@ fn render_kera(node: &Kera) -> String {
 }
 
 fn head_of(node: &KeraRef) -> String {
+    nixie_base::stack_guard!(String::new());
     head_of_kera(node.as_ref())
 }
 
 fn head_of_kera(node: &Kera) -> String {
+    nixie_base::stack_guard!(String::new());
     match node {
         Kera::Var(n) => n.as_str().to_string(),
         Kera::Int(d) => d.clone(),

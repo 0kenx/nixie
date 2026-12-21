@@ -681,6 +681,7 @@ fn go(
     ev: &mut nixie_tla::Evaluator,
     memo: &mut nixie_tla::Map<(*const Temporal, usize), bool>,
 ) -> Res<bool> {
+    nixie_core::stack_guard!(Err(Stop::Unknown("stack budget exhausted".to_string())));
     let key = (t as *const Temporal, pos);
     if let Some(&v) = memo.get(&key) {
         return Ok(v);
@@ -1213,6 +1214,7 @@ struct Temporals<'a> {
 }
 
 fn collect_temporals<'a>(t: &'a Temporal, out: &mut Vec<&'a Temporal>) {
+    nixie_core::stack_guard!();
     // Post-order, so a node comes after its temporal children.
     match t {
         Temporal::Always(x) | Temporal::Eventually(x) => collect_temporals(x, out),
@@ -1388,6 +1390,7 @@ fn local(
     next: u32,
     values: &mut [bool],
 ) -> Res<bool> {
+    nixie_core::stack_guard!(Err(Stop::Unknown("stack budget exhausted".to_string())));
     Ok(match t {
         Temporal::Node(k) => leaf(k)?,
         Temporal::Not(x) => !local(x, tp, leaf, next, values)?,

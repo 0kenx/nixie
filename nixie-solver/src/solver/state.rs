@@ -38,6 +38,13 @@ pub(crate) struct Asserted {
     /// affected sub-formula under-constrained, so the solver must answer
     /// `Unknown` rather than trust a model built over an incomplete encoding.
     pub(super) encode_depth_exceeded: bool,
+    /// Set to `true` when a walk below [`super::Solver::check`] was refused
+    /// a level of the thread's stack budget (`nixie_core::stack`): a stand-in
+    /// it returned may sit in a cache no later check can tell from the real
+    /// thing, so every later check answers `Unknown` until [`Self::reset`].
+    /// Unlike `encode_depth_exceeded` it is not restored by `pop`: a refusal
+    /// outlives the scope it happened in.
+    pub(super) stack_budget_exhausted: bool,
     /// Static formula features collected from `self.assertions` at the start of
     /// the most recent [`Solver::check_core`] – the nixie port of Z3's
     /// `ast/static_features`.  `None` before the first check (or after the goal
@@ -63,6 +70,7 @@ impl Asserted {
         self.logic = None;
         self.has_false_assertion = false;
         self.encode_depth_exceeded = false;
+        self.stack_budget_exhausted = false;
     }
 }
 

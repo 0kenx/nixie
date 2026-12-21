@@ -271,7 +271,19 @@ impl Context {
 
     /// Withhold every declared constant and function of the model, with
     /// `reason` as the error `(get-model)` answers.
-    fn withhold_every_symbol(&mut self, reason: &str) {
+    /// The stack budget was spent below the check (`Solver::check`):
+    /// whatever the search answered was computed over stand-ins, so it is
+    /// not a verdict.  Answer `unknown`, withhold every symbol and let
+    /// `(get-info :reason-unknown)` say why.
+    pub(in crate::context) fn withhold_for_stack_budget(&mut self) -> SolverResult {
+        let reason = "stack budget exhausted".to_string();
+        self.withhold_every_symbol(&reason);
+        self.published.unknown_reason = Some(reason);
+        self.last_result = Some(SolverResult::Unknown);
+        SolverResult::Unknown
+    }
+
+    pub(in crate::context) fn withhold_every_symbol(&mut self, reason: &str) {
         if tracing::enabled!(target: "nixie_solver::model", tracing::Level::DEBUG) {
             let printer = nixie_core::smtlib::Printer::new(&self.terms);
             for (term, reading) in &self.reading.constants {

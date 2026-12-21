@@ -645,6 +645,7 @@ impl SetSolver {
 
     /// Add a membership constraint: elem ∈ set or elem ∉ set
     fn add_member_constraint(&mut self, element: u32, set: &SetExpr, sign: bool) -> SetResult<()> {
+        nixie_core::stack_guard!(Ok(()));
         self.stats.num_member_constraints += 1;
 
         // Extract the set variable
@@ -710,6 +711,7 @@ impl SetSolver {
 
     /// Add a subset constraint: lhs ⊆ rhs or lhs ⊈ rhs
     fn add_subset_constraint(&mut self, lhs: &SetExpr, rhs: &SetExpr, sign: bool) -> SetResult<()> {
+        nixie_core::stack_guard!(Ok(()));
         self.stats.num_subset_constraints += 1;
 
         // Extract variables
@@ -731,6 +733,7 @@ impl SetSolver {
 
     /// Add an equality constraint: lhs = rhs
     fn add_equal_constraint(&mut self, lhs: &SetExpr, rhs: &SetExpr) -> SetResult<()> {
+        nixie_core::stack_guard!(Ok(()));
         // S1 = S2 is equivalent to S1 ⊆ S2 ∧ S2 ⊆ S1
         self.add_subset_constraint(lhs, rhs, true)?;
         self.add_subset_constraint(rhs, lhs, true)?;
@@ -1001,6 +1004,7 @@ impl SetSolver {
 
     /// Propagate subset constraint: lhs ⊆ rhs
     fn propagate_subset(&mut self, lhs: SetVarId, rhs: SetVarId) -> SetResult<()> {
+        nixie_core::stack_guard!(Ok(()));
         // Get members that must be in lhs
         let lhs_must_members: SmallVec<[u32; 16]> = if let Some(lhs_var) = self.get_var(lhs) {
             lhs_var.must_members.iter().copied().collect()

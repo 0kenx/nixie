@@ -48,16 +48,29 @@ A contribution lands on `main` only after:
    that recurses on its input goes as deep as the input, and a stack that
    runs out ends the process – `abort`, not a panic, and never `unknown`
    ([`solver.md`](solver.md) §3: a check ends in finite time on every
-   budget).  The remedy
-   is ordered: make it a loop over a work list; else check the stack budget
-   before recursing; else a line in
+   budget).  The remedy is ordered: make it a loop over a work list; else
+   check the stack budget ([`nixie_base::stack`](../../nixie-base/src/stack.rs))
+   as the first statement and, when it is refused, return a stand-in that
+   claims less – never a conflict, a model or a verdict – before memoising
+   anything, so that the walk unwinds; the operation's top level then finds
+   the budget exhausted and answers `unknown` with the reason `stack budget
+   exhausted` (`Solver::check`, which stays there until `reset`; a
+   library's public entry points answer with their own error).  A member of
+   a cycle is covered when every path back to it passes such a check: a
+   closure by the function that creates it.  What remains without a check
+   has a line in
    [`scripts/recursion_allowed.txt`](../../scripts/recursion_allowed.txt)
-   says what bounds the depth – a cap, a logarithm of the size – or says
-   the recursion is unchecked and names the issue that tracks it.
+   saying why: its depth is a logarithm of the size or a small constant;
+   or a depth cap holds it that is small enough to bound the stack on every
+   stack the solver runs on, the line naming the cap and its value.  A cap
+   that bounds only work is no excuse – the SMT-LIB parser's 2^16 levels is
+   one: a 5,000-level bit-vector adder chain is within it and overflowed a
+   2 MiB stack before the budget.
    `just recursion-gate` reads the MIR of the unoptimized build of every
    library crate (nothing is inlined away there), takes each crate's call
    graph and fails on a recursion without a line, on a stale line and on a
-   `budget` line whose function calls no budget.  A call through a trait
+   `budget` line whose function neither checks the budget nor is covered
+   by a check.  A call through a trait
    object or a function pointer is not in the graph; the audit prints how
    many such sites there are, so the blind spot is counted.
 3. **A test that cannot run its input never reports success**

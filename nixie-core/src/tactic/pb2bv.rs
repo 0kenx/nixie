@@ -176,6 +176,7 @@ impl<'a> Pb2BvTactic<'a> {
     /// Extract a linear combination of boolean variables
     /// Returns (terms, constant) where the expression is Σ(coeff * var) + constant
     fn extract_linear_bool_comb(&self, term: TermId) -> Option<(Vec<PbTerm>, i64)> {
+        crate::stack_guard!(None);
         let t = self.manager.get(term)?;
 
         match &t.kind {

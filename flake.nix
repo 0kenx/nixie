@@ -127,6 +127,47 @@
             })
         else null;
 
+      # The wasm-bindgen CLI, at the version the workspace's `wasm-bindgen`
+      # crate locks: the CLI refuses a module built by a newer crate, and
+      # nixpkgs' is older.  Upstream tags a release by its version, ships no
+      # `Cargo.lock` (`nixie-wasm/wasm-bindgen-cli.Cargo.lock` is generated
+      # for its tag), and the version is read from ours, so the two stay in
+      # step; a bump of the crate changes the tag, and with it
+      # `wasmBindgenHash` and that lockfile – `nix build .#wasm-bindgen-cli`
+      # then says to what.
+      wasmBindgenVersion =
+        if cargoLockExists
+        then
+          let
+            lock = lib.splitString "\n" (builtins.readFile ./Cargo.lock);
+            pairs = lib.zipLists (lib.take (builtins.length lock - 1) lock) (lib.drop 1 lock);
+            hit = lib.findFirst (p: p.fst == ''name = "wasm-bindgen"'') null pairs;
+          in
+          if hit == null
+          then throw "Cargo.lock names no wasm-bindgen crate"
+          else lib.removePrefix ''version = "'' (lib.removeSuffix ''"'' hit.snd)
+        else null;
+      wasmBindgenHash = "sha256-FPgawqOF6+9UP+uM0mE/ASv9YueGX/7VjCWZEJrW+gg=";
+      wasm-bindgen-cli = lib.optionalAttrs (wasmBindgenVersion != null) {
+        drv = craneLib.buildPackage {
+          pname = "wasm-bindgen-cli";
+          version = wasmBindgenVersion;
+          src = pkgs.fetchFromGitHub {
+            owner = "rustwasm";
+            repo = "wasm-bindgen";
+            # A release tag is its version.
+            rev = wasmBindgenVersion;
+            hash = wasmBindgenHash;
+          };
+          # Upstream ships no lockfile; this one was generated for the tag
+          # (`cargo generate-lockfile` in its source) and pins the CLI's
+          # dependencies: regenerate it when the version changes.
+          cargoLock = ./nixie-wasm/wasm-bindgen-cli.Cargo.lock;
+          cargoExtraArgs = "--package wasm-bindgen-cli";
+          doCheck = false;
+        };
+      };
+
       # `nixie-tla`, statically linked against musl: the one binary a release
       # asset serves (`just tla-release`), to run on any Linux outside any
       # shell – a project that holds its machines to a model's state graph
@@ -191,10 +232,14 @@
         };
       };
     in {
-      packages = lib.optionalAttrs cargoLockExists {
-        default = nixie-cli;
-        inherit nixie-cli nixie-tla;
-      };
+      packages =
+        (lib.optionalAttrs cargoLockExists {
+          default = nixie-cli;
+          inherit nixie-cli nixie-tla;
+        })
+        // (lib.optionalAttrs (wasmBindgenVersion != null) {
+          wasm-bindgen-cli = wasm-bindgen-cli.drv;
+        });
 
       apps = lib.optionalAttrs cargoLockExists {
         default = flake-utils.lib.mkApp {
@@ -252,6 +297,7 @@
           pkgs.sccache
           pkgs.just
           emrep.packages.${system}.emrep
+          wasm-bindgen-cli.drv
           pkgs.wasm-pack
           pkgs.binaryen
           pkgs.wasmtime

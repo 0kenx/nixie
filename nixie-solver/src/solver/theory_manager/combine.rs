@@ -1449,6 +1449,7 @@ impl<'a> TheoryManager<'a> {
                                     m: &nixie_core::TermManager,
                                     t: nixie_core::TermId,
                                 ) -> String {
+                                    nixie_core::stack_guard!(String::new());
                                     match m.get(t).map(|x| &x.kind) {
                                         Some(nixie_core::TermKind::Var(n)) => {
                                             m.resolve_str(*n).to_string()

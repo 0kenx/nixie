@@ -399,6 +399,7 @@ impl AlgebraicNumber {
 
     /// Raise this algebraic number to an integer power.
     pub fn pow(&self, n: i32) -> Option<AlgebraicNumber> {
+        nixie_base::stack_guard!(None);
         if n == 0 {
             return Some(Self::from_rational(BigRational::from_integer(
                 BigInt::from(1),

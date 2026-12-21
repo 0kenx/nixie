@@ -309,6 +309,7 @@ impl<'a> NlaEngine<'a> {
     /// pushed the scope holding this node's branch constraints, and is
     /// responsible for popping it.
     fn node(&mut self, depth: usize) -> NodeOutcome {
+        nixie_core::stack_guard!(NodeOutcome::Unknown);
         for _ in 0..self.config.max_rounds {
             if depth >= self.config.max_depth || self.nodes_used >= self.config.max_nodes {
                 return NodeOutcome::Unknown;

@@ -587,6 +587,7 @@ impl<'a> SetView<'a> {
     /// enough (the callers' numeric domain is `Rational64`, and a
     /// materialized list never exceeds the caps above).
     pub fn card(&mut self, set: TermId) -> Option<i64> {
+        nixie_core::stack_guard!(None);
         if let Some(elements) = self.elements(set) {
             return i64::try_from(elements.len()).ok();
         }
@@ -2382,6 +2383,7 @@ impl SetModelDriver<'_> {
                 out: &mut Vec<TermId>,
                 ctx: &SearchCtx<'_>,
             ) -> bool {
+                nixie_core::stack_guard!(false);
                 let Some(plan) = plans.first() else {
                     return true;
                 };

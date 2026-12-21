@@ -547,6 +547,7 @@ impl CombinedRewriter {
         ctx: &mut RewriteContext,
         manager: &mut TermManager,
     ) -> TermId {
+        crate::stack_guard!(term);
         // Check cache
         if let Some(cached) = self.lookup_cache(term) {
             return cached;
@@ -588,6 +589,7 @@ impl CombinedRewriter {
         ctx: &mut RewriteContext,
         manager: &mut TermManager,
     ) -> TermId {
+        crate::stack_guard!(original_term);
         match kind {
             TermKind::Not(arg) => {
                 let new_arg = self.rewrite_bottom_up(*arg, ctx, manager);

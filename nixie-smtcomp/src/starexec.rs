@@ -472,6 +472,7 @@ impl StarExecSpace {
     /// Get total benchmark count (recursive)
     #[must_use]
     pub fn total_benchmarks(&self) -> usize {
+        nixie_core::stack_guard!(0);
         self.benchmarks.len()
             + self
                 .children

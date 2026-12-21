@@ -131,6 +131,7 @@ fn kind_of(e: &nixie_tla::TypeError) -> String {
         T::Ambiguous { .. } => "ambiguous shape (tuple / sequence / function)",
         T::TupleIndex { .. } => "tuple index out of range",
         T::BudgetExhausted { .. } => "budget exhausted",
+        T::StackBudgetExhausted => "stack budget exhausted",
         T::ArenaFull { .. } => "arena full",
     }
     .to_string()

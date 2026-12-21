@@ -11,6 +11,7 @@ impl Encoder {
         cod: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         // A domain that is a conditional is two function sets under
         // the condition – `[IF empty THEN {} ELSE {1} -> {}]` is
         // `{EmptyFun}` or `{}` by `empty` (`EmptyFunctionSet.tla`) –
@@ -155,6 +156,7 @@ impl Encoder {
         body: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let base = self.set_as_arena(set, tm)?;
         let mut entries = Vec::with_capacity(base.members.len());
         for m in &base.members {
@@ -236,6 +238,7 @@ impl Encoder {
         body: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let key = (Rc::as_ptr(term), self.step);
         if let Some((domain, array)) = self.recfuns.get(&key).copied() {
             return Ok(Rc::new(Value::Fun { domain, array }));
@@ -290,6 +293,7 @@ impl Encoder {
         i: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         // `<<a, b>>[1]` is `a`, whichever shape the literal's sort
         // gave it. Taken apart structurally, the component keeps its
         // own representation – an arena set stays an arena set –
@@ -466,6 +470,7 @@ impl Encoder {
         value: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let target = self.value(fun, tm)?;
         let target = self.normalize_fun(target, tm)?;
         match &*target {
@@ -572,6 +577,7 @@ impl Encoder {
     }
 
     pub(super) fn encode_domain(&mut self, f: &KeraRef, tm: &mut TermManager) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let target = self.value(f, tm)?;
         let target = self.normalize_fun(target, tm)?;
         let yes = tm.mk_bool(true);

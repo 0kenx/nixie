@@ -377,6 +377,7 @@ impl NlaRewriter {
         reason = "the parameter is unused in this arm but is the recursion's invariant shape, kept so every arm has the same signature"
     )]
     fn term_to_polynomial(&self, term: TermId, manager: &TermManager) -> Option<NlaPolynomial> {
+        crate::stack_guard!(None);
         let t = manager.get(term)?;
 
         match &t.kind {
@@ -704,6 +705,7 @@ impl NlaRewriter {
 
     /// Analyze the sign of a term
     fn analyze_sign(&self, term: TermId, manager: &TermManager) -> Sign {
+        crate::stack_guard!(Sign::Unknown);
         let Some(t) = manager.get(term) else {
             return Sign::Unknown;
         };

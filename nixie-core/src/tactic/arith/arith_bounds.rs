@@ -250,6 +250,7 @@ impl ArithBoundsTactic {
     /// Recursively extract bounds on variables from the literal comparisons
     /// in `term_id`, recursing through top-level conjunctions.
     fn extract_from_term(&mut self, term_id: TermId, manager: &TermManager) {
+        crate::stack_guard!();
         let Some(term) = manager.get(term_id) else {
             return;
         };

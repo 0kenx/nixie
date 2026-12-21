@@ -1301,6 +1301,7 @@ impl<'a> Spacer<'a> {
     /// Recursively block a proof obligation or prove it reachable by deriving
     /// a new reach fact.
     fn block_at_depth(&mut self, pob_id: PobId, depth: usize) -> Result<BlockResult, SpacerError> {
+        nixie_core::stack_guard!(Err(SpacerError::ResourceLimit));
         if depth > BLOCK_RECURSION_LIMIT {
             return Err(SpacerError::ResourceLimit);
         }
@@ -2361,6 +2362,7 @@ impl<'a> Spacer<'a> {
         initial_core: Option<Vec<usize>>,
         ctg_depth: u32,
     ) -> Result<Vec<TermId>, SpacerError> {
+        nixie_core::stack_guard!(Err(SpacerError::ResourceLimit));
         let mut cube: Vec<TermId> = match pre_extracted {
             Some(lits) => lits.to_vec(),
             None => extract_cube(self.terms, post),
@@ -2515,6 +2517,7 @@ impl<'a> Spacer<'a> {
         level: u32,
         ctg_budget: &mut u32,
     ) -> Result<bool, SpacerError> {
+        nixie_core::stack_guard!(Err(SpacerError::ResourceLimit));
         if cube.is_empty() || level < 2 {
             return self.subcube_is_inductive_blocker(pred, cube, level);
         }
@@ -2666,6 +2669,7 @@ impl<'a> Spacer<'a> {
         ctg_cube: TermId,
         ctg_level: u32,
     ) -> Result<bool, SpacerError> {
+        nixie_core::stack_guard!(Err(SpacerError::ResourceLimit));
         if ctg_level == 0 {
             return Ok(false);
         }

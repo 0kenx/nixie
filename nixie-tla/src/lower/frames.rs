@@ -9,6 +9,7 @@ impl<'a> Lowerer<'a> {
     /// one `Expand` frame, and [`Self::lower_named`]'s open-instance path
     /// with the instance frames an unprefixed member needs.
     pub(crate) fn run_frames(&mut self, stack: Vec<Frame<'a>>, root_span: Span) -> Result<KeraRef> {
+        nixie_base::stack_guard!(Err(crate::error::LowerError::stack_budget_exhausted()));
         let mut stack = stack;
         let mut values: Vec<KeraRef> = Vec::new();
         let mut steps = 0usize;
@@ -1248,6 +1249,7 @@ impl<'a> Lowerer<'a> {
         stack: &mut Vec<Frame<'a>>,
         values: &mut Vec<KeraRef>,
     ) -> Result<()> {
+        nixie_base::stack_guard!(Err(crate::error::LowerError::stack_budget_exhausted()));
         let span = e.span;
         match &e.kind {
             ExprKind::Int { base, digits } => {
@@ -1648,6 +1650,7 @@ impl<'a> Lowerer<'a> {
         span: Span,
         stack: &mut Vec<Frame<'a>>,
     ) -> Result<()> {
+        nixie_base::stack_guard!(Err(crate::error::LowerError::stack_budget_exhausted()));
         // `A!op(args)` through an `INSTANCE` of a built-in module is
         // the built-in `op(args)`: no module to look through, so the
         // name's last part resolves as a bare one would.
@@ -1908,6 +1911,7 @@ impl<'a> Lowerer<'a> {
         span: Span,
         stack: &mut Vec<Frame<'a>>,
     ) -> Result<bool> {
+        nixie_base::stack_guard!(Err(crate::error::LowerError::stack_budget_exhausted()));
         // Apalache's folds take an *operator* as their first argument,
         // and they are intercepted here rather than resolved. Two
         // reasons, both load-bearing:

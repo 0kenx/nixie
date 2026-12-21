@@ -921,6 +921,14 @@ impl Context {
         } else {
             self.check_sat_recfun()
         };
+        // The stack budget was spent below: whatever the search answered
+        // was computed over stand-ins, so it is not a verdict.  Answer
+        // `unknown`, withhold every symbol and let `(get-info
+        // :reason-unknown)` say why (`Solver::check`).
+        if self.solver.stack_budget_exhausted() {
+            self.last_assumptions.clear();
+            return self.withhold_for_stack_budget();
+        }
 
         // Resolve nullary define-fun aliases under the fresh model so the
         // `sat` verdict's `(get-model)` lists each name at its defined

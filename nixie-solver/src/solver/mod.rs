@@ -658,6 +658,7 @@ impl Solver {
                 named_assertions: Vec::new(),
                 has_false_assertion: false,
                 encode_depth_exceeded: false,
+                stack_budget_exhausted: false,
                 last_features: None,
             },
             sets: state::SetBagState {

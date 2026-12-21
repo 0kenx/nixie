@@ -506,6 +506,7 @@ pub(crate) fn value_literal(
     encoder: &mut Encoder,
     fresh: &mut u32,
 ) -> Option<KeraRef> {
+    nixie_core::stack_guard!(None);
     let kind = tm.sorts.get(sort).map(|s| s.kind.clone())?;
     let out = match (v, &kind) {
         (Value::Bool(b), _) => Kera::Bool(*b).rc(),

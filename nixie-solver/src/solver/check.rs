@@ -4,6 +4,7 @@
 
 use super::theory_manager::{Accounting, AtomTables, Limits, Round, TheoryHandles};
 use super::*;
+use nixie_core::stack::StackBudget;
 
 /// Per-check mutable loop counters carried across CDCL(T) / refinement / MBQI
 /// rounds of [`Solver::check_core_solving`].
@@ -41,7 +42,40 @@ impl Solver {
     pub(super) const FUNCTION_COLLISION_REPAIR_ROUNDS: usize = 4;
 
     /// Check satisfiability of the asserted goal set.
+    ///
+    /// The one place a verdict leaves the solver, so the one place the
+    /// thread's stack budget is settled (`nixie_core::stack`).  A walker
+    /// below that was refused a level returned a stand-in and marked the
+    /// budget exhausted; no verdict computed over stand-ins is published:
+    /// the answer is `unknown` – `(get-info :reason-unknown)` says
+    /// `stack budget exhausted` – and it stays so until [`Self::reset`],
+    /// since a stand-in may sit in a cache no later check can tell from
+    /// the real thing.  A refusal that was left untaken on the thread
+    /// before the check counts the same: it is not known what it touched.
     pub fn check(&mut self, manager: &mut TermManager) -> SolverResult {
+        if self.asserted.stack_budget_exhausted || StackBudget::exhausted() {
+            self.asserted.stack_budget_exhausted = true;
+            let _ = StackBudget::take_exhausted();
+            return SolverResult::Unknown;
+        }
+        nixie_core::stack_guard!(SolverResult::Unknown);
+        let result = self.check_goal_set(manager);
+        if self.asserted.stack_budget_exhausted || StackBudget::take_exhausted() {
+            self.asserted.stack_budget_exhausted = true;
+            return SolverResult::Unknown;
+        }
+        result
+    }
+
+    /// Whether the stack budget was spent below [`Self::check`] and this
+    /// solver answers `unknown` until [`Self::reset`].
+    #[must_use]
+    pub fn stack_budget_exhausted(&self) -> bool {
+        self.asserted.stack_budget_exhausted
+    }
+
+    /// [`Self::check`]: the check itself, under the budget its caller keeps.
+    fn check_goal_set(&mut self, manager: &mut TermManager) -> SolverResult {
         self.user_state.closed = true;
         if manager.sorts.has_sequences()
             && let Some(result) = self.check_sequences(manager)
@@ -283,6 +317,7 @@ impl Solver {
         &mut self,
         manager: &mut TermManager,
     ) -> SolverResult {
+        nixie_core::stack_guard!(SolverResult::Unknown);
         /// Refinement rounds allowed before conceding.  Each round strictly
         /// grows `arith_defined_terms`, and the loop exits as soon as it stops
         /// growing, so this is only a guard against pathological growth.
@@ -1071,6 +1106,7 @@ impl Solver {
     }
 
     pub(crate) fn check_core(&mut self, manager: &mut TermManager) -> SolverResult {
+        nixie_core::stack_guard!(SolverResult::Unknown);
         // `check_core` has many early returns, so the flag is set here and
         // cleared by the thin wrapper below rather than at each exit.
         self.solving = true;
@@ -1893,6 +1929,7 @@ impl Solver {
     }
 
     pub(crate) fn check_core_solving(&mut self, manager: &mut TermManager) -> SolverResult {
+        nixie_core::stack_guard!(SolverResult::Unknown);
         // Relevancy (`NIXIE_SAT_RELEVANCY`) reads a partial assignment; the
         // quantifier loops – instantiation, the model check of a printed
         // model – are not written for one: a quantified goal runs as before.
@@ -2494,6 +2531,7 @@ impl Solver {
         manager: &mut TermManager,
         state: &mut CoreSolvingState,
     ) -> RoundAction {
+        nixie_core::stack_guard!(RoundAction::Done(SolverResult::Unknown));
         const MAX_MBQI_ITERATIONS: usize = 100;
 
         self.build_model(manager);
@@ -3188,6 +3226,7 @@ impl Solver {
     /// body, or when it is a conjunction of valid terms.  Every other shape –
     /// including a universal whose body is merely satisfiable – yields `false`.
     pub(crate) fn term_is_valid(&mut self, term: TermId, manager: &mut TermManager) -> bool {
+        nixie_core::stack_guard!(false);
         let simplified = self.mbqi.deep_simplify(term, manager);
         match manager.get(simplified).map(|t| t.kind.clone()) {
             Some(TermKind::True) => true,
@@ -3376,6 +3415,7 @@ impl Solver {
         manager: &mut TermManager,
         limits: &crate::resource_limits::ResourceLimits,
     ) -> core::result::Result<SolverResult, crate::resource_limits::ResourceExhausted> {
+        nixie_core::stack_guard!(Ok(SolverResult::Unknown));
         use crate::resource_limits::ResourceMonitor;
         let mut monitor = ResourceMonitor::new(limits.clone());
         if let Some(reason) = monitor.check() {

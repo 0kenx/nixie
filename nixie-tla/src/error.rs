@@ -6,6 +6,13 @@ use thiserror::Error;
 /// Why an expression could not be lowered to the kernel.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LowerErrorKind {
+    /// A recursive walker was refused a level of the thread's stack
+    /// budget (`nixie_base::stack`): the input nests too deeply for the
+    /// stack this run has.
+    #[error(
+        "the stack budget was exhausted here: the input nests too deeply for this thread's stack"
+    )]
+    StackBudgetExhausted,
     /// A construct that is real TLA+ but has no kernel form.
     ///
     /// Never silently dropped: `spec/system/tla.md` §3.1 requires a construct
@@ -67,6 +74,12 @@ pub struct LowerError {
 }
 
 impl LowerError {
+    /// A recursive walker was refused a level of the thread's stack budget
+    /// (`nixie_base::stack`): the operation stops here, at no position.
+    #[must_use]
+    pub fn stack_budget_exhausted() -> Self {
+        Self::new(LowerErrorKind::StackBudgetExhausted, Span::default())
+    }
     /// Construct a located error.
     #[must_use]
     pub fn new(kind: LowerErrorKind, span: Span) -> Self {

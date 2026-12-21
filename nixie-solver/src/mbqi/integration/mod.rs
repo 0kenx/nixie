@@ -498,6 +498,7 @@ impl MBQIIntegration {
         all_instantiations: &mut Vec<Instantiation>,
         callback: &mut dyn SolverCallback,
     ) -> bool {
+        nixie_core::stack_guard!(false);
         // A falsified or undetermined check vetoes the legacy
         // finite-exhaustion `Satisfied` (the caller reads this through
         // `satisfied_by_checker`).
@@ -923,6 +924,7 @@ impl MBQIIntegration {
         manager: &mut TermManager,
         callback: &mut dyn SolverCallback,
     ) -> MBQIResult {
+        nixie_core::stack_guard!(MBQIResult::Unknown);
         #[cfg(feature = "std")]
         {
             self.start_time = Some(Instant::now());
@@ -1730,6 +1732,7 @@ impl MBQIIntegration {
         model: &FxHashMap<TermId, TermId>,
         manager: &mut TermManager,
     ) -> MBQIResult {
+        nixie_core::stack_guard!(MBQIResult::Unknown);
         // Use a no-op callback for this convenience method
         #[derive(Debug)]
         struct NoOpCallback;

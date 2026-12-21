@@ -2091,6 +2091,7 @@ impl Solver {
     /// literals and rescheduling the surviving clause's variables. A result
     /// of length 0/1 becomes UNSAT / an eagerly-applied unit.
     fn elim_shrink_clause(&mut self, ctx: &mut Eliminator, cid: ClauseId, drop: &[Lit]) -> bool {
+        nixie_base::stack_guard!(false);
         let lits: SmallVec<[Lit; 8]> = match self.clauses.get(cid) {
             Some(c) if !c.deleted => c.lits.iter().copied().collect(),
             _ => return false,
@@ -2208,6 +2209,7 @@ impl Solver {
     /// satisfied (retired), clauses containing its complement are shortened
     /// (which may produce further units).
     fn elim_assign_unit(&mut self, ctx: &mut Eliminator, lit: Lit) {
+        nixie_base::stack_guard!();
         match ctx.lit_val(lit) {
             1 => return,
             -1 => {

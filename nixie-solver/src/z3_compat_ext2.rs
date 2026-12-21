@@ -809,6 +809,7 @@ enum ProbeKind {
 
 impl ProbeKind {
     fn evaluate(&self, goal: &Goal, tm: &TermManager) -> f64 {
+        nixie_core::stack_guard!(0.0);
         match self {
             ProbeKind::Size => SizeProbe.evaluate(goal, tm),
             ProbeKind::NodeCount => NodeCountProbe.evaluate(goal, tm),

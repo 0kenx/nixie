@@ -637,6 +637,7 @@ impl PcalParser {
 
     /// `GetStmtSeq`: statements until `end`/`else`/`elsif`/`or` (p) or `}` (c).
     fn stmt_seq(&mut self) -> Result<Vec<Stmt>> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let mut out: Vec<Stmt> = Vec::new();
         loop {
             if self.at_eof() {
@@ -668,6 +669,7 @@ impl PcalParser {
 
     /// `GetCStmt`: one statement or braced sequence, possibly labeled.
     fn c_stmt(&mut self) -> Result<Vec<Stmt>> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let lbl = self.label()?;
         if self.at_sym("{") {
             return self.c_stmt_seq(&lbl);
@@ -678,6 +680,7 @@ impl PcalParser {
     }
 
     fn c_stmt_seq(&mut self, lbl: &Label) -> Result<Vec<Stmt>> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.must_sym("{")?;
         let mut seq = self.stmt_seq()?;
         self.must_sym("}")?;
@@ -701,6 +704,7 @@ impl PcalParser {
 
     /// `GetStmt`: dispatch on the leading keyword.
     fn stmt(&mut self) -> Result<Stmt> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         if self.at_word("if") {
             return self.if_stmt();
         }
@@ -766,6 +770,7 @@ impl PcalParser {
     }
 
     fn if_stmt(&mut self) -> Result<Stmt> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.must_word("if")?;
         let test = self.paren_expr_c()?;
         let then = if self.p_syntax {
@@ -816,6 +821,7 @@ impl PcalParser {
     /// An `elsif` continuation parses as a nested `if` sharing the outer
     /// `end if`.
     fn elsif_chain(&mut self) -> Result<Stmt> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.must_word("elsif")?;
         let test = self.expr()?;
         self.must_word("then")?;
@@ -837,6 +843,7 @@ impl PcalParser {
     }
 
     fn either(&mut self) -> Result<Stmt> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.must_word("either")?;
         let mut ors = Vec::new();
         let mut has_or = false;
@@ -870,6 +877,7 @@ impl PcalParser {
 
     /// A `with` statement; nested bindings parse as nested statements.
     fn with(&mut self) -> Result<Stmt> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.must_word("with")?;
         if self.c_syntax {
             self.must_sym("(")?;
@@ -879,6 +887,7 @@ impl PcalParser {
 
     /// One `v = e` / `v \in e` binding and its body (`InnerGetWith`).
     fn with_binding(&mut self) -> Result<Stmt> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let var = self.advance();
         if var.kind != TokenKind::Ident {
             return Err(self.err("`with' variable"));
@@ -911,6 +920,7 @@ impl PcalParser {
     }
 
     fn while_stmt(&mut self) -> Result<Stmt> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.must_word("while")?;
         let test = self.paren_expr_c()?;
         let unlab_do = if self.p_syntax {
@@ -1048,6 +1058,7 @@ impl PcalParser {
     /// Expand every macro call in a statement sequence, substituting
     /// arguments for parameters (`ExpandMacroCall` and friends).
     fn expand_macros(&self, stmts: Vec<Stmt>, macros: &[Macro], at: &str) -> Result<Vec<Stmt>> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let mut out = Vec::new();
         for stmt in stmts {
             match stmt {
@@ -1095,6 +1106,7 @@ impl PcalParser {
 
     /// Walk one compound statement, expanding macro calls in its children.
     fn expand_macros_stmt(&self, stmt: Stmt, macros: &[Macro], at: &str) -> Result<Vec<Stmt>> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         match stmt {
             Stmt::Assign { .. }
             | Stmt::When { .. }
@@ -1238,6 +1250,7 @@ impl PcalParser {
 /// Substitute an argument expression for a parameter through a statement
 /// (`SubstituteInStmtSeq`).
 fn subst_stmt(stmt: Stmt, param: &str, arg: &Expr) -> Stmt {
+    nixie_base::stack_guard!(stmt);
     match stmt {
         Stmt::Assign { ass, lbl } => Stmt::Assign {
             ass: ass
@@ -1376,6 +1389,7 @@ fn subst_single_assign(a: SingleAssign, param: &str, arg: &Expr) -> SingleAssign
 }
 
 fn decompose(e: &Expr, head: &mut Option<String>, sels: &mut Vec<Selector>) {
+    nixie_base::stack_guard!();
     use crate::ast::ExprKind;
     match &e.kind {
         ExprKind::Name(q) => {

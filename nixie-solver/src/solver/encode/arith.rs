@@ -1828,6 +1828,7 @@ impl Solver {
     /// Emit the trichotomy clause for every numeric equality atom encoded
     /// since the last drain.
     pub(crate) fn drain_numeric_eq_splits(&mut self, manager: &mut TermManager) {
+        nixie_core::stack_guard!();
         if self.distinct.draining_numeric_eq_splits {
             return;
         }
@@ -2185,6 +2186,7 @@ impl Solver {
         manager: &mut TermManager,
         strict: bool,
     ) {
+        nixie_core::stack_guard!();
         let is_numeric = manager
             .get(lhs)
             .is_some_and(|t| t.sort == manager.sorts.int_sort || t.sort == manager.sorts.real_sort);

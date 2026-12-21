@@ -37,6 +37,9 @@ pub enum ResourceExhausted {
     MaxRestarts,
     /// Maximum number of theory checks was reached
     MaxTheoryChecks,
+    /// The thread's stack budget was spent (`nixie_core::stack`): a recursive
+    /// walker was refused a level, and the check it served answers `unknown`
+    StackBudget,
 }
 
 impl core::fmt::Display for ResourceExhausted {
@@ -48,6 +51,7 @@ impl core::fmt::Display for ResourceExhausted {
             ResourceExhausted::MaxDecisions => write!(f, "max decisions reached"),
             ResourceExhausted::MaxRestarts => write!(f, "max restarts reached"),
             ResourceExhausted::MaxTheoryChecks => write!(f, "max theory checks reached"),
+            ResourceExhausted::StackBudget => write!(f, "stack budget exhausted"),
         }
     }
 }

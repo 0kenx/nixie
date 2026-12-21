@@ -9,6 +9,7 @@ impl Encoder {
         term: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         match term.as_ref() {
             Kera::Opaque(name, args) if name.as_str() == "ToString" && args.len() == 1 => {
                 let Value::Scalar(t) = &*self.value(&args[0], tm)? else {
@@ -336,6 +337,7 @@ impl Encoder {
         args: &[KeraRef],
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         // A sequence has two shapes here, and the operators take
         // either – the same discipline `set_repr` follows for sets.
         // `<<"a", "b">>` is a tuple *and* a sequence, and which one it

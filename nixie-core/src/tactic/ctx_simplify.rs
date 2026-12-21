@@ -702,6 +702,7 @@ fn rewrite_ite_in_context(
     depth: usize,
     manager: &mut TermManager,
 ) -> TermId {
+    crate::stack_guard!(term_id);
     // Hard cap – safe to return original (sound: we just don't simplify deeper)
     if depth > 32 {
         return term_id;

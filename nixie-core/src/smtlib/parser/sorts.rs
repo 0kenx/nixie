@@ -81,6 +81,7 @@ impl<'a> Parser<'a> {
 
     /// Resolve a sort name to a SortId (handles built-in sorts, aliases, bitvec, uninterpreted)
     pub(super) fn parse_sort_name(&mut self, name: &str) -> Result<SortId> {
+        crate::stack_guard!(Err(crate::error::NixieError::stack_budget_exhausted()));
         match name {
             "Bool" => Ok(self.manager.sorts.bool_sort),
             "Int" => Ok(self.manager.sorts.int_sort),
@@ -433,6 +434,7 @@ impl<'a> Parser<'a> {
     /// that deeply nested sort input cannot overflow the stack; see
     /// [`MAX_SORT_PARSE_DEPTH`].
     pub(super) fn parse_sort(&mut self) -> Result<SortId> {
+        crate::stack_guard!(Err(crate::error::NixieError::stack_budget_exhausted()));
         let depth = SORT_PARSE_DEPTH.with(|d| {
             let next = d.get().saturating_add(1);
             d.set(next);
@@ -461,6 +463,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_sort_inner(&mut self) -> Result<SortId> {
+        crate::stack_guard!(Err(crate::error::NixieError::stack_budget_exhausted()));
         if let Some(token) = self.lexer.peek() {
             match &token.kind {
                 TokenKind::Symbol(s) => {

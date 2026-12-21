@@ -361,6 +361,7 @@ fn term_uses_ff(root: TermId, manager: &TermManager) -> bool {
 /// Whether a term is an FF literal: `=`, `not =`, `true`, `false` – the
 /// signature has exactly one predicate.
 fn is_ff_literal(lit: TermId, manager: &TermManager) -> bool {
+    nixie_core::stack_guard!(false);
     let Some(term) = manager.get(lit) else {
         return false;
     };

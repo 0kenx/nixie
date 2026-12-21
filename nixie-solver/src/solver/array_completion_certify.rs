@@ -290,6 +290,7 @@ impl Solver {
     /// certificate verified rather than the partial candidate.  A `false`
     /// leaves the solver exactly as it was found.
     pub(super) fn certify_sat_by_array_completion(&mut self, manager: &mut TermManager) -> bool {
+        nixie_core::stack_guard!(false);
         let original = self.outcome.model.clone();
         // Already completed in this check (at the MBQI saturation point, see
         // `check_core`): the model carries the certified interpretation.
@@ -342,6 +343,7 @@ impl Solver {
         &mut self,
         manager: &mut TermManager,
     ) -> Option<(Goal, FxHashMap<TermId, TermId>)> {
+        nixie_core::stack_guard!(None);
         if !self.quant.has_quantifiers || self.asserted.certificate_assertions.is_empty() {
             return None;
         }
@@ -405,6 +407,7 @@ impl Solver {
         logic: Option<&str>,
         queries: &mut QueryBudget,
     ) -> Option<FxHashMap<TermId, TermId>> {
+        nixie_core::stack_guard!(None);
         let pools = goal.default_pools(assignments, manager);
         if pools.iter().any(Vec::is_empty) {
             return None;
@@ -701,6 +704,7 @@ impl Goal {
         logic: Option<&str>,
         queries: &mut QueryBudget,
     ) -> bool {
+        nixie_core::stack_guard!(false);
         let substitution = self.full_substitution(completion);
         let dual_of: FxHashMap<TermId, TermId> = self
             .negations
@@ -847,6 +851,7 @@ impl Goal {
         logic: Option<&str>,
         queries: &mut QueryBudget,
     ) -> bool {
+        nixie_core::stack_guard!(false);
         if let Some(verdict) = split::universal_by_points(
             solver,
             universal,

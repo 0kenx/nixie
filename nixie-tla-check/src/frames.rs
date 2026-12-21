@@ -349,6 +349,7 @@ fn collect_assignments(
     max_candidates: usize,
     unreadable: &mut std::collections::HashSet<String>,
 ) {
+    nixie_core::stack_guard!();
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {
         match cur.as_ref() {
@@ -674,6 +675,7 @@ fn range_members(
     scope: &Scope,
     max_candidates: usize,
 ) -> Option<Vec<KeraRef>> {
+    nixie_core::stack_guard!(None);
     let mut out: Vec<KeraRef> = Vec::new();
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {
@@ -732,6 +734,7 @@ fn members_of_sets(
     scope: &Scope,
     max_candidates: usize,
 ) -> Option<Members> {
+    nixie_core::stack_guard!(None);
     let mut out = Members::default();
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {
@@ -873,6 +876,7 @@ fn elements(
     scope: &Scope,
     max_candidates: usize,
 ) -> Option<Vec<KeraRef>> {
+    nixie_core::stack_guard!(None);
     let mut out: Vec<KeraRef> = Vec::new();
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {
@@ -1206,6 +1210,7 @@ fn dom_keys(
     scope: &Scope,
     max_candidates: usize,
 ) -> Option<Vec<KeraRef>> {
+    nixie_core::stack_guard!(None);
     let mut out: Vec<KeraRef> = Vec::new();
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {

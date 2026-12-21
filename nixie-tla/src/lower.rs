@@ -392,6 +392,7 @@ fn skolemize_walk(
     counter: &std::cell::RefCell<usize>,
     syms: &Syms,
 ) -> KeraRef {
+    nixie_base::stack_guard!(KeraRef::clone(root));
     /// What a frame still owes.
     pub(crate) enum Frame<'a> {
         /// Visit a term at a polarity.
@@ -545,6 +546,7 @@ fn skolemize_infinite_existentials_cached(
     counter: &std::cell::RefCell<usize>,
     syms: &Syms,
 ) -> KeraRef {
+    nixie_base::stack_guard!(KeraRef::clone(t));
     // Cheap outer reuse: a body already rewritten at this polarity is the
     // same term. (The full driver above does its own memoism by identity.)
     if let Some(hit) = seen.get(&(Rc::as_ptr(t), Polarity::Pos)) {
@@ -2143,6 +2145,7 @@ impl<'a> Lowerer<'a> {
     ///
     /// Returns the first [`LowerError`] encountered.
     pub fn lower(&mut self, expr: &'a Expr) -> Result<KeraRef> {
+        nixie_base::stack_guard!(Err(crate::error::LowerError::stack_budget_exhausted()));
         let stack: Vec<Frame<'a>> = vec![Frame::Expand(expr)];
         self.run_frames(stack, expr.span)
     }
@@ -2829,6 +2832,7 @@ fn build_except_lets(
     .rc())
 }
 fn nest_except(fun: KeraRef, path: &[KeraRef], value: KeraRef, span: Span) -> Result<KeraRef> {
+    nixie_base::stack_guard!(Err(crate::error::LowerError::stack_budget_exhausted()));
     let Some((head, rest)) = path.split_first() else {
         return Err(LowerError::unsupported(
             "an `EXCEPT` with an empty path",

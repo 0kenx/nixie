@@ -875,6 +875,7 @@ fn reads_next(t: TermId, tm: &TermManager) -> bool {
 /// `∃x', w: A(x, w, x')`, with the next state eliminated where each
 /// disjunct of `A` defines it by equations – `None` where one does not.
 fn enabled_of(action: TermId, tm: &mut TermManager) -> Option<TermId> {
+    nixie_core::stack_guard!(None);
     let kind = tm.get(action).map(|d| d.kind.clone())?;
     match kind {
         nixie_core::TermKind::Or(parts) => {

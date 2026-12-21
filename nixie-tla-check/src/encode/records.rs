@@ -9,6 +9,7 @@ impl Encoder {
         term: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         match term.as_ref() {
             Kera::Tuple(xs)
                 if self

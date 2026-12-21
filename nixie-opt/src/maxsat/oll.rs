@@ -326,6 +326,7 @@ impl<'a> OllEngine<'a> {
 
     /// Register `weight` on selector `lit` (merging with an existing one).
     fn add_selector(&mut self, lit: Lit, weight: u128, kind: SelKind) {
+        nixie_base::stack_guard!();
         if let Some(&slot) = self.slot_of.get(&lit) {
             if self.selectors[slot].refuted {
                 // Violated in every model: the weight is paid at once, and

@@ -1589,6 +1589,7 @@ fn eval_hint_psi(
     manager: &mut TermManager,
     depth: u32,
 ) -> Option<bool> {
+    nixie_core::stack_guard!(None);
     let is_quantifier = manager
         .get(term)
         .is_some_and(|n| matches!(n.kind, TermKind::Forall { .. } | TermKind::Exists { .. }));

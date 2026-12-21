@@ -12,6 +12,10 @@ categories = ["science", "compilers"]
 autotests = false
 
 [dependencies]
+# The stack budget (`nixie_base::stack`): every recursive walker's guard.
+# Without the `std` feature, as everywhere in a `no_std` build, so that the
+# configuration stays what it is; the budget's cells are then the shared ones.
+nixie-base.workspace = true
 nixie-tla-syntax = { workspace = true }
 thiserror = { workspace = true, default-features = true }
 # The evaluator's environments and caches are hash maps keyed by short

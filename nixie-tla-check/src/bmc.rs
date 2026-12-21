@@ -5593,6 +5593,7 @@ pub fn mentions_prime(term: &KeraRef) -> bool {
 /// keeps a model value `n1` apart from a specification that genuinely writes
 /// the string `"n1"`.
 pub(crate) fn config_value_to_kera(v: &ConfigValue) -> Option<KeraRef> {
+    nixie_core::stack_guard!(None);
     use std::rc::Rc;
     Some(match v {
         ConfigValue::Int(digits) => Rc::new(Kera::Int(digits.clone())),

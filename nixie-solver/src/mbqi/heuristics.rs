@@ -554,6 +554,7 @@ impl MultiTriggerScorer {
 
     /// Compute term depth (capped at `max_depth_cap` to avoid large recursion)
     fn term_depth(&self, term: TermId, manager: &TermManager, current: usize, cap: usize) -> usize {
+        nixie_core::stack_guard!(0);
         if current >= cap {
             return current;
         }

@@ -1313,6 +1313,7 @@ impl TermManager {
     /// nonnegative), and `(a ⊎max z) \ a = z \ a` (the `a`-copies
     /// cancel out of the max).
     pub fn mk_bag_difference_subtract(&mut self, a: TermId, b: TermId) -> TermId {
+        crate::stack_guard!(a);
         if a == b {
             let sort = self.bag_result_sort(a);
             return self.intern(TermKind::BagEmpty(sort), sort);

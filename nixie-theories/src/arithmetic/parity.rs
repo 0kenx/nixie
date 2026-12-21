@@ -348,6 +348,7 @@ struct ImageEval<'a> {
 
 impl<'a> ImageEval<'a> {
     fn value(&mut self, term: TermId, phase: bool, depth: u32) -> Option<i128> {
+        nixie_core::stack_guard!(None);
         if depth > MAX_IMAGE_EVAL_DEPTH {
             return None;
         }

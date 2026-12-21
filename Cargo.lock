@@ -1860,6 +1860,7 @@ dependencies = [
  "criterion",
  "hashbrown 0.17.2",
  "libm",
+ "nixie-base",
  "nixie-time",
  "num-bigint",
  "num-integer",
@@ -1923,6 +1924,7 @@ name = "nixie-opt"
 version = "0.4.1"
 dependencies = [
  "criterion",
+ "nixie-base",
  "nixie-sat",
  "nixie-time",
  "num-bigint",
@@ -2082,6 +2084,7 @@ name = "nixie-tla"
 version = "0.4.1"
 dependencies = [
  "foldhash",
+ "nixie-base",
  "nixie-tla-syntax",
  "thiserror",
 ]
@@ -2117,6 +2120,7 @@ dependencies = [
 name = "nixie-tla-syntax"
 version = "0.4.1"
 dependencies = [
+ "nixie-base",
  "thiserror",
 ]
 

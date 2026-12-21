@@ -42,6 +42,13 @@ use thiserror::Error;
 /// Why a kernel term could not be encoded.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum EncodeError {
+    /// A recursive walker was refused a level of the thread's stack
+    /// budget (`nixie_base::stack`): the input nests too deeply for the
+    /// stack this run has.
+    #[error(
+        "the stack budget was exhausted here: the input nests too deeply for this thread's stack"
+    )]
+    StackBudgetExhausted,
     /// A construct with no encoding yet.
     #[error("{0} has no encoding yet")]
     Unsupported(String),
@@ -621,6 +628,7 @@ impl Encoder {
     /// A set has no sort – it is a candidate list – so anything that needs a
     /// `TermId` must go through here and gets a named refusal otherwise.
     fn go(&mut self, term: &KeraRef, tm: &mut TermManager) -> Result<TermId> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let v = self.value(term, tm)?;
         // An arena set at a node whose inferred sort is known reifies to the
         // native set it also is: the union of its guarded singletons, at
@@ -647,6 +655,7 @@ impl Encoder {
         sort: SortId,
         tm: &mut TermManager,
     ) -> Result<TermId> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let value = self.value(term, tm)?;
         match &*value {
             Value::Set(_) => self.reify_at(&value, sort, tm),
@@ -667,6 +676,7 @@ impl Encoder {
     /// function is a domain and a graph, so handing back the graph alone would
     /// drop the half that makes equality right.
     fn reify(&mut self, v: &Rc<Value>, tm: &mut TermManager) -> Result<TermId> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         match &**v {
             Value::Scalar(t) => Ok(*t),
             // A set with members that all carry one sort is the native set
@@ -852,6 +862,7 @@ impl Encoder {
     /// is built at the element sort it gives. Where the value and the sort
     /// disagree in shape, that is a shape clash, never a coercion.
     fn reify_at(&mut self, v: &Rc<Value>, sort: SortId, tm: &mut TermManager) -> Result<TermId> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let built = match &**v {
             Value::Set(cell) => match tm.sorts.get(sort).map(|s| s.kind.clone()) {
                 Some(nixie_core::SortKind::Set(e)) => self.native_set_of(&cell.members, e, tm)?,
@@ -910,6 +921,7 @@ impl Encoder {
         fields: &[(String, Rc<Value>)],
         tm: &mut TermManager,
     ) -> Result<TermId> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let mut args = Vec::with_capacity(fields.len());
         let mut sorts = Vec::with_capacity(fields.len());
         for (name, v) in fields {
@@ -982,6 +994,7 @@ impl Encoder {
     /// mode declines `\E x \in {1, 2, 3} : P` – a perfectly ordinary shape –
     /// purely because the theory has no comprehension.
     fn set_as_arena(&mut self, term: &KeraRef, tm: &mut TermManager) -> Result<SetCell> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let saved = std::mem::replace(&mut self.set_encoding, SetEncoding::Arena);
         let out = self.set(term, tm);
         self.set_encoding = saved;
@@ -998,6 +1011,7 @@ impl Encoder {
     /// rather than on the mode is what makes that true; dispatching on the
     /// mode made native mode decline a perfectly ordinary membership test.
     fn set_repr(&mut self, term: &KeraRef, tm: &mut TermManager) -> Result<SetRepr> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         match &*self.value(term, tm)? {
             Value::Set(cell) => Ok(SetRepr::Arena(cell.clone())),
             Value::Scalar(t) if self.element_sort_of(*t, tm).is_ok() => Ok(SetRepr::Native(*t)),
@@ -1018,6 +1032,7 @@ impl Encoder {
         b: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<(SetRepr, SetRepr)> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let (x, y) = (self.set_repr(a, tm)?, self.set_repr(b, tm)?);
         Ok(match (x, y) {
             (SetRepr::Arena(p), SetRepr::Native(q)) => {
@@ -1036,6 +1051,7 @@ impl Encoder {
 
     /// Encode a term and require it to be a set.
     fn set(&mut self, term: &KeraRef, tm: &mut TermManager) -> Result<SetCell> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         match &*self.value(term, tm)? {
             Value::Set(s) => Ok(s.clone()),
             // A set-sorted term where a candidate list is wanted. That is not
@@ -1083,6 +1099,7 @@ impl Encoder {
     /// \cup DOMAIN g`, and a union whose left side is a domain term is
     /// read back through [`Self::candidates_of`], whose leaves are these.
     fn framed_candidates(&mut self, t: TermId, tm: &mut TermManager) -> Option<Vec<Member>> {
+        nixie_core::stack_guard!(None);
         if let Some(members) = self.known_domains.get(&t) {
             return Some(members.clone());
         }
@@ -1156,6 +1173,7 @@ impl Encoder {
         target: Option<SortId>,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         if let (Kera::Variant { tag, value }, Some(target)) = (e.as_ref(), target) {
             let Some(payload_sort) = crate::sorts::variant_ctor_payload(target, tag, tm) else {
                 return Err(EncodeError::Unsupported(format!(
@@ -1195,6 +1213,7 @@ impl Encoder {
         var_term: TermId,
         tm: &mut TermManager,
     ) -> Option<Vec<Member>> {
+        nixie_core::stack_guard!(None);
         if !self.framing.insert(name.to_string()) {
             return None;
         }
@@ -1403,6 +1422,7 @@ impl Encoder {
         dom_term: TermId,
         tm: &mut TermManager,
     ) -> Option<Vec<Member>> {
+        nixie_core::stack_guard!(None);
         if !self.framing.insert(format!("{name}$dom")) {
             return None;
         }
@@ -1484,6 +1504,7 @@ impl Encoder {
         depth: usize,
         tm: &mut TermManager,
     ) -> Option<Vec<Member>> {
+        nixie_core::stack_guard!(None);
         use nixie_core::TermKind;
         // The term was built by this encoder, so it is as deep as the
         // specification is; bounded anyway, and a refusal beyond the bound.
@@ -1544,6 +1565,7 @@ impl Encoder {
         set: TermId,
         tm: &mut TermManager,
     ) -> Option<Vec<Member>> {
+        nixie_core::stack_guard!(None);
         let nixie_core::TermKind::SetInter(_, f) = tm.get(set)?.kind.clone() else {
             return None;
         };
@@ -1557,6 +1579,7 @@ impl Encoder {
     /// Whether `s` is `DOMAIN f` for a sequence-typed `f`, by the type
     /// inference gave the node.
     fn sequence_domain(&mut self, s: &KeraRef, tm: &mut TermManager) -> Result<bool> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         match s.as_ref() {
             Kera::Domain(f) => {
                 let v = self.value(f, tm)?;
@@ -1579,6 +1602,7 @@ impl Encoder {
     /// A domain that is neither a range, a sequence's nor a native set: no
     /// sort to quantify over, so the binder declines as before.
     fn symbolic_element_sort(&mut self, set: &KeraRef, tm: &mut TermManager) -> Result<SortId> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         match set.as_ref() {
             Kera::Range(..) => Ok(tm.sorts.int_sort),
             Kera::Domain(_) if self.sequence_domain(set, tm)? => Ok(tm.sorts.int_sort),
@@ -1623,6 +1647,7 @@ impl Encoder {
         set: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<TermId> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         match set.as_ref() {
             Kera::Filter {
                 var: binder,
@@ -1728,6 +1753,7 @@ impl Encoder {
         why: &str,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let elem_sort = self
             .symbolic_element_sort(set, tm)
             .map_err(|_| EncodeError::NotEnumerable(why.to_string()))?;
@@ -1809,6 +1835,7 @@ impl Encoder {
     }
 
     fn value(&mut self, term: &KeraRef, tm: &mut TermManager) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         self.depth += 1;
         if self.depth > self.max_depth {
             self.depth -= 1;
@@ -1857,6 +1884,7 @@ impl Encoder {
         body: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let saved = self.bound.insert(var.clone(), value);
         let out = self.value(body, tm);
         match saved {
@@ -1881,6 +1909,7 @@ impl Encoder {
         body: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let saved_first = self.bound.insert(first.clone(), fv);
         let saved_second = self.bound.insert(second.clone(), sv);
         let out = self.value(body, tm);
@@ -1902,6 +1931,7 @@ impl Encoder {
     /// whichever shape the literal encoded to – and refused otherwise, since a
     /// symbolic sequence has no statically known number of elements to append.
     fn seq_items(&mut self, term: &KeraRef, tm: &mut TermManager) -> Result<Vec<Rc<Value>>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         if let Kera::Tuple(xs) = term.as_ref() {
             let mut out = Vec::with_capacity(xs.len());
             for x in xs {
@@ -1984,6 +2014,7 @@ impl Encoder {
         set: TermId,
         tm: &mut TermManager,
     ) -> Result<Option<TermId>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let e_sort = self.sort_of(e, tm)?;
         let Ok(elem) = self.element_sort_of(set, tm) else {
             return Ok(None);
@@ -2238,6 +2269,7 @@ impl Encoder {
         read: TermId,
         tm: &mut TermManager,
     ) -> Option<SetCell> {
+        nixie_core::stack_guard!(None);
         let universe = self.frames.range_universe.get(name)?.clone();
         let elem = match self.element_sort_of(read, tm) {
             Ok(e) => e,
@@ -2333,6 +2365,7 @@ impl Encoder {
         element: SortId,
         tm: &mut TermManager,
     ) -> Result<TermId> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let set_sort = tm.sorts.set(element);
         let empty = tm.mk_set_empty_at(set_sort);
         // The members in one canonical order, by their terms: a set spelled
@@ -2483,6 +2516,7 @@ impl Encoder {
     /// term, an arena candidate list – and reproducing the choice at a second
     /// site is how the two drift apart.
     fn membership(&mut self, v: Rc<Value>, set: &KeraRef, tm: &mut TermManager) -> Result<TermId> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let name = Name::from(format!("@img{}", self.fresh));
         self.fresh = self.fresh.wrapping_add(1);
         let node: KeraRef = Rc::new(Kera::In(Rc::new(Kera::Var(name.clone())), Rc::clone(set)));
@@ -2502,6 +2536,7 @@ impl Encoder {
 
     #[allow(clippy::too_many_lines)]
     fn go_inner(&mut self, term: &KeraRef, tm: &mut TermManager) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         match term.as_ref() {
             Kera::Bool(b) => scalar(tm.mk_bool(*b)),
             Kera::Int(digits) => {
@@ -3200,6 +3235,7 @@ fn at_most_one_element(t: &KeraRef) -> bool {
 
 /// The integer a term denotes, if it is a literal (possibly negated).
 fn literal_int(term: &KeraRef) -> Option<num_bigint::BigInt> {
+    nixie_core::stack_guard!(None);
     match term.as_ref() {
         Kera::Int(d) => d.parse().ok(),
         Kera::Neg(a) => literal_int(a).map(|v| -v),

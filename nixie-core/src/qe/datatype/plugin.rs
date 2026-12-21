@@ -156,6 +156,7 @@ impl DatatypeQePlugin {
         tm: &mut TermManager,
         depth: usize,
     ) -> Option<TermId> {
+        crate::stack_guard!(None);
         self.stats.case_splits += 1;
 
         let mut disjuncts = Vec::with_capacity(datatype.constructors.len());

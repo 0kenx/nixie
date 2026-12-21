@@ -270,6 +270,7 @@ impl Gen {
         next: &mut Assignment,
         emit: &mut Emit<'_>,
     ) -> Result<bool, Stuck> {
+        nixie_core::stack_guard!(Err(Stuck("stack budget exhausted".to_string())));
         self.nesting += 1;
         if self.nesting > MAX_NESTING {
             return Err(Stuck(format!(
@@ -289,6 +290,7 @@ impl Gen {
         next: &mut Assignment,
         emit: &mut Emit<'_>,
     ) -> Result<bool, Stuck> {
+        nixie_core::stack_guard!(Err(Stuck("stack budget exhausted".to_string())));
         // Conjuncts that only shape the work (`/\`, `TRUE`) are consumed in
         // a loop; the first that branches or assigns recurses.
         loop {
@@ -692,6 +694,7 @@ impl Gen {
         next: &mut Assignment,
         emit: &mut Emit<'_>,
     ) -> Result<Option<bool>, Stuck> {
+        nixie_core::stack_guard!(Err(Stuck("stack budget exhausted".to_string())));
         let targets = self.targets(mode, pattern, env, next);
         let Some(targets) = targets else {
             return Ok(None);
@@ -783,6 +786,7 @@ impl Gen {
         env: &mut nixie_tla::Env,
         next: &mut Assignment,
     ) -> Result<bool, Stuck> {
+        nixie_core::stack_guard!(Err(Stuck("stack budget exhausted".to_string())));
         match t.as_ref() {
             Kera::Var(n) => {
                 let have = match mode {

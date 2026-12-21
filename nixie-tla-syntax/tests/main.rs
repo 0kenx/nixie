@@ -30,6 +30,8 @@ mod modules;
 mod parse;
 #[path = "pcal.rs"]
 mod pcal;
+#[path = "stack_budget.rs"]
+mod stack_budget;
 
 /// A `tests/*.rs` file that is neither a module here nor a `[[test]]` target
 /// in Cargo.toml would silently never compile or run (`autotests = false`).

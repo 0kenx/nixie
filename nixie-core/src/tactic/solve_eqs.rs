@@ -903,6 +903,7 @@ impl<'a> FourierMotzkinTactic<'a> {
         scale: &Coefficient,
         constraint: &mut LinearConstraint,
     ) -> Option<()> {
+        crate::stack_guard!(None);
         let term = self.manager.get(term_id)?;
 
         match &term.kind {

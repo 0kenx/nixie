@@ -205,6 +205,9 @@ impl<'a> ChcCompParser<'a> {
         vars: Vec<(String, SortId)>,
         bound: &FxHashSet<String>,
     ) -> Result<(), ChcCompError> {
+        nixie_core::stack_guard!(Err(ChcCompError::Unsupported(
+            "stack budget exhausted".to_string()
+        )));
         let Some(body_term) = self.terms.get(body).cloned() else {
             return Err(ChcCompError::InvalidFormat(
                 "Invalid body in Horn clause".to_string(),
@@ -332,6 +335,9 @@ impl<'a> ChcCompParser<'a> {
         vars: Vec<(String, SortId)>,
         bound: &FxHashSet<String>,
     ) -> Result<(), ChcCompError> {
+        nixie_core::stack_guard!(Err(ChcCompError::Unsupported(
+            "stack budget exhausted".to_string()
+        )));
         // Flatten curried implications: `A => (B => H)` == `(A ∧ B) => H`.
         while let Some(TermKind::Implies(inner_lhs, inner_rhs)) =
             self.terms.get(head_term).map(|t| t.kind.clone())

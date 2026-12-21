@@ -68,6 +68,7 @@ fn match_pattern_rec(
     manager: &TermManager,
     subst: &mut Substitution,
 ) -> bool {
+    crate::stack_guard!(false);
     match pattern {
         Pattern::Wildcard(var) => {
             // Check if this variable is already bound

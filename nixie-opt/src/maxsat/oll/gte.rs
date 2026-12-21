@@ -58,6 +58,7 @@ fn node(
     next_var: &mut u32,
     clauses: &mut Vec<SmallVec<[Lit; 3]>>,
 ) -> Option<Vec<(u128, Lit)>> {
+    nixie_base::stack_guard!(None);
     if let [(lit, w)] = inputs {
         return Some(vec![((*w).min(cap), *lit)]);
     }
