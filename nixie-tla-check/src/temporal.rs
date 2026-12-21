@@ -368,6 +368,7 @@ impl Tableau {
     /// State predicates are read directly; every other node gets a variable
     /// (Apalache's `createPropositionalOperNodeExs`).
     fn build(&mut self, t: &Temporal) -> KeraRef {
+        nixie_core::stack_guard!(Kera::Bool(false).rc());
         match t {
             Temporal::Node(k) => Rc::clone(k),
             Temporal::Always(inner) | Temporal::Eventually(inner) => {

@@ -24,6 +24,7 @@ impl<'a> Lowerer<'a> {
     /// letting them resolve directly would silently use the *unsubstituted*
     /// body – reading the wrong module's variables.
     pub fn index_module(&mut self, module: &'a Module) {
+        nixie_base::stack_guard!();
         self.modules.insert(module.name.name.clone(), module);
         // Nested modules are registered in their own right, and FIRST:
         // `I == INSTANCE inner` names one, and an `INSTANCE` unit in this
@@ -221,6 +222,7 @@ impl<'a> Lowerer<'a> {
     /// Note every `RECURSIVE`-declared name and every self-referential
     /// definition, so the inline limit can name recursion as the cause.
     pub(crate) fn collect_recursive(&mut self, module: &'a Module) {
+        nixie_base::stack_guard!();
         for unit in &module.units {
             if let UnitKind::Recursive(decls) = &unit.kind {
                 for d in decls {

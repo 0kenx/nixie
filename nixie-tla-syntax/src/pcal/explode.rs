@@ -36,6 +36,7 @@ pub fn explode(body: &[LabeledStmt], omit_pc: bool) -> Vec<LabeledStmt> {
 
 /// `ExplodeLabeledStmt`.
 fn explode_labeled(ls: &LabeledStmt, next: &str, omit_pc: bool) -> Vec<LabeledStmt> {
+    nixie_base::stack_guard!(Vec::new());
     if let Some(FlatStmt::While { .. }) = ls.stmts.first() {
         return explode_while(ls, next, omit_pc);
     }
@@ -54,6 +55,7 @@ fn explode_labeled(ls: &LabeledStmt, next: &str, omit_pc: bool) -> Vec<LabeledSt
 
 /// `ExplodeWhile`.
 fn explode_while(ls: &LabeledStmt, next: &str, omit_pc: bool) -> Vec<LabeledStmt> {
+    nixie_base::stack_guard!(Vec::new());
     let FlatStmt::While {
         test,
         unlab_do,
@@ -110,6 +112,7 @@ struct Exploded {
 
 /// `CopyAndExplodeLastStmt` + the goto-appending wrapper.
 fn with_goto(stmts: &[FlatStmt], next: &str, omit_pc: bool) -> (Vec<FlatStmt>, Vec<LabeledStmt>) {
+    nixie_base::stack_guard!((Vec::new(), Vec::new()));
     let mut e = copy_and_explode_last(stmts, next, omit_pc);
     if e.needs_goto {
         e.stays.push(pc_update(next));
@@ -118,6 +121,11 @@ fn with_goto(stmts: &[FlatStmt], next: &str, omit_pc: bool) -> (Vec<FlatStmt>, V
 }
 
 fn copy_and_explode_last(stmts: &[FlatStmt], next: &str, omit_pc: bool) -> Exploded {
+    nixie_base::stack_guard!(Exploded {
+        stays: Vec::new(),
+        lifted: Vec::new(),
+        needs_goto: false
+    });
     if stmts.is_empty() {
         return Exploded {
             stays: Vec::new(),
@@ -276,6 +284,7 @@ fn copy_and_explode_last(stmts: &[FlatStmt], next: &str, omit_pc: bool) -> Explo
 
 /// `ExplodeLabeledStmtSeq`.
 fn explode_seq(seq: &[LabeledStmt], next: &str, omit_pc: bool) -> Vec<LabeledStmt> {
+    nixie_base::stack_guard!(Vec::new());
     let mut out = Vec::new();
     for (i, ls) in seq.iter().enumerate() {
         let n = seq

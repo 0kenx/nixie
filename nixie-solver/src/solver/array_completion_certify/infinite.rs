@@ -51,6 +51,7 @@ impl Solver {
         logic: Option<&str>,
         queries: &mut super::QueryBudget,
     ) -> Option<FxHashMap<TermId, TermId>> {
+        nixie_core::stack_guard!(None);
         if !goal
             .arrays
             .iter()

@@ -81,6 +81,7 @@ impl Solver {
         logic: Option<&str>,
         queries: &mut super::QueryBudget,
     ) -> Option<FxHashMap<TermId, TermId>> {
+        nixie_core::stack_guard!(None);
         let mut array_pins: Vec<Vec<TermId>> = Vec::with_capacity(goal.arrays.len());
         for &array in &goal.arrays {
             let index = index_sort(array, manager)?;

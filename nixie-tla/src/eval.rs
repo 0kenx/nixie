@@ -60,6 +60,13 @@ pub const DEFAULT_MAX_SET: usize = 4096;
 /// Why a term could not be evaluated.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum EvalErrorKind {
+    /// A recursive walker was refused a level of the thread's stack
+    /// budget (`nixie_base::stack`): the input nests too deeply for the
+    /// stack this run has.
+    #[error(
+        "the stack budget was exhausted here: the input nests too deeply for this thread's stack"
+    )]
+    StackBudgetExhausted,
     /// A free name: the term is not ground.
     #[error("`{0}` is free, so the term is not ground")]
     FreeName(String),
@@ -503,6 +510,7 @@ impl Evaluator {
     /// The value of a `LET` binding not yet in the environment: evaluated
     /// as it is written – primed or not – and kept there when it may be.
     fn force_let(&mut self, n: &Name, env: &mut Env) -> Result<Option<Value>> {
+        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         let Some(entry) = self.lets.get(n).cloned() else {
             return Ok(None);
         };
@@ -529,6 +537,7 @@ impl Evaluator {
         table: &crate::memo::MemoTable,
         env: &mut Env,
     ) -> Result<Value> {
+        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         use crate::memo::Ident;
         if self.primed {
             return self.go(body, env);
@@ -684,6 +693,7 @@ impl Evaluator {
     }
 
     fn go(&mut self, term: &KeraRef, env: &mut Env) -> Result<Value> {
+        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         self.depth += 1;
         if self.depth > self.max_depth {
             self.depth -= 1;
@@ -697,6 +707,7 @@ impl Evaluator {
     }
 
     fn go_inner(&mut self, term: &KeraRef, env: &mut Env) -> Result<Value> {
+        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         match term.as_ref() {
             Kera::Bool(b) => Ok(Value::Bool(*b)),
             Kera::Str(s) => Ok(Value::Str(s.clone())),
@@ -1618,6 +1629,7 @@ impl Evaluator {
     /// `v[a]…[k]` rooted at a variable term, by reference: `None` when the
     /// chain is not rooted at one.
     fn path(&mut self, term: &KeraRef, env: &mut Env) -> Result<Option<Value>> {
+        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         let mut indices: Vec<&KeraRef> = Vec::new();
         let mut head = term;
         while let Kera::FunApp(f, a) = head.as_ref() {
@@ -1676,6 +1688,7 @@ impl Evaluator {
     }
 
     fn boolean(&mut self, t: &KeraRef, env: &mut Env) -> Result<bool> {
+        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         match self.go(t, env)? {
             Value::Bool(b) => Ok(b),
             other => Err(EvalErrorKind::Type {
@@ -1686,6 +1699,7 @@ impl Evaluator {
     }
 
     fn integer(&mut self, t: &KeraRef, env: &mut Env) -> Result<i128> {
+        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         match self.go(t, env)? {
             Value::Int(i) => Ok(i),
             other => Err(EvalErrorKind::Type {
@@ -1700,6 +1714,7 @@ impl Evaluator {
         t: &KeraRef,
         env: &mut Env,
     ) -> Result<std::sync::Arc<crate::value::Members>> {
+        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
         match self.go(t, env)? {
             Value::Set(s) => Ok(s),
             other => Err(EvalErrorKind::Type {
@@ -2317,6 +2332,7 @@ fn update(base: Value, at: Value, to: Value) -> Result<Value> {
 /// This exists so a structural rewrite – `f \in [S -> T]`'s pointwise half –
 /// can test a *value* it already holds rather than re-wrapping it in a term.
 fn value_in_set(this: &mut Evaluator, v: Value, set: &KeraRef, env: &mut Env) -> Result<bool> {
+    nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
     if let Some(which) = standard_infinite_set(set) {
         return Ok(match (which, &v) {
             ("Nat", Value::Int(i)) => *i >= 0,

@@ -628,6 +628,7 @@ impl Parser<'_> {
     /// SMT-LIB rendering of a sort for sort-mismatch diagnostics
     /// (`(_ BitVec 8)`, `Bool`, `Int`, `(Array D R)`, …).
     fn sort_display(&self, sort: Option<crate::sort::SortId>) -> String {
+        crate::stack_guard!("unknown".to_string());
         let Some(id) = sort else {
             return "unknown".to_string();
         };

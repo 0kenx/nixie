@@ -250,6 +250,7 @@ contract, certified mode's gate and optimization over SMT formulas.
 | encode depth | `set_encode_depth_limit` | – | `unknown` |
 | transcendental branches, propagations | `SolverConfig` | `:trans-max-branches`, `:trans-max-propagations` | `unknown` |
 | interruption | `set_interrupt` on the SAT core | – | `unknown` |
+| stack | `nixie_base::stack::StackBudget`; the one who creates a thread sets it, the CLI from `NIXIE_STACK_MB` (an eighth less) | – | `unknown` (`stack budget exhausted`), and the solver stays there until `reset`: a stand-in may sit in a cache |
 
 A limit of `0` means no limit. Every exhaustion is reported through
 `(get-info :reason-unknown)`.

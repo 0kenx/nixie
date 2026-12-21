@@ -316,6 +316,8 @@ mod shrink_tautology_regression;
 mod skolem_set_membership;
 #[path = "solver_final_regression.rs"]
 mod solver_final_regression;
+#[path = "stack_budget.rs"]
+mod stack_budget;
 #[path = "state_hygiene_audit.rs"]
 mod state_hygiene_audit;
 #[path = "store_chain_order_cycles.rs"]

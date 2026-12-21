@@ -840,6 +840,7 @@ impl<'s> Walk<'s, '_> {
     /// definition was written, up to [`MAX_GUARD_DEFINITIONS`] of them – a
     /// cycle is no formula.
     fn fold_at(&self, module: &'s Module, e: &'s Expr, depth: usize) -> Option<bool> {
+        nixie_base::stack_guard!(None);
         match &e.kind {
             ExprKind::Paren(inner) => self.fold_at(module, inner, depth),
             ExprKind::Name(q) if !q.is_qualified() => {
@@ -1096,6 +1097,7 @@ fn fairness_only<'s>(
 
 /// The single unqualified identifier an expression is, if it is one.
 fn bare_name(e: &Expr) -> Option<&str> {
+    nixie_base::stack_guard!(None);
     match &e.kind {
         ExprKind::Name(q) if !q.is_qualified() => q.base().map(|i| i.name.as_str()),
         ExprKind::Paren(inner) => bare_name(inner),
@@ -1111,6 +1113,7 @@ fn bare_name(e: &Expr) -> Option<&str> {
 /// look; this is what a reader recognises at a glance.
 #[must_use]
 pub fn brief(e: &Expr) -> String {
+    nixie_base::stack_guard!(String::new());
     let names = |q: &crate::ast::QualName| {
         q.path
             .iter()
@@ -1213,6 +1216,7 @@ pub fn brief(e: &Expr) -> String {
 /// infix expression or a junction: over-parenthesizing costs a reader a
 /// pair of brackets, under-parenthesizing changes the formula.
 fn operand(e: &Expr) -> String {
+    nixie_base::stack_guard!(String::new());
     match &e.kind {
         ExprKind::Infix { .. } | ExprKind::Junction { .. } => format!("({})", brief(e)),
         _ => brief(e),
@@ -1226,6 +1230,7 @@ fn operand(e: &Expr) -> String {
 /// one does, with the single exception TLA+ makes: the same operator chained
 /// on its associative side (`a + b + c`, parsed left to right).
 fn operand_in(e: &Expr, outer: &crate::op::OpInfo, left: bool) -> String {
+    nixie_base::stack_guard!(String::new());
     match &e.kind {
         ExprKind::Infix { op, .. } => match crate::op::infix_info(op) {
             Some(inner) if inner.lo > outer.lo => brief(e),

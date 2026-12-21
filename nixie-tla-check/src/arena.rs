@@ -162,6 +162,7 @@ impl SetCell {
 /// than papered over with `FALSE` – a silent `FALSE` here would make a genuine
 /// equality unsatisfiable and could hide a counterexample.
 pub fn eq_values(a: &Value, b: &Value, tm: &mut TermManager) -> Option<TermId> {
+    nixie_core::stack_guard!(None);
     match (a, b) {
         (Value::Scalar(x), Value::Scalar(y)) => Some(tm.mk_eq(*x, *y)),
         (Value::Set(s), Value::Set(t)) => {
@@ -351,6 +352,7 @@ pub fn eq_values(a: &Value, b: &Value, tm: &mut TermManager) -> Option<TermId> {
 ///
 /// `None` if a member's shape does not match, as [`eq_values`].
 pub fn subset_of(s: &SetCell, t: &SetCell, tm: &mut TermManager) -> Option<TermId> {
+    nixie_core::stack_guard!(None);
     let mut conj = Vec::with_capacity(s.members.len());
     for m in &s.members {
         let inside = member_of(&m.value, t, tm)?;
@@ -368,6 +370,7 @@ pub fn subset_of(s: &SetCell, t: &SetCell, tm: &mut TermManager) -> Option<TermI
 ///
 /// `None` if a member's shape does not match `v`.
 pub fn member_of(v: &Value, set: &SetCell, tm: &mut TermManager) -> Option<TermId> {
+    nixie_core::stack_guard!(None);
     let mut disj = Vec::with_capacity(set.members.len());
     for m in &set.members {
         let same = eq_values(v, &m.value, tm)?;
@@ -395,6 +398,7 @@ pub fn member_of(v: &Value, set: &SetCell, tm: &mut TermManager) -> Option<TermI
 /// inferencer should have caught, and it is reported rather than resolved:
 /// picking one side would answer a question nobody asked.
 pub fn ite_values(cond: TermId, a: &Value, b: &Value, tm: &mut TermManager) -> Option<Value> {
+    nixie_core::stack_guard!(None);
     match (a, b) {
         (Value::Scalar(x), Value::Scalar(y)) => Some(Value::Scalar(tm.mk_ite(cond, *x, *y))),
         (

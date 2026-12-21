@@ -48,6 +48,7 @@ impl<'a> Lowerer<'a> {
         levels: &nixie_tla_syntax::LevelReport,
         span: nixie_tla_syntax::Span,
     ) -> Result<Temporal> {
+        nixie_base::stack_guard!(Err(crate::error::LowerError::stack_budget_exhausted()));
         use nixie_tla_syntax::ExprKind;
         let refuse = |what: &str, why: &str| Err(LowerError::unsupported(what, why, span));
         // The skeleton's recursion is the formula's own depth; a deep
@@ -431,6 +432,7 @@ impl<'a> Lowerer<'a> {
         levels: &nixie_tla_syntax::LevelReport,
         span: nixie_tla_syntax::Span,
     ) -> Result<Temporal> {
+        nixie_base::stack_guard!(Err(crate::error::LowerError::stack_budget_exhausted()));
         use nixie_tla_syntax::ast::{Pattern, QuantKind};
         // One name per bound variable, with its members.
         let mut names: Vec<(String, Vec<KeraRef>)> = Vec::new();

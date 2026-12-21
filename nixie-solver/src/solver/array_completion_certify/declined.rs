@@ -313,6 +313,7 @@ impl Goal {
         logic: Option<&str>,
         queries: &mut super::QueryBudget,
     ) -> bool {
+        nixie_core::stack_guard!(false);
         // The points of the arrays this `exists` reads come first: a
         // candidate's Skolem witness sits at one of them.
         let mentioned: FxHashSet<TermId> = manager

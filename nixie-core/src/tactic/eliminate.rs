@@ -39,6 +39,7 @@ impl<'a> EliminateUnconstrainedTactic<'a> {
 
     /// Check if a variable appears in an eliminable context
     fn is_eliminable(&self, var: TermId, assertion: TermId) -> bool {
+        crate::stack_guard!(false);
         if let Some(term) = self.manager.get(assertion) {
             match &term.kind {
                 TermKind::Eq(lhs, rhs) => {

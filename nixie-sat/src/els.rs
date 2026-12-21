@@ -67,13 +67,22 @@ impl UnionFind {
     }
 
     /// Find the representative of a literal's equivalence class
+    ///
+    /// Two passes over the parent chain in place of a recursion – up to the
+    /// root, then back down compressing – so that a long chain costs no
+    /// stack (`nixie_base::stack`, spec/system/verification.md §2.8).
     fn find(&mut self, lit: Lit) -> Lit {
-        let idx = lit.code() as usize;
-        if self.parent[idx] != lit {
-            // Path compression
-            self.parent[idx] = self.find(self.parent[idx]);
+        let mut root = lit;
+        while self.parent[root.code() as usize] != root {
+            root = self.parent[root.code() as usize];
         }
-        self.parent[idx]
+        let mut node = lit;
+        while node != root {
+            let next = self.parent[node.code() as usize];
+            self.parent[node.code() as usize] = root;
+            node = next;
+        }
+        root
     }
 
     /// Union two equivalence classes

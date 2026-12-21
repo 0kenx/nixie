@@ -106,6 +106,7 @@ impl<'a> AggressiveSimplifier<'a> {
     }
 
     fn simplify_cached(&mut self, term: TermId) -> TermId {
+        crate::stack_guard!(term);
         if let Some(cached) = self.memo_cache.get_cloned(&term) {
             return cached;
         }
@@ -249,6 +250,7 @@ impl<'a> AggressiveSimplifier<'a> {
     }
 
     fn simplify_all(&mut self, args: SmallVec<[TermId; 4]>) -> SmallVec<[TermId; 4]> {
+        crate::stack_guard!(args);
         args.into_iter()
             .map(|arg| self.simplify_cached(arg))
             .collect()

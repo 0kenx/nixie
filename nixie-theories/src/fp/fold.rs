@@ -401,6 +401,7 @@ pub(crate) fn engine_rm(rm: RoundingMode) -> FpRoundingMode {
 /// re-derives its operand ids from the term kind and reads their values
 /// back from the memo, so no values travel through the stack.
 pub fn eval_rational(root: TermId, manager: &TermManager) -> Option<BigRational> {
+    nixie_core::stack_guard!(None);
     enum Step {
         Open(TermId),
         Combine(TermId),

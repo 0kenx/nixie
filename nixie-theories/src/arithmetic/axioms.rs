@@ -286,6 +286,7 @@ pub fn int_constant(term: TermId, manager: &TermManager) -> Option<i64> {
 }
 
 fn int_constant_at(term: TermId, manager: &TermManager, depth: u32) -> Option<i64> {
+    nixie_core::stack_guard!(None);
     if depth >= MAX_CONST_EVAL_DEPTH {
         return None;
     }

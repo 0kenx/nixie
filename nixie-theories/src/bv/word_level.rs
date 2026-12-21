@@ -981,6 +981,7 @@ impl UnionFind {
     }
 
     fn find(&self, x: TermId) -> TermId {
+        nixie_core::stack_guard!(x);
         match self.parent.get(&x) {
             None => x,
             Some(&p) if p == x => x,

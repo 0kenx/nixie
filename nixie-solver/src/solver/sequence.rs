@@ -332,6 +332,7 @@ impl Reduction {
 
 impl Solver {
     pub(super) fn check_sequences(&mut self, tm: &mut TermManager) -> Option<SolverResult> {
+        nixie_core::stack_guard!(None);
         if !contains(&self.asserted.certificate_assertions, tm) {
             return None;
         }

@@ -659,6 +659,7 @@ fn is_const_term(term_id: TermId, manager: &TermManager) -> bool {
 }
 
 fn term_contains_divmod(term_id: TermId, manager: &TermManager) -> bool {
+    nixie_core::stack_guard!(false);
     let Some(term) = manager.get(term_id) else {
         return false;
     };

@@ -678,6 +678,7 @@ pub enum Kera {
 /// yet – and for anything containing one.
 #[must_use]
 pub fn value_literal(v: &crate::Value) -> Option<KeraRef> {
+    nixie_base::stack_guard!(None);
     use crate::Value;
     Some(match v {
         Value::Bool(b) => Kera::Bool(*b).rc(),

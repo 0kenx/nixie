@@ -159,6 +159,7 @@ impl BvPreprocessor {
     #[allow(clippy::wrong_self_convention, reason = "`to_bool` is a conversion on")]
     // the *term* argument; the receiver is only the memo carrier.
     fn to_bool(&mut self, term: &TermId, manager: &mut TermManager) -> Option<TermId> {
+        nixie_core::stack_guard!(None);
         if let Some(cached) = self.bool_memo.get(term) {
             return *cached;
         }
@@ -168,6 +169,7 @@ impl BvPreprocessor {
     }
 
     fn compute_bool(&mut self, term: &TermId, manager: &mut TermManager) -> Option<TermId> {
+        nixie_core::stack_guard!(None);
         if bv_width_opt(manager, term) != Some(1) {
             return None;
         }
@@ -216,6 +218,7 @@ impl BvPreprocessor {
     /// surprise (missing term data, non-BV sort where a BV sort is required):
     /// skipping a rule costs completeness, never soundness.
     pub(super) fn rewrite(&mut self, root: TermId, manager: &mut TermManager) -> TermId {
+        nixie_core::stack_guard!(root);
         // Bit-permutation wiring activation (the `bitrev` lever): Z3's
         // shift/mask/concat extract normal form runs only for assertions
         // that *smell* like a wiring ladder – at least
@@ -248,6 +251,7 @@ impl BvPreprocessor {
     /// so the current assertion's `wiring` flag and budget stay in force;
     /// only the per-assertion entry point recomputes them.
     fn rewrite_walk(&mut self, root: TermId, manager: &mut TermManager) -> TermId {
+        nixie_core::stack_guard!(root);
         // Iterative post-order over the DAG.  `Enter` schedules children,
         // `Exit` rewrites the node from its (already rewritten) children.
         enum Step {
@@ -288,6 +292,7 @@ impl BvPreprocessor {
     /// Rewrite one node whose children are already rewritten (the memo maps
     /// every child).
     fn rewrite_node(&mut self, term: TermId, manager: &mut TermManager) -> TermId {
+        nixie_core::stack_guard!(term);
         let Some(data) = manager.get(term).cloned() else {
             return term;
         };
@@ -1187,6 +1192,7 @@ impl BvPreprocessor {
         manager: &mut TermManager,
         depth: u32,
     ) -> TermId {
+        nixie_core::stack_guard!(acc);
         if self.wiring_budget < 2 {
             return manager.mk_bv_concat(acc, seg);
         }
@@ -1452,6 +1458,7 @@ fn ring_poly(
     manager: &TermManager,
     memo: &mut FxHashMap<TermId, Option<Vec<Mono>>>,
 ) -> Option<Vec<Mono>> {
+    nixie_core::stack_guard!(None);
     if let Some(cached) = memo.get(&term) {
         return cached.clone();
     }
@@ -2182,6 +2189,7 @@ fn simcascade_enabled(knobs: &crate::knobs::SolverKnobs) -> bool {
 /// (the De Morgan descent; with the flag off, `~(a & b)` keeps its input
 /// shape so the flag-off arm reproduces the historical term stream).
 fn mk_not_norm(knobs: &crate::knobs::SolverKnobs, t: &TermId, manager: &mut TermManager) -> TermId {
+    nixie_core::stack_guard!(manager.mk_bv_not(*t));
     let Some(data) = manager.get(*t).cloned() else {
         return manager.mk_bv_not(*t);
     };
@@ -3382,6 +3390,7 @@ fn collect_def_candidates(
     manager: &TermManager,
     mentions_memo_map: &mut FxHashMap<(TermId, TermId), bool>,
 ) {
+    nixie_core::stack_guard!();
     if let Some(TermKind::And(args)) = manager.get(lhs).map(|t| &t.kind).cloned() {
         for &arg in &args {
             if let Some(TermKind::Eq(l2, r2)) = manager.get(arg).map(|t| &t.kind).cloned() {

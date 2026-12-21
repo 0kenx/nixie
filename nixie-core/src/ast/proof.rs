@@ -250,6 +250,7 @@ impl Proof {
             nodes: &FxHashMap<ProofId, ProofNode>,
             memo: &mut FxHashMap<ProofId, usize>,
         ) -> usize {
+            crate::stack_guard!(0);
             if let Some(&h) = memo.get(&node_id) {
                 return h;
             }

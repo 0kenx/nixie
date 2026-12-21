@@ -215,6 +215,7 @@ impl<'a> Encoder<'a> {
     }
 
     fn encode(&mut self, term: TermId) -> Encoded {
+        nixie_core::stack_guard!(Encoded::Bail);
         let Some(n) = self.manager.get(term) else {
             return Encoded::False;
         };
@@ -298,6 +299,7 @@ impl<'a> Encoder<'a> {
     }
 
     fn encode_conj(&mut self, xs: &[TermId]) -> Encoded {
+        nixie_core::stack_guard!(Encoded::Bail);
         let mut lits = Vec::new();
         for &x in xs {
             match self.encode(x) {
@@ -315,6 +317,7 @@ impl<'a> Encoder<'a> {
     }
 
     fn encode_disj(&mut self, xs: &[TermId]) -> Encoded {
+        nixie_core::stack_guard!(Encoded::Bail);
         let mut lits = Vec::new();
         for &x in xs {
             match self.encode(x) {
@@ -332,6 +335,7 @@ impl<'a> Encoder<'a> {
     }
 
     fn encode_bool_eq(&mut self, a: TermId, b: TermId) -> Encoded {
+        nixie_core::stack_guard!(Encoded::Bail);
         match (self.encode(a), self.encode(b)) {
             (Encoded::True, e) | (e, Encoded::True) => e,
             (Encoded::False, e) | (e, Encoded::False) => negate_enc(e),
@@ -528,6 +532,7 @@ impl<'a> CdclSolver<'a> {
     }
 
     fn translate(&mut self, term: TermId) -> Option<LinExpr> {
+        nixie_core::stack_guard!(None);
         let n = self.manager.get(term)?;
         match &n.kind {
             TermKind::IntConst(k) => Some(LinExpr::constant(r64_of(k)?)),
@@ -580,6 +585,7 @@ impl<'a> CdclSolver<'a> {
     /// variables becomes a monomial Simplex variable). Accumulates a polynomial
     /// as `Vec<(coeff, monomial-key)>` and folds each factor in.
     fn translate_mul(&mut self, args: &[TermId]) -> Option<LinExpr> {
+        nixie_core::stack_guard!(None);
         // poly entries: (coefficient, factor-power list). Start at the unit.
         let mut poly: Vec<(Rational64, Vec<(TermId, u32)>)> =
             vec![(Rational64::from_integer(1), Vec::new())];

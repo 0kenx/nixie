@@ -109,5 +109,6 @@ fn kind_of(e: &nixie_tla_syntax::ConfigError) -> String {
         K::Unexpected { expected, .. } => format!("expected {expected}"),
         K::TwoBehaviourSpecs { .. } => "two behaviour specifications".into(),
         K::ConflictingCheckDeadlock => "conflicting CHECK_DEADLOCK".into(),
+        K::StackBudgetExhausted => "stack budget exhausted".into(),
     }
 }

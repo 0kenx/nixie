@@ -370,6 +370,7 @@ impl AlgebraicNumber {
 
     /// Return the sign of the algebraic number: −1, 0, or 1.
     pub fn signum(&self) -> i32 {
+        nixie_base::stack_guard!(0);
         if self.upper < BigRational::zero() {
             -1
         } else if self.lower > BigRational::zero() {

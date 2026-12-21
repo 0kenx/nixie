@@ -151,6 +151,7 @@ impl RelevancyTracker {
         depth: usize,
         manager: &TermManager,
     ) -> Result<()> {
+        crate::stack_guard!(Err(crate::error::NixieError::stack_budget_exhausted()));
         if depth >= self.config.max_depth {
             return Ok(());
         }

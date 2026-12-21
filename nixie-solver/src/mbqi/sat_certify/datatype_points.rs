@@ -62,6 +62,7 @@ pub(super) fn unnamed_value(
 
 /// Up to `count` distinct ground values of `sort`, smallest first.
 fn enumerate(sort: SortId, count: usize, depth: usize, manager: &mut TermManager) -> Vec<TermId> {
+    nixie_core::stack_guard!(Vec::new());
     let Some(kind) = manager.sorts.get(sort).map(|s| s.kind.clone()) else {
         return Vec::new();
     };

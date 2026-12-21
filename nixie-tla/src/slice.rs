@@ -139,6 +139,7 @@ fn marked(roots: &[KeraRef], relevant: &HashSet<String>) -> Mark {
 /// because which conjunct of `~(A /\ B)` may go depends on the polarity,
 /// and keeping it is always sound.
 fn project(t: &KeraRef, mark: &Mark, left_out: &mut usize) -> Option<KeraRef> {
+    nixie_base::stack_guard!(None);
     if !mark.contains(&Rc::as_ptr(t)) {
         *left_out += 1;
         return None;

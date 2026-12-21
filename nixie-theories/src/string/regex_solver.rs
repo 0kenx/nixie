@@ -376,6 +376,7 @@ impl RegexSolver {
         length: usize,
         depth: usize,
     ) -> Result<Option<String>, String> {
+        nixie_core::stack_guard!(Err("stack budget exhausted".to_string()));
         if depth > MAX_REGEX_SEARCH_DEPTH {
             return Err(depth_budget_error("string generation"));
         }
@@ -414,6 +415,7 @@ impl RegexSolver {
         length: usize,
         depth: usize,
     ) -> Result<Option<String>, String> {
+        nixie_core::stack_guard!(Err("stack budget exhausted".to_string()));
         // Distribute length among parts
         if parts.is_empty() {
             return Ok(if length == 0 {
@@ -435,6 +437,7 @@ impl RegexSolver {
         part_idx: usize,
         depth: usize,
     ) -> Result<Option<String>, String> {
+        nixie_core::stack_guard!(Err("stack budget exhausted".to_string()));
         if depth > MAX_REGEX_SEARCH_DEPTH {
             return Err(depth_budget_error("string generation"));
         }
@@ -471,6 +474,7 @@ impl RegexSolver {
         length: usize,
         depth: usize,
     ) -> Result<Option<String>, String> {
+        nixie_core::stack_guard!(Err("stack budget exhausted".to_string()));
         if depth > MAX_REGEX_SEARCH_DEPTH {
             return Err(depth_budget_error("string generation"));
         }
@@ -508,6 +512,7 @@ impl RegexSolver {
         regex: &Regex,
         depth: usize,
     ) -> Result<bool, String> {
+        nixie_core::stack_guard!(Err("stack budget exhausted".to_string()));
         if depth > MAX_REGEX_SEARCH_DEPTH {
             return Err(depth_budget_error("regex membership test"));
         }
@@ -590,6 +595,7 @@ impl RegexSolver {
 
     /// Test concatenation
     fn test_concat(&mut self, string: &str, parts: &[Regex], depth: usize) -> Result<bool, String> {
+        nixie_core::stack_guard!(Err("stack budget exhausted".to_string()));
         self.test_concat_recursive(string, parts, 0, depth)
     }
 
@@ -601,6 +607,7 @@ impl RegexSolver {
         part_idx: usize,
         depth: usize,
     ) -> Result<bool, String> {
+        nixie_core::stack_guard!(Err("stack budget exhausted".to_string()));
         if depth > MAX_REGEX_SEARCH_DEPTH {
             return Err(depth_budget_error("regex membership test"));
         }
@@ -633,6 +640,7 @@ impl RegexSolver {
 
     /// Test star
     fn test_star(&mut self, string: &str, inner: &Regex, depth: usize) -> Result<bool, String> {
+        nixie_core::stack_guard!(Err("stack budget exhausted".to_string()));
         if depth > MAX_REGEX_SEARCH_DEPTH {
             return Err(depth_budget_error("regex membership test"));
         }

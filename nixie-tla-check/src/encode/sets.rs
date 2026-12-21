@@ -6,6 +6,7 @@ use super::*;
 
 impl Encoder {
     pub(super) fn encode_in(&mut self, term: &KeraRef, tm: &mut TermManager) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         match term.as_ref() {
             Kera::In(f, s) if matches!(s.as_ref(), Kera::FunSet { .. }) => {
                 let Kera::FunSet { set, cod } = s.as_ref() else {
@@ -414,6 +415,7 @@ impl Encoder {
         term: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         match term.as_ref() {
             Kera::SetBin(SetOp::Intersect, a, b)
                 if matches!(b.as_ref(), Kera::Var(n)
@@ -521,6 +523,7 @@ impl Encoder {
         term: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         match term.as_ref() {
             Kera::SetEnum(xs) if self.set_encoding == SetEncoding::Native => {
                 // One canonical order (see [`Self::native_set_of`]): the

@@ -160,6 +160,7 @@ struct Split {
 
 /// A temporal formula with its state formulas' ground subterms folded.
 fn fold_temporal(t: &Temporal, f: &mut dyn FnMut(&KeraRef) -> KeraRef) -> Temporal {
+    nixie_core::stack_guard!(t.clone());
     let b = |x: &Temporal, f: &mut dyn FnMut(&KeraRef) -> KeraRef| Box::new(fold_temporal(x, f));
     match t {
         Temporal::Node(k) => Temporal::Node(f(k)),

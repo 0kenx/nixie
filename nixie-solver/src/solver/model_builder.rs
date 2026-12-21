@@ -1782,6 +1782,7 @@ impl Solver {
         manager: &mut TermManager,
         depth: u32,
     ) -> TermId {
+        nixie_core::stack_guard!(value);
         const MAX_DEPTH: u32 = 16;
         if depth > MAX_DEPTH {
             return value;
@@ -2435,6 +2436,7 @@ impl Solver {
         visiting: &mut FxHashSet<TermId>,
         depth: u32,
     ) -> Option<TermId> {
+        nixie_core::stack_guard!(None);
         /// Arrays of arrays nest as deep as the declared sorts; past this the
         /// field is left to the caller's default.
         const MAX_DEPTH: u32 = 32;
@@ -2461,6 +2463,7 @@ impl Solver {
         visiting: &mut FxHashSet<TermId>,
         depth: u32,
     ) -> Option<TermId> {
+        nixie_core::stack_guard!(None);
         /// Rounds of point propagation; each round moves at least one point
         /// or ends the loop, so this bounds a pathological component only.
         const MAX_ROUNDS: usize = 256;
@@ -2615,6 +2618,7 @@ impl Solver {
         visiting: &mut FxHashSet<TermId>,
         depth: u32,
     ) -> Option<TermId> {
+        nixie_core::stack_guard!(None);
         if is_closed_value(term, manager) {
             return Some(term);
         }
@@ -3478,6 +3482,7 @@ fn array_domain_range(manager: &TermManager, sort: SortId) -> Option<(SortId, So
 /// context print an installed entry by it
 /// (`Context::is_installed_array_value`).
 pub(crate) fn is_array_model_value(term: TermId, manager: &TermManager) -> bool {
+    nixie_core::stack_guard!(false);
     let mut current = term;
     loop {
         let Some(data) = manager.get(current) else {
@@ -3505,6 +3510,7 @@ pub(crate) fn is_array_model_value(term: TermId, manager: &TermManager) -> bool 
 /// – but an array element `(rec (sel x))` would leave a reader of its field
 /// with a term, not a value ("a string the model did not decide").
 fn is_closed_value(term: TermId, manager: &TermManager) -> bool {
+    nixie_core::stack_guard!(false);
     /// Values nest as deep as the declared sorts.
     const MAX_DEPTH: usize = 64;
     let mut stack = vec![(term, 0usize)];

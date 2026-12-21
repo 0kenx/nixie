@@ -173,6 +173,7 @@ impl<'a> Lia2CardTactic<'a> {
 
     /// Check if an assertion bounds a variable to 0-1
     fn check_zero_one_bound(&mut self, term: TermId) {
+        crate::stack_guard!();
         let Some(t) = self.manager.get(term) else {
             return;
         };

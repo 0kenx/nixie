@@ -16,6 +16,7 @@ impl Encoder {
         body: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let mut a = self.value(base, tm)?;
         match over {
             FoldOver::Set => {
@@ -85,6 +86,7 @@ impl Encoder {
                     body: &KeraRef,
                     tm: &mut TermManager,
                 ) -> Result<Rc<Value>> {
+                    nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
                     for (i, m) in members.iter().enumerate() {
                         let mut counts = vec![m.present];
                         for earlier in &members[..i] {
@@ -245,6 +247,7 @@ impl Encoder {
         body: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let filter: KeraRef = Rc::new(Kera::Filter {
             var: var.clone(),
             set: Rc::clone(set),
@@ -280,6 +283,7 @@ impl Encoder {
         body: &KeraRef,
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
+        nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         if let Kera::Not(inner) = body.as_ref()
             && let Kera::In(x, s) = inner.as_ref()
             && matches!(x.as_ref(), Kera::Var(n) if n == var)

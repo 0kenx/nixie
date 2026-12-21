@@ -859,6 +859,7 @@ fn collect_conjunctive_int_bounds(
     bounds: &mut FxHashMap<TermId, (Option<i64>, Option<i64>)>,
     aliases: &FxHashMap<TermId, TermId>,
 ) {
+    nixie_core::stack_guard!();
     let Some(t) = manager.get(term) else {
         return;
     };

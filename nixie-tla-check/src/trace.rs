@@ -140,6 +140,9 @@ fn decode_at(
     tm: &mut TermManager,
     depth: usize,
 ) -> Result<Value, DecodeError> {
+    nixie_core::stack_guard!(Err(DecodeError::Unsupported(
+        "stack budget exhausted".to_string()
+    )));
     if depth > MAX_DEPTH {
         return Err(DecodeError::Unsupported(format!(
             "a value nesting deeper than the limit of {MAX_DEPTH}"
@@ -496,6 +499,9 @@ fn collect_set(
     // through that term instead.
     terms: &mut Vec<(Value, TermId)>,
 ) -> Result<(), DecodeError> {
+    nixie_core::stack_guard!(Err(DecodeError::Unsupported(
+        "stack budget exhausted".to_string()
+    )));
     if depth > MAX_DEPTH {
         return Err(DecodeError::Unsupported(format!(
             "a set nesting deeper than the limit of {MAX_DEPTH}"
@@ -553,6 +559,9 @@ fn membership_of(
     out: &mut BTreeSet<Value>,
     terms: &mut Vec<(Value, TermId)>,
 ) -> Result<(), DecodeError> {
+    nixie_core::stack_guard!(Err(DecodeError::Unsupported(
+        "stack budget exhausted".to_string()
+    )));
     // Snapshot the bound first: `Model::eval` interns terms of its own, and a
     // scan that chased its own tail would never finish.
     let bound = tm.len();
@@ -645,6 +654,7 @@ fn encode_index(v: &Value, sort: SortId, tm: &mut TermManager) -> Result<TermId,
 /// this can reconstruct, and any value whose sort disagrees with it.
 #[must_use]
 pub fn encode_value(v: &Value, sort: SortId, tm: &mut TermManager) -> Option<TermId> {
+    nixie_core::stack_guard!(None);
     let kind = tm.sorts.get(sort).map(|s| s.kind.clone())?;
     match (v, &kind) {
         (Value::Bool(b), SortKind::Bool) => Some(tm.mk_bool(*b)),
@@ -684,6 +694,7 @@ pub fn encode_value(v: &Value, sort: SortId, tm: &mut TermManager) -> Option<Ter
 /// for equality, so there is no canonical one to pick and inventing a name
 /// would invent a distinction.
 fn default_at(sort: SortId, tm: &mut TermManager, depth: usize) -> Option<Value> {
+    nixie_core::stack_guard!(None);
     if depth > MAX_DEPTH {
         return None;
     }
@@ -727,6 +738,9 @@ fn selects_of(
     tm: &mut TermManager,
     depth: usize,
 ) -> Result<Vec<(Value, TermId)>, DecodeError> {
+    nixie_core::stack_guard!(Err(DecodeError::Unsupported(
+        "stack budget exhausted".to_string()
+    )));
     let bound = tm.len();
     let mut found: Vec<(TermId, TermId)> = Vec::new();
     for i in 0..bound {

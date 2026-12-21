@@ -49,6 +49,7 @@ impl NlaEngine<'_> {
         model: &FxHashMap<VarId, Rational64>,
         depth: usize,
     ) -> NodeOutcome {
+        nixie_core::stack_guard!(NodeOutcome::Unknown);
         self.nodes_used += 1;
         if let Some(cases) = self.divisor_cases(violated) {
             return self.split(&cases, depth, None);
@@ -217,6 +218,7 @@ impl NlaEngine<'_> {
         depth: usize,
         splitting: Option<VarId>,
     ) -> NodeOutcome {
+        nixie_core::stack_guard!(NodeOutcome::Unknown);
         let entry_depth = self.lia.scope_depth();
         let mut saw_unknown = false;
 

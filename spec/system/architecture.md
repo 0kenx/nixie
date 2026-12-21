@@ -66,7 +66,7 @@ The CDCL(T) solver and the libraries it is made of. A bare `cargo build` builds 
 |---|---|---|---|
 | `nixie` | The meta-crate: one dependency, every library, `std` and `nlsat` on by default | `nixie-core`, `nixie-math`, `nixie-nlsat` (optional), `nixie-opt` (optional), `nixie-proof` (optional), `nixie-sat`, `nixie-solver`, `nixie-spacer` (optional), `nixie-theories` | yes |
 | `nixie-core` | Term language (AST, sorts, interner), SMT-LIB parser and printer, rewrite engine, tactics, e-matching, model construction, arithmetic quantifier elimination; re-exports `nixie-base` | `nixie-base`, `nixie-math`, `nixie-time` | yes |
-| `nixie-math` | Mathematical foundations for Nixie SMT solver | `nixie-time` | yes |
+| `nixie-math` | Mathematical foundations for Nixie SMT solver | `nixie-base`, `nixie-time` | yes |
 | `nixie-base` | The base of the foundation: the environment snapshot, the `no_std` shims, the profiling counters, the error type | `nixie-time` | yes |
 | `nixie-time` | Wasm-safe `std::time` drop-ins: the one place any library crate reads a clock | – | yes |
 | `nixie-sat` | CDCL SAT core | `nixie-base`, `nixie-core`, `nixie-math`, `nixie-time` | yes |
@@ -75,7 +75,7 @@ The CDCL(T) solver and the libraries it is made of. A bare `cargo build` builds 
 | `nixie-solver` | CDCL(T) orchestration: the SAT core drives the theories, SMT-LIB execution, model construction | `nixie-core`, `nixie-proof` (optional), `nixie-sat`, `nixie-theories`, `nixie-time` | yes |
 | `nixie-proof` | Proof generation and checking for Nixie SMT solver | `nixie-base`, `nixie-time` | yes |
 | `nixie-heap` | Separation-logic heaplets over the Nixie solver: a dedicated Rust API for emp, points-to and separating conjunction | `nixie-core`, `nixie-solver`, `nixie-time` | – |
-| `nixie-opt` | MaxSAT over CNF/WCNF (core-guided, hitting set, hybrid), the stack `nixie --maxsat` runs; OMT over SMT formulas is `nixie-solver`'s `Optimizer` | `nixie-sat`, `nixie-time` | yes |
+| `nixie-opt` | MaxSAT over CNF/WCNF (core-guided, hitting set, hybrid), the stack `nixie --maxsat` runs; OMT over SMT formulas is `nixie-solver`'s `Optimizer` | `nixie-base`, `nixie-sat`, `nixie-time` | yes |
 | `nixie-spacer` | Property Directed Reachability (PDR/IC3) engine for Nixie - Horn clause solving | `nixie-core`, `nixie-solver`, `nixie-time` | – |
 | `nixie-ml` | Learned heuristics | `nixie-core`, `nixie-sat`, `nixie-time` | – |
 | `nixie-nostd-smoke` | The `no_std` configuration's smoke binary: runs the solver compiled without `std` (`just verify`) | `nixie-core`, `nixie-sat`, `nixie-solver` | – |
@@ -87,8 +87,8 @@ A separate product on the same solver: KerA-kernel IR, lowering, bounded model c
 
 | Crate | Role | Workspace dependencies | Default build |
 |---|---|---|---|
-| `nixie-tla-syntax` | Pure-Rust TLA+ lexer and parser (SANY replacement) for the Nixie verification pipeline | – | – |
-| `nixie-tla` | TLA+ intermediate representation: the KerA kernel language and lowering from surface syntax | `nixie-tla-syntax` | – |
+| `nixie-tla-syntax` | Pure-Rust TLA+ lexer and parser (SANY replacement) for the Nixie verification pipeline | `nixie-base` | – |
+| `nixie-tla` | TLA+ intermediate representation: the KerA kernel language and lowering from surface syntax | `nixie-base`, `nixie-tla-syntax` | – |
 | `nixie-tla-check` | Encoding TLA+ kernel terms into Nixie's SMT solver | `nixie-core`, `nixie-solver`, `nixie-spacer`, `nixie-time`, `nixie-tla`, `nixie-tla-syntax` | – |
 
 ### WebAssembly
@@ -116,7 +116,7 @@ Harnesses, not the product: the SMT-COMP entry tooling, the regression and profi
 
 A line `A → B, C` reads: `A` depends on `B` and `C` (normal dependencies only, optional ones marked; dev-dependencies and feature-conditional edges such as `nlsat` are in the manifests). `nixie-core → nixie-math` is for SMT-LIB `div`/`mod` semantics and `nixie-time` for the clock; nothing else in the foundation reaches upward.
 
-- `nixie-math` → `nixie-time`
+- `nixie-math` → `nixie-base`, `nixie-time`
 - `nixie-base` → `nixie-time`
 - `nixie-core` → `nixie-base`, `nixie-math`, `nixie-time`
 - `nixie-sat` → `nixie-base`, `nixie-core`, `nixie-math`, `nixie-time`
@@ -126,14 +126,15 @@ A line `A → B, C` reads: `A` depends on `B` and `C` (normal dependencies only,
 - `nixie-solver` → `nixie-core`, `nixie-proof` (optional), `nixie-sat`, `nixie-theories`, `nixie-time`
 - `nixie-heap` → `nixie-core`, `nixie-solver`, `nixie-time`
 - `nixie-spacer` → `nixie-core`, `nixie-solver`, `nixie-time`
-- `nixie-opt` → `nixie-sat`, `nixie-time`
+- `nixie-opt` → `nixie-base`, `nixie-sat`, `nixie-time`
 - `nixie-ml` → `nixie-core`, `nixie-sat`, `nixie-time`
 - `nixie-smtcomp` → `nixie-core`, `nixie-solver`, `nixie-time`
 - `nixie` → `nixie-core`, `nixie-math`, `nixie-nlsat` (optional), `nixie-opt` (optional), `nixie-proof` (optional), `nixie-sat`, `nixie-solver`, `nixie-spacer` (optional), `nixie-theories`
 - `nixie-cli` → `nixie-core`, `nixie-ml` (optional), `nixie-opt`, `nixie-proof`, `nixie-sat`, `nixie-smtcomp` (optional), `nixie-solver`, `nixie-spacer`
 - `nixie-wasm` → `nixie-core`, `nixie-solver`
 - `nixie-nostd-smoke` → `nixie-core`, `nixie-sat`, `nixie-solver`
-- `nixie-tla` → `nixie-tla-syntax`
+- `nixie-tla-syntax` → `nixie-base`
+- `nixie-tla` → `nixie-base`, `nixie-tla-syntax`
 - `nixie-tla-check` → `nixie-core`, `nixie-solver`, `nixie-spacer`, `nixie-time`, `nixie-tla`, `nixie-tla-syntax`
 - `bench-regression` → `nixie-core`, `nixie-opt`, `nixie-sat`, `nixie-smtcomp`, `nixie-solver`
 - `bench-profile` → `nixie-core`, `nixie-proof`, `nixie-sat`, `nixie-solver`, `nixie-theories`

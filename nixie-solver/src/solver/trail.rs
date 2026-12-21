@@ -366,6 +366,7 @@ impl super::Solver {
                     named_assertions: _,       // TRAIL: NamedAssertionAdded
                     has_false_assertion: _,    // SNAPSHOT + TRAIL: FalseAssertionSet
                     encode_depth_exceeded: _,  // SNAPSHOT
+                    stack_budget_exhausted: _, // NOT trailed: a refusal outlives scopes; only `reset` forgets it
                     last_features: _,          // SNAPSHOT: recomputed in `check_core`; dropped
                                                // wholesale by `invalidate_results` on any stack move, so a value
                                                // left by a popped scope is stale and overwritten before reuse.

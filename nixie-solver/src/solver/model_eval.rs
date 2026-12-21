@@ -754,6 +754,7 @@ fn eval_linear(
     manager: &TermManager,
     depth: u32,
 ) -> Option<LinVal> {
+    nixie_core::stack_guard!(None);
     if depth > 64 {
         return None;
     }

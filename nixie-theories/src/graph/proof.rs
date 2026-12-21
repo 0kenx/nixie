@@ -868,6 +868,7 @@ impl GraphStatement {
         conclusion: TermId,
         premises: &[TermId],
     ) -> Result<(), GraphProofError> {
+        nixie_core::stack_guard!(Err(GraphProofError("stack budget exhausted")));
         if conclusion == self.false_term {
             // Conflict: locate the single graph literal among the premises
             // and check the opposite implication of the rest.

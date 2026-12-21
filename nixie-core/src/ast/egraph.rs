@@ -430,6 +430,7 @@ impl EGraph {
 
     /// Convert a TermId from TermManager to an E-class ID
     pub fn add_term(&mut self, term: TermId, manager: &TermManager) -> Option<EClassId> {
+        crate::stack_guard!(None);
         let t = manager.get(term)?;
 
         let (kind, children) = match &t.kind {

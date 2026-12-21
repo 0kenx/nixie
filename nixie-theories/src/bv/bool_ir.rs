@@ -213,6 +213,7 @@ impl BoolIr {
     /// Resolve a literal through the folding table (dead indices read as
     /// their folded literal).
     fn canonical(&self, code: u32) -> u32 {
+        nixie_core::stack_guard!(code);
         if code <= 1 {
             // The reserved constants are their own canonical form (folding
             // node 0 onto itself alternates true/false forever).

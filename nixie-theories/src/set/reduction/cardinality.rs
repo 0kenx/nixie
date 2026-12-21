@@ -132,6 +132,7 @@ enum Universe {
 
 /// Classify an element sort's universe.
 fn universe_of(sort: SortId, manager: &TermManager) -> Universe {
+    nixie_core::stack_guard!(Universe::Unknown);
     let Some(data) = manager.sorts.get(sort) else {
         return Universe::Unknown;
     };
@@ -181,6 +182,7 @@ fn universe_of(sort: SortId, manager: &TermManager) -> Universe {
 /// infinite makes this one infinite-or-unknown, never a fabricated finite
 /// number.
 fn datatype_universe(name: &str, manager: &TermManager, chain: &mut Vec<String>) -> Universe {
+    nixie_core::stack_guard!(Universe::Unknown);
     if chain.iter().any(|n| n == name) {
         return Universe::Infinite;
     }

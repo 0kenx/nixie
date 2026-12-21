@@ -778,6 +778,7 @@ impl Mbo {
     /// Returns `true` if `x` was cleanly eliminated, `false` if projection
     /// bailed (in which case caller restores the snapshot and keeps `x`).
     fn project_var(&mut self, x: usize, depth: usize) -> bool {
+        crate::stack_guard!(false);
         if depth > MAX_PROJECT_DEPTH {
             return false;
         }
@@ -1082,6 +1083,7 @@ impl Mbo {
         live_ids: &[usize],
         depth: usize,
     ) -> bool {
+        crate::stack_guard!(false);
         let mut d = BigInt::one();
         for &rid in divide_rows {
             let m = self.rows[rid].modulus.abs();
@@ -1148,6 +1150,7 @@ impl Mbo {
         live_ids: &[usize],
         depth: usize,
     ) -> bool {
+        crate::stack_guard!(false);
         let mut k = BigInt::one();
         for &rid in div_rows.iter().chain(mod_rows.iter()) {
             let m = self.rows[rid].modulus.abs();
@@ -1741,6 +1744,7 @@ fn linearize_expr(
     acc: &mut FxHashMap<usize, BigRational>,
     constant: &mut BigRational,
 ) -> bool {
+    crate::stack_guard!(false);
     // Explicit stack of `(term, multiplier)` for iterative traversal.
     let mut stack: Vec<(TermId, BigRational)> = vec![(root, scale)];
 
@@ -1911,6 +1915,7 @@ fn ensure_var_slot(var_to_term: &mut Vec<Option<TermId>>, vid: usize, val: Optio
 }
 
 fn const_rational(id: TermId, tm: &TermManager) -> Option<BigRational> {
+    crate::stack_guard!(None);
     let node = tm.get(id)?;
     match &node.kind {
         TermKind::IntConst(n) => Some(BigRational::from_integer(n.clone())),
@@ -2020,6 +2025,7 @@ fn resolve_var_term(
     tm: &mut TermManager,
     depth: usize,
 ) -> Option<TermId> {
+    crate::stack_guard!(None);
     if depth > 32 {
         return None;
     }

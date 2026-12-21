@@ -60,6 +60,12 @@ pub struct Translation {
 /// A [`SyntaxError`] naming the first construct this translator does not
 /// implement or the first grammar violation – never a guess.
 pub fn translate_file(src: &str) -> Result<Translation> {
+    let _ = nixie_base::stack::StackBudget::take_exhausted();
+    crate::error::settle(translate_file_within_budget(src))
+}
+
+/// [`translate_file`]: the translation itself.
+fn translate_file_within_budget(src: &str) -> Result<Translation> {
     let found = extract::find_algorithm(src)?;
     let mut parsed = parse::parse(&found)?;
 

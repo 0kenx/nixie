@@ -330,6 +330,7 @@ impl ModelChecker {
         logic: Option<&str>,
         manager: &mut TermManager,
     ) -> bool {
+        nixie_core::stack_guard!(true);
         if !q.is_universal || q.bound_vars.is_empty() {
             return false;
         }
@@ -463,6 +464,7 @@ impl ModelChecker {
         logic: Option<&str>,
         manager: &mut TermManager,
     ) -> ModelCheckOutcome {
+        nixie_core::stack_guard!(ModelCheckOutcome::Declined);
         if !q.is_universal {
             self.last_decline = Some("not universal");
             return ModelCheckOutcome::Declined;
@@ -955,6 +957,7 @@ impl ModelChecker {
         logic: Option<&str>,
         manager: &mut TermManager,
     ) -> core::result::Result<SolverResult, crate::resource_limits::ResourceExhausted> {
+        nixie_core::stack_guard!(Err(crate::resource_limits::ResourceExhausted::StackBudget));
         let mut aux = Solver::new();
         aux.debug_tag = Some("-aux");
         aux.set_logic(logic.unwrap_or("ALL"));
@@ -1730,6 +1733,7 @@ impl<'a> CompletionEval<'a> {
     /// Post-order evaluation with an explicit stack (deep bodies must not
     /// consume native stack; `spec/system/term-language.md` §3.4).
     fn eval(&mut self, root: TermId, manager: &mut TermManager) -> Result<TermId, &'static str> {
+        nixie_core::stack_guard!(Err("stack budget exhausted"));
         enum Frame {
             Enter(TermId),
             Fold(TermId),
@@ -2264,6 +2268,7 @@ impl<'a> CompletionEval<'a> {
         evaluated_args: &[TermId],
         manager: &mut TermManager,
     ) -> Result<TermId, &'static str> {
+        nixie_core::stack_guard!(Err("stack budget exhausted"));
         if bound_vars.len() != evaluated_args.len() {
             // Arity mismatch: the macro solver's shape guarantee is broken;
             // decline rather than mis-substitute.
@@ -2295,6 +2300,7 @@ impl<'a> CompletionEval<'a> {
         sort: SortId,
         manager: &mut TermManager,
     ) -> Result<TermId, &'static str> {
+        nixie_core::stack_guard!(Err("stack budget exhausted"));
         // Macro completion first: a function with a defining axiom
         // (`seteq(s1,s2) = (s1 = s2)`) is interpreted by beta-reducing its
         // body at the (already evaluated) arguments and evaluating the

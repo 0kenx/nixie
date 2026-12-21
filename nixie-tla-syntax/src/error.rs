@@ -11,6 +11,13 @@ use thiserror::Error;
 /// What went wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ErrorKind {
+    /// A recursive walker was refused a level of the thread's stack
+    /// budget (`nixie_base::stack`): the input nests too deeply for the
+    /// stack this run has.
+    #[error(
+        "the stack budget was exhausted here: the input nests too deeply for this thread's stack"
+    )]
+    StackBudgetExhausted,
     /// A character that cannot begin any TLA+ lexeme.
     #[error("unexpected character {0:?}")]
     UnexpectedChar(char),
@@ -116,6 +123,12 @@ pub struct SyntaxError {
 }
 
 impl SyntaxError {
+    /// A recursive walker was refused a level of the thread's stack budget
+    /// (`nixie_base::stack`): the operation stops here, at no position.
+    #[must_use]
+    pub fn stack_budget_exhausted() -> Self {
+        Self::new(ErrorKind::StackBudgetExhausted, Span::default())
+    }
     /// Construct a located error.
     #[must_use]
     pub fn new(kind: ErrorKind, span: Span) -> Self {
@@ -125,3 +138,18 @@ impl SyntaxError {
 
 /// Result alias for this crate.
 pub type Result<T> = core::result::Result<T, SyntaxError>;
+
+/// The stack budget, settled at a public entry point of this crate.
+///
+/// A recursive walker that was refused a level of the thread's stack budget
+/// (`nixie_base::stack`) returned a stand-in; a module parsed, translated or
+/// read over stand-ins is not this crate's answer, so a `Ok` is turned into
+/// the budget's error.  A mark left on the thread before the call belongs to
+/// whoever left it and is cleared first: this call's result speaks of this
+/// call only.
+pub(crate) fn settle<T>(result: Result<T>) -> Result<T> {
+    if nixie_base::stack::StackBudget::take_exhausted() && result.is_ok() {
+        return Err(SyntaxError::stack_budget_exhausted());
+    }
+    result
+}

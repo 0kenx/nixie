@@ -116,6 +116,7 @@ impl ArrayQuantifierEliminator {
         formula: TermId,
         quantified_vars: &[String],
     ) -> Result<TermId, String> {
+        crate::stack_guard!(Err("stack budget exhausted".to_string()));
         self.stats.eliminations += 1;
 
         // Phase 1: Collect index sets
@@ -231,6 +232,7 @@ impl ArrayQuantifierEliminator {
         formula: TermId,
         quantified_vars: &[String],
     ) -> Result<TermId, String> {
+        crate::stack_guard!(Err("stack budget exhausted".to_string()));
         if quantified_vars.is_empty() {
             return Ok(formula);
         }

@@ -243,6 +243,7 @@ impl LazyDependencyResolver {
         deps: &mut Vec<ProofNodeId>,
         visited: &mut FxHashMap<ProofNodeId, bool>,
     ) {
+        nixie_base::stack_guard!();
         if visited.contains_key(&id) {
             return;
         }

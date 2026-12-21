@@ -676,6 +676,7 @@ pub(super) fn render_at_min(e: &Expr, min_bp: u8, out: &mut String) {
 
 /// Render `e` where it must bind at least `min_bp`.
 fn render_at(e: &Expr, min_bp: u8, out: &mut String) {
+    nixie_base::stack_guard!();
     match &e.kind {
         ExprKind::Name(q) => {
             let parts: Vec<&str> = q.path.iter().map(|i| i.name.as_str()).collect();
@@ -1122,6 +1123,7 @@ fn render_at(e: &Expr, min_bp: u8, out: &mut String) {
 /// An operand of a construct that binds tighter than every operator: needs
 /// parentheses unless it is itself atomic or postfix-shaped.
 fn render_postfix_operand(e: &Expr, out: &mut String) {
+    nixie_base::stack_guard!();
     let plain = matches!(
         e.kind,
         ExprKind::Name(_)
@@ -1165,6 +1167,7 @@ fn num_base_prefix(base: &crate::token::NumBase) -> &'static str {
 }
 
 fn render_bound_list(bounds: &[Bound], out: &mut String) {
+    nixie_base::stack_guard!();
     for (i, b) in bounds.iter().enumerate() {
         if i > 0 {
             out.push_str(", ");
@@ -1191,6 +1194,7 @@ fn pattern_text(p: &Pattern) -> String {
 }
 
 fn render_unit(u: &Unit) -> String {
+    nixie_base::stack_guard!(String::new());
     let mut s = String::new();
     match &u.kind {
         UnitKind::OpDef {

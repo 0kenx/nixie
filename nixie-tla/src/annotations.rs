@@ -15,6 +15,13 @@ use crate::types::{Inference, Ty, TyId, Type, TypeError};
 /// Why an annotation could not be honoured.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AnnotationError {
+    /// A recursive walker was refused a level of the thread's stack
+    /// budget (`nixie_base::stack`): the input nests too deeply for the
+    /// stack this run has.
+    #[error(
+        "the stack budget was exhausted here: the input nests too deeply for this thread's stack"
+    )]
+    StackBudgetExhausted,
     /// The annotation text does not parse as Type1.
     #[error("a `@type:` annotation that does not parse: {why}")]
     Parse {
@@ -331,6 +338,7 @@ impl Parser {
     }
 
     fn parse_fun(&mut self) -> Result<Type, AnnotationError> {
+        nixie_base::stack_guard!(Err(AnnotationError::StackBudgetExhausted));
         // `a -> b -> c` is right-associative.
         let mut lhs = self.parse_atom()?;
         // A variant row: `Some(a) | None(UNIT)`, wherever a type stands – a
@@ -370,6 +378,7 @@ impl Parser {
     }
 
     fn parse_atom(&mut self) -> Result<Type, AnnotationError> {
+        nixie_base::stack_guard!(Err(AnnotationError::StackBudgetExhausted));
         let Some(tok) = self.toks.get(self.at).cloned() else {
             return Err(AnnotationError::Parse {
                 why: "the annotation ended where a type was expected".into(),
@@ -620,6 +629,7 @@ pub fn resolve_aliases(
     aliases: &[(String, ParsedType)],
     depth: usize,
 ) -> crate::types::Result<Type> {
+    nixie_base::stack_guard!(Err(TypeError::StackBudgetExhausted));
     use crate::types::TypeError;
     if depth > 8 {
         return Err(TypeError::ArenaFull { limit: 0 });
@@ -686,6 +696,7 @@ fn intern(
     vars: &mut std::collections::HashMap<String, TyId>,
     uninterpreted: &mut std::collections::HashMap<String, TyId>,
 ) -> Result<TyId, TypeError> {
+    nixie_base::stack_guard!(Err(TypeError::StackBudgetExhausted));
     let out: TyId = match ty {
         Type::Bool => inf.bool_ty()?,
         Type::Int => inf.int_ty()?,

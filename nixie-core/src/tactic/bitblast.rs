@@ -320,6 +320,7 @@ impl BitBlaster {
     }
 
     fn blast_bool(&mut self, term_id: TermId, manager: &mut TermManager) -> Option<TermId> {
+        crate::stack_guard!(None);
         match self.blast(term_id, manager)? {
             Blasted::Bool(t) => Some(t),
             Blasted::Bits(_) => None,
@@ -327,6 +328,7 @@ impl BitBlaster {
     }
 
     fn blast_bits(&mut self, term_id: TermId, manager: &mut TermManager) -> Option<BitVec> {
+        crate::stack_guard!(None);
         match self.blast(term_id, manager)? {
             Blasted::Bits(v) => Some(v),
             Blasted::Bool(_) => None,
@@ -338,6 +340,7 @@ impl BitBlaster {
         reason = "one search or analysis pass whose locals are the state being threaded; a helper would take a dozen parameters to say the same thing"
     )]
     fn blast(&mut self, term_id: TermId, manager: &mut TermManager) -> Option<Blasted> {
+        crate::stack_guard!(None);
         use crate::ast::TermKind;
 
         if let Some(&b) = self.bool_cache.get(&term_id) {
@@ -591,6 +594,7 @@ impl BitBlaster {
     }
 
     fn blast_eq(&mut self, a: TermId, b: TermId, manager: &mut TermManager) -> Option<TermId> {
+        crate::stack_guard!(None);
         let sort_a = manager.get(a)?.sort;
         let bool_sort = manager.sorts.bool_sort;
         if sort_a == bool_sort {
@@ -610,6 +614,7 @@ impl BitBlaster {
     }
 
     fn blast_distinct(&mut self, args: &[TermId], manager: &mut TermManager) -> Option<TermId> {
+        crate::stack_guard!(None);
         if args.len() < 2 {
             return Some(manager.mk_true());
         }

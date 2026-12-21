@@ -490,6 +490,9 @@ impl NonLinearLemmaCombiner {
         body_apps: &[PredicateApp],
         constraint: TermId,
     ) -> NonLinearResult<TreeInterpolant> {
+        nixie_core::stack_guard!(Err(NonLinearError::InterpolationFailed(
+            "stack budget exhausted".to_string()
+        )));
         // Tree interpolation for non-linear rules
         // For a rule: P1(x1) ∧ P2(x2) ∧ ... ∧ Pn(xn) ∧ C => Q(y)
         // We need to compute interpolants between different partitions

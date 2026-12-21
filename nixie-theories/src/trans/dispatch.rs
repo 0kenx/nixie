@@ -882,6 +882,7 @@ impl<'a> AssignmentCtx<'a> {
     /// memo).  `None` = not evaluable – the caller declines the
     /// assignment, which keeps every verdict honest.
     fn eval_bool(&mut self, t: TermId, manager: &TermManager) -> Option<bool> {
+        nixie_core::stack_guard!(None);
         if let Some(&v) = self.memo.get(&t) {
             return Some(v);
         }
@@ -981,6 +982,7 @@ impl<'a> AssignmentCtx<'a> {
     /// cap on asserted terms; the walk is memo-free because rebuilds
     /// produce fresh terms (the no-ite fast path keeps this rare).
     fn resolve_ite(&mut self, t: TermId, manager: &mut TermManager) -> Option<TermId> {
+        nixie_core::stack_guard!(None);
         if !term_has_numeric_ite(t, manager) {
             return Some(t);
         }

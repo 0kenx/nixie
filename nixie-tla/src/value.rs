@@ -481,6 +481,7 @@ impl Fields {
     /// The value of field `k`.
     #[must_use]
     pub fn get(&self, k: &Name) -> Option<&Value> {
+        nixie_base::stack_guard!(None);
         match &self.0 {
             Shape::Flat(fields) => fields.iter().find(|(n, _)| n == k).map(|(_, v)| v),
             Shape::Over { base, changes } => changes
@@ -499,6 +500,7 @@ impl Fields {
 
     /// Set field `k` to `v`, returning the value it replaces.
     pub fn insert(&mut self, k: Name, v: Value) -> Option<Value> {
+        nixie_base::stack_guard!(None);
         match &mut self.0 {
             Shape::Flat(fields) => {
                 if let Some((_, slot)) = fields.iter_mut().find(|(n, _)| *n == k) {
@@ -531,6 +533,7 @@ impl Fields {
     /// `out`: the base's, then each change in place of the field it names.
     /// References only – no value is cloned or counted.
     fn gather<'a>(&'a self, out: &mut Vec<(&'a Name, &'a Value)>) {
+        nixie_base::stack_guard!();
         match &self.0 {
             Shape::Flat(fields) => out.extend(fields.iter().map(|(n, v)| (n, v))),
             Shape::Over { base, changes } => {
@@ -581,6 +584,7 @@ impl Fields {
     /// changes name fields the base holds – so the `i`th name is the
     /// base's, and only the value is read through the changes.
     fn at(&self, i: usize) -> Option<(&Name, &Value)> {
+        nixie_base::stack_guard!(None);
         match &self.0 {
             Shape::Flat(fields) => fields.get(i).map(|(n, v)| (n, v)),
             Shape::Over { base, .. } => {
@@ -592,6 +596,7 @@ impl Fields {
 
     /// How many overlays are laid one on another here.
     fn depth(&self) -> usize {
+        nixie_base::stack_guard!(0);
         match &self.0 {
             Shape::Flat(_) => 0,
             Shape::Over { base, .. } => 1 + base.depth(),
@@ -601,6 +606,7 @@ impl Fields {
     /// The number of fields.
     #[must_use]
     pub fn len(&self) -> usize {
+        nixie_base::stack_guard!(0);
         match &self.0 {
             Shape::Flat(fields) => fields.len(),
             Shape::Over { base, .. } => base.len(),

@@ -111,6 +111,7 @@ fn inner_add_labels(
     out_assigned: &mut Vec<String>,
     ctx: &mut Ctx,
 ) -> bool {
+    nixie_base::stack_guard!(false);
     *out_assigned = in_assigned.clone();
     let mut next_needs_label = first_labeled;
     let mut had_or_added = false;
@@ -320,6 +321,7 @@ fn flatten_all(stmts: Vec<Stmt>) -> Result<Vec<FlatStmt>> {
 
 /// `FixStmtSeq` + `ClassifyStmtSeq` for one statement.
 fn flatten(stmt: Stmt) -> Result<FlatStmt> {
+    nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
     Ok(match stmt {
         Stmt::Assign { ass, .. } => FlatStmt::Assign(ass),
         Stmt::When { exp, .. } => FlatStmt::When(exp),
@@ -403,6 +405,7 @@ fn flatten(stmt: Stmt) -> Result<FlatStmt> {
 /// Split a branch's statements into the unlabeled prefix and the labeled
 /// remainder, and flatten both.
 fn branch(mut stmts: Vec<Stmt>) -> Result<(Vec<FlatStmt>, Vec<LabeledStmt>)> {
+    nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
     let mut prefix = Vec::new();
     let mut i = 0;
     while i < stmts.len() && stmts[i].lbl().is_none() {

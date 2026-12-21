@@ -236,6 +236,13 @@ impl Parser {
     ///
     /// Returns the first [`SyntaxError`] encountered.
     pub fn parse_file(&mut self) -> Result<Module> {
+        let _ = nixie_base::stack::StackBudget::take_exhausted();
+        let module = self.parse_file_within_budget();
+        crate::error::settle(module)
+    }
+
+    /// [`Self::parse_file`]: the parse itself.
+    fn parse_file_within_budget(&mut self) -> Result<Module> {
         self.skip_to_module_header();
         self.parse_module()
     }
@@ -549,6 +556,7 @@ impl Parser {
     }
 
     fn parse_instance(&mut self) -> Result<Instance> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let start = self.expect_kw(Keyword::Instance)?.span;
         let module = self.expect_ident()?;
         let mut substitutions = Vec::new();
@@ -744,6 +752,7 @@ impl Parser {
     /// `Op == e`, `Op(a, b) == e`, `f[x \in S] == e`, `a \oplus b == e`,
     /// `-. x == e`, `x ^+ == e` – plus the `INSTANCE` variants of the first two.
     fn parse_definition(&mut self, local: bool, start: Span) -> Result<Unit> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let tok = self.peek().clone();
 
         // Prefix-operator definition: `SUBSET x == …`, or `-. z == …` where
@@ -1015,6 +1024,7 @@ impl Parser {
 
     /// Parse a bulleted list starting at the current `/\` or `\/`.
     fn parse_junction_list(&mut self, kind: Junct) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let start = self.peek().span;
         let col = self.peek().col();
         self.juncts.push((col, kind));
@@ -1072,6 +1082,7 @@ impl Parser {
     ///
     /// Returns the first [`SyntaxError`] encountered.
     pub fn parse_expr(&mut self, min_bp: u8) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.depth += 1;
         if self.depth > self.max_depth {
             let span = self.peek().span;
@@ -1089,6 +1100,7 @@ impl Parser {
     }
 
     fn parse_expr_inner(&mut self, min_bp: u8) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let mut lhs = self.parse_prefix()?;
         // The operator most recently applied at this level, for the
         // overlapping-range check that gives TLA+ its non-associativity.
@@ -1215,6 +1227,7 @@ impl Parser {
     }
 
     fn parse_prefix(&mut self) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let tok = self.peek().clone();
         let start = tok.span;
 
@@ -1258,6 +1271,7 @@ impl Parser {
     /// expression, and letting it absorb a following `(` would read the `(A)`
     /// of `WF_v(A)` as an application of `v`.
     fn parse_subscript(&mut self) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let start = self.peek().span;
         let tok = self.peek().clone();
         match tok.kind {
@@ -1332,6 +1346,7 @@ impl Parser {
     }
 
     fn parse_call_args(&mut self) -> Result<Vec<Expr>> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.expect_sym("(")?;
         self.bracket_depth += 1;
         let mut args = Vec::new();
@@ -1349,6 +1364,7 @@ impl Parser {
     }
 
     fn parse_name_or_apply(&mut self) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let start = self.peek().span;
 
         // Gather the leading `!`-separated path while it stays a pure name.
@@ -1513,6 +1529,7 @@ impl Parser {
     }
 
     fn parse_keyword_expr(&mut self, kw: Keyword, start: Span) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         match kw {
             Keyword::If => {
                 self.advance();
@@ -1645,6 +1662,7 @@ impl Parser {
     /// theorem statement. Only valid where an expression is expected; a
     /// top-level `ASSUME` unit is handled by [`Parser::parse_unit`].
     fn parse_assume_prove(&mut self, start: Span) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.advance(); // ASSUME
         let mut assumptions = Vec::new();
         loop {
@@ -1666,6 +1684,7 @@ impl Parser {
     }
 
     fn parse_assume_item(&mut self) -> Result<AssumeItem> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         if !self.peek().is_kw(Keyword::New) {
             return Ok(AssumeItem::Expr(self.parse_expr(1)?));
         }
@@ -1693,6 +1712,7 @@ impl Parser {
     }
 
     fn parse_case(&mut self, start: Span) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.expect_kw(Keyword::Case)?;
         let mut arms = Vec::new();
         let mut other = None;
@@ -1728,6 +1748,7 @@ impl Parser {
     }
 
     fn parse_sym_prefix(&mut self, tok: &Token, start: Span) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         // An operator with nothing after it that could be an operand is being
         // passed as a *value*: `TestOpArg( - )`, `BoxTest([])`. Checked before
         // the prefix readings below so that `-` and `[]` are covered too.
@@ -1860,6 +1881,7 @@ impl Parser {
     }
 
     fn parse_quant(&mut self, tok: &Token, start: Span) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let kind = match tok.text.as_str() {
             "\\A" => QuantKind::Forall,
             "\\E" => QuantKind::Exists,
@@ -1931,6 +1953,7 @@ impl Parser {
 
     /// `x, y \in S, <<a, b>> \in T`
     fn parse_bounds(&mut self) -> Result<Vec<Bound>> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let mut bounds = Vec::new();
         loop {
             // `x, y \in S` shares one domain across two patterns; the outer
@@ -1960,6 +1983,7 @@ impl Parser {
     }
 
     fn parse_angle(&mut self, start: Span) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.expect_sym("<<")?;
         self.bracket_depth += 1;
         let out = self.parse_angle_body(start);
@@ -1968,6 +1992,7 @@ impl Parser {
     }
 
     fn parse_angle_body(&mut self, start: Span) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         let mut items = Vec::new();
         if !self.peek().is_sym(">>") {
             loop {
@@ -2025,6 +2050,7 @@ impl Parser {
     /// `agent/memory/guides/tla-frontend-design.md` §1.0 names as an obstacle to LR(1) – a
     /// Pratt parser can simply look.
     fn parse_brace(&mut self, start: Span) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.expect_sym("{")?;
         self.bracket_depth += 1;
         let out = self.parse_brace_body(start);
@@ -2033,6 +2059,7 @@ impl Parser {
     }
 
     fn parse_brace_body(&mut self, start: Span) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         if self.eat_sym("}") {
             return Ok(Expr {
                 kind: ExprKind::SetEnum(Vec::new()),
@@ -2169,6 +2196,7 @@ impl Parser {
 
     /// Parse a `[ … ]` form, classified by [`Parser::scan_bracket_shape`].
     fn parse_bracket(&mut self, start: Span) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.expect_sym("[")?;
         self.bracket_depth += 1;
         let out = self.parse_bracket_body(start);
@@ -2177,6 +2205,7 @@ impl Parser {
     }
 
     fn parse_bracket_body(&mut self, start: Span) -> Result<Expr> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         match self.scan_bracket_shape() {
             BracketShape::FnConstruct => {
                 let bounds = self.parse_bounds()?;
@@ -2415,6 +2444,12 @@ static EOF_TOKEN_SENTINEL: Token = Token {
 ///
 /// Returns the first [`SyntaxError`] encountered in either phase.
 pub fn parse_file(src: &str) -> Result<ParsedFile> {
+    let _ = nixie_base::stack::StackBudget::take_exhausted();
+    crate::error::settle(parse_file_within_budget(src))
+}
+
+/// [`parse_file`]: the parse itself.
+fn parse_file_within_budget(src: &str) -> Result<ParsedFile> {
     let lexed = lexer::lex(src)?;
     let mut parser = Parser::new(lexed.tokens);
     let mut module = parser.parse_file()?;
@@ -2432,6 +2467,12 @@ pub fn parse_file(src: &str) -> Result<ParsedFile> {
 ///
 /// Returns the first [`SyntaxError`] encountered in either phase.
 pub fn parse_expr_str(src: &str) -> Result<Expr> {
+    let _ = nixie_base::stack::StackBudget::take_exhausted();
+    crate::error::settle(parse_expr_str_within_budget(src))
+}
+
+/// [`parse_expr_str`]: the parse itself.
+fn parse_expr_str_within_budget(src: &str) -> Result<Expr> {
     let lexed = lexer::lex(src)?;
     let mut parser = Parser::new(lexed.tokens);
     let expr = parser.parse_expr(0)?;

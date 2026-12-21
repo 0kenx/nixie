@@ -595,6 +595,7 @@ fn flatten_collect(
     out: &mut Vec<(TermId, TermId, Cmp)>,
     has_other: &mut bool,
 ) {
+    nixie_core::stack_guard!();
     let Some(t) = manager.get(term) else {
         *has_other = true;
         return;
@@ -848,6 +849,7 @@ impl<'a> Relaxation<'a> {
     }
 
     fn translate(&mut self, term: TermId) -> Option<LinExpr> {
+        nixie_core::stack_guard!(None);
         let n = self.manager.get(term)?;
         match &n.kind {
             TermKind::IntConst(k) => Some(LinExpr::constant(big_to_r64(k)?)),
@@ -875,6 +877,7 @@ impl<'a> Relaxation<'a> {
     }
 
     fn translate_mul(&mut self, args: &[TermId]) -> Option<LinExpr> {
+        nixie_core::stack_guard!(None);
         let mut coeff = Rational64::from_integer(1);
         let mut powers: HashMap<TermId, u32> = HashMap::new();
         let mut stack: Vec<TermId> = args.to_vec();
@@ -945,6 +948,7 @@ impl<'a> Relaxation<'a> {
         nodes: &mut usize,
         depth: usize,
     ) -> Option<NlDispatchResult> {
+        nixie_core::stack_guard!(None);
         *nodes += 1;
         if *nodes > MAX_BB_NODES || depth > MAX_BB_DEPTH {
             return None;
@@ -1342,6 +1346,7 @@ impl<'a> Relaxation<'a> {
         nodes: &mut usize,
         depth: usize,
     ) -> Option<NlDispatchResult> {
+        nixie_core::stack_guard!(None);
         let plan = self.plan_assert_true(d);
         match plan {
             AssertPlan::Done => {
@@ -1458,6 +1463,7 @@ impl<'a> Relaxation<'a> {
     /// constraints for `Done`; returns `SplitExpr` for a disequality the caller
     /// must branch on; `Skip` for unhandled shapes.
     fn plan_assert_true(&mut self, term: TermId) -> AssertPlan {
+        nixie_core::stack_guard!(AssertPlan::Done);
         let Some(n) = self.manager.get(term) else {
             return AssertPlan::Skip;
         };
@@ -1513,6 +1519,7 @@ impl<'a> Relaxation<'a> {
     /// `not`). Mirrors [`Self::plan_assert_true`] with negated comparisons;
     /// a negated equality becomes a disequality split.
     fn plan_assert_false(&mut self, term: TermId) -> AssertPlan {
+        nixie_core::stack_guard!(AssertPlan::Done);
         let Some(n) = self.manager.get(term) else {
             return AssertPlan::Skip;
         };
@@ -2135,6 +2142,7 @@ fn collect_terms(
     manager: &TermManager,
     out: &mut Vec<(BigInt, MonoKey)>,
 ) {
+    nixie_core::stack_guard!();
     let Some(n) = manager.get(term) else {
         return;
     };

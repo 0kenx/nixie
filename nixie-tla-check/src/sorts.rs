@@ -36,6 +36,7 @@ pub struct NoSort(pub String);
 /// sort: a state variable encoded at the wrong sort is a wrong answer, not a
 /// missing feature.
 pub fn sort_of(ty: &Type, tm: &mut TermManager) -> Result<SortId, NoSort> {
+    nixie_core::stack_guard!(Err(NoSort("stack budget exhausted".to_string())));
     match ty {
         Type::Bool => Ok(tm.sorts.bool_sort),
         Type::Int => Ok(tm.sorts.int_sort),
@@ -182,6 +183,7 @@ pub fn sort_of(ty: &Type, tm: &mut TermManager) -> Result<SortId, NoSort> {
 /// [`sort_of`], except that a function is the `@fun` datatype here (see the
 /// note on `Type::Set`).
 fn member_sort_of(ty: &Type, tm: &mut TermManager) -> Result<SortId, NoSort> {
+    nixie_core::stack_guard!(Err(NoSort("stack budget exhausted".to_string())));
     match ty {
         Type::Fun(d, r) => {
             let dom = sort_of(d, tm)?;

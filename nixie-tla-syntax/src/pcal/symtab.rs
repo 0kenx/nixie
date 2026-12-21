@@ -138,12 +138,14 @@ impl SymTab {
     }
 
     fn walk_labeled(&mut self, ls: &LabeledStmt, context: &str, ctype: &str) -> Result<()> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         self.insert(SymType::Label, &ls.label, context, 0, 0)
             .map_err(|_| dup_error(SymType::Label, &ls.label, context, ctype))?;
         self.walk_stmts(&ls.stmts, context)
     }
 
     fn walk_stmts(&mut self, stmts: &[FlatStmt], context: &str) -> Result<()> {
+        nixie_base::stack_guard!(Err(crate::error::SyntaxError::stack_budget_exhausted()));
         for s in stmts {
             match s {
                 FlatStmt::While {
@@ -488,11 +490,13 @@ fn fix_decl(d: &mut VarDecl, context: &str, tab: &SymTab) {
 }
 
 fn fix_labeled(ls: &mut LabeledStmt, context: &str, tab: &SymTab) {
+    nixie_base::stack_guard!();
     ls.label = tab.use_this(NameKind::Label, &ls.label, context);
     fix_stmts(&mut ls.stmts, context, tab);
 }
 
 fn fix_stmts(stmts: &mut [FlatStmt], context: &str, tab: &SymTab) {
+    nixie_base::stack_guard!();
     for s in stmts {
         match s {
             FlatStmt::Assign(ass) => {

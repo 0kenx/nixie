@@ -88,6 +88,7 @@ impl Simplifier {
     /// are unchanged -- caching a correct simplification of an unused subterm
     /// cannot change any other node's result.
     pub fn simplify(&mut self, term: TermId, manager: &mut TermManager) -> TermId {
+        nixie_core::stack_guard!(term);
         // Check cache first
         if let Some(&simplified) = self.cache.get(&term) {
             return simplified;
@@ -208,6 +209,7 @@ impl Simplifier {
     /// simplified. (If one were somehow missing, the call would start its own
     /// -- still iterative -- solve rather than misbehave.)
     fn simplify_impl(&mut self, term: TermId, manager: &mut TermManager) -> TermId {
+        nixie_core::stack_guard!(term);
         let Some(t) = manager.get(term).cloned() else {
             return term;
         };

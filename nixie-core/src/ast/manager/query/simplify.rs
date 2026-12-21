@@ -1202,6 +1202,7 @@ impl TermManager {
         memo: &mut FxHashMap<(TermId, u64), TermId>,
         depth: u32,
     ) -> TermId {
+        crate::stack_guard!(t);
         if depth == 0 {
             return t;
         }
@@ -1227,6 +1228,7 @@ impl TermManager {
         memo: &mut FxHashMap<(TermId, u64), TermId>,
         depth: u32,
     ) -> TermId {
+        crate::stack_guard!(t);
         if *fuel == 0 {
             return t;
         }
@@ -1361,6 +1363,7 @@ impl TermManager {
         memo: &mut FxHashMap<(TermId, u64), TermId>,
         depth: u32,
     ) -> TermId {
+        crate::stack_guard!(self.mk_and(args));
         // Each conjunct asserts its atom's polarity; the REST simplify
         // under it.  The extensions unwind exactly: an entry a parent had
         // set is restored, a FRESH entry is removed – a conjunct's

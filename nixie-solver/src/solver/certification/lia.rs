@@ -137,6 +137,7 @@ struct LinExpr {
 impl LinExpr {
     /// Add `factor * term` – false when the term is not linear.
     fn add_term(&mut self, term: TermId, factor: &BigRational, manager: &TermManager) -> bool {
+        nixie_core::stack_guard!(false);
         if factor.is_zero() {
             return true;
         }

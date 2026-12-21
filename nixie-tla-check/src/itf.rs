@@ -120,6 +120,7 @@ pub fn to_itf(trace: &Trace, vars: &[String], params: &[String], meta: &Meta) ->
 /// Render one TLA+ value as an ITF expression.
 #[must_use]
 pub fn value_to_itf(v: &Value) -> Json {
+    nixie_core::stack_guard!(serde_json::Value::Null);
     match v {
         Value::Bool(b) => json!(b),
         // Never a JSON number: ADR-015 requires the `#bigint` form for every

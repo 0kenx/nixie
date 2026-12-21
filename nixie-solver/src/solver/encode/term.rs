@@ -192,6 +192,7 @@ impl Solver {
         manager: &mut TermManager,
         depth: u32,
     ) {
+        nixie_core::stack_guard!();
         let eq_neg = Lit::neg(eq_var);
         for (a, b) in [(lhs, rhs), (rhs, lhs)] {
             let Some(bt) = manager.get(b) else {
@@ -401,12 +402,22 @@ impl Solver {
     /// crashing the process with a stack overflow or trusting a partial model.
     /// Nothing is memoised on this path – the term was *not* encoded, and a
     /// later shallower occurrence must still get a real encoding.
+    /// The stand-in of the stack budget (`nixie_core::stack`): what the
+    /// encoder's own depth limit hands back – the term's own atom, with the
+    /// check flagged as over depth, so that it answers `unknown`.
+    fn stack_budget_stand_in(&mut self, term: TermId) -> Lit {
+        self.asserted.encode_depth_exceeded = true;
+        let var = self.get_or_create_var(term);
+        Lit::pos(var)
+    }
+
     pub(crate) fn encode_depth(
         &mut self,
         term: TermId,
         manager: &mut TermManager,
         depth: u32,
     ) -> Lit {
+        nixie_core::stack_guard!(self.stack_budget_stand_in(term));
         let lit = self.encode_depth_memoized(term, manager, depth);
         // Depth 0 is every *top-level* entry into the encoder – `encode`, and
         // the lemma emitters that call `encode_depth(.., 0)` directly.  The
@@ -427,6 +438,7 @@ impl Solver {
         manager: &mut TermManager,
         depth: u32,
     ) -> Lit {
+        nixie_core::stack_guard!(self.stack_budget_stand_in(term));
         // The polarity the And/Or arms would emit clauses under right now.
         // This must be the same lookup those arms perform; the map is not
         // mutated while an encode is in flight, so the two reads agree.
@@ -531,6 +543,7 @@ impl Solver {
         manager: &mut TermManager,
         depth: u32,
     ) -> Lit {
+        nixie_core::stack_guard!(self.stack_budget_stand_in(term));
         // Clone the term data to avoid borrowing issues
         let Some(t) = manager.get(term).cloned() else {
             let var = self.get_or_create_var(term);
@@ -1153,6 +1166,7 @@ impl Solver {
         manager: &mut TermManager,
         depth: u32,
     ) -> Lit {
+        nixie_core::stack_guard!(self.stack_budget_stand_in(term));
         let result_var = self.get_or_create_var(term);
         let result = Lit::pos(result_var);
 
@@ -1205,6 +1219,7 @@ impl Solver {
         manager: &mut TermManager,
         depth: u32,
     ) -> Lit {
+        nixie_core::stack_guard!(self.stack_budget_stand_in(term));
         let result_var = self.get_or_create_var(term);
         let result = Lit::pos(result_var);
 
@@ -1255,6 +1270,7 @@ impl Solver {
         manager: &mut TermManager,
         depth: u32,
     ) -> Lit {
+        nixie_core::stack_guard!(self.stack_budget_stand_in(term));
         // Check if this is a boolean equality or theory equality
         // Extract the array domain sort (if any) in a SEPARATE borrow
         // before `lhs_term`, and immediately pre-create the
@@ -1417,6 +1433,7 @@ impl Solver {
         manager: &mut TermManager,
         depth: u32,
     ) -> Lit {
+        nixie_core::stack_guard!(self.stack_budget_stand_in(term));
         // `distinct` beyond a small arity is *not* one flat constraint but
         // a family, and the encoding is chosen per shape (Z3's
         // `euf_internalize.cpp`, `add_distinct_axiom` /

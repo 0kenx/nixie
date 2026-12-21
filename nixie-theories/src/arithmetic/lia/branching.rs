@@ -166,6 +166,7 @@ impl LiaSolver {
     /// branch-and-bound alone is a sound and (for bounded problems) complete
     /// integrality procedure.
     fn branch_and_bound(&mut self, depth: usize) -> Result<bool> {
+        nixie_core::stack_guard!(Ok(false));
         if depth > self.max_depth {
             return Err(NixieError::Internal(
                 "branch-and-bound depth limit exceeded".to_string(),
@@ -321,6 +322,7 @@ impl LiaSolver {
         &mut self,
         depth: usize,
     ) -> Result<Option<FxHashMap<VarId, Rational64>>> {
+        nixie_core::stack_guard!(Ok(None));
         if depth > self.max_depth {
             return Err(NixieError::Internal(
                 "branch-and-bound depth limit exceeded".to_string(),

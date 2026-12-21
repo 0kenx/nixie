@@ -244,6 +244,7 @@ impl<'a> Lowerer<'a> {
     }
 
     pub(crate) fn bag_desugar(&mut self, name: &str, args: &[KeraRef]) -> Option<KeraRef> {
+        nixie_base::stack_guard!(None);
         // `IF e ∈ DOMAIN b THEN b[e] ELSE 0` over a shared operand pair.
         let copies_in = |_this: &mut Self, e: &KeraRef, b: &KeraRef| -> KeraRef {
             let dom = Kera::Domain(Rc::clone(b)).rc();
@@ -458,6 +459,7 @@ impl<'a> Lowerer<'a> {
     /// a throwaway lowerer so nothing lands in the real caches. For
     /// `Repeat`/`MkSeq` counts, whose finiteness the lowering depends on.
     pub(crate) fn ground_int_expr(&mut self, e: &'a Expr) -> Option<crate::value::Value> {
+        nixie_base::stack_guard!(None);
         let mut probe = Lowerer::new();
         probe.scopes = self.scopes.clone();
         probe.defs = self.defs.clone();
@@ -473,6 +475,7 @@ impl<'a> Lowerer<'a> {
     /// a throwaway lowerer like [`Self::ground_int_expr`]. For `Variant`
     /// tags, whose constructor the literal names.
     pub(crate) fn ground_str_expr(&mut self, e: &'a Expr) -> Option<String> {
+        nixie_base::stack_guard!(None);
         let mut probe = Lowerer::new();
         probe.scopes = self.scopes.clone();
         probe.defs = self.defs.clone();
@@ -493,6 +496,7 @@ impl<'a> Lowerer<'a> {
     /// Read an argument as an *operator*: a defined name, an operator
     /// parameter already in scope, or a `LAMBDA`.
     pub(crate) fn as_operator(&self, arg: &'a Expr) -> Option<Binding<'a>> {
+        nixie_base::stack_guard!(None);
         match &arg.kind {
             ExprKind::Lambda { params, body } => Some(Binding::Op {
                 params: params.iter().map(|p| (p.name.clone(), 0)).collect(),

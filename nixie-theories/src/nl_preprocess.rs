@@ -699,6 +699,7 @@ fn canonical_monomial(a: TermId, b: TermId, manager: &mut TermManager) -> Option
 /// atoms contribute themselves; `±1` constants fold; anything else cannot
 /// be a monomial factor here.
 fn collect_factors(sym: TermId, manager: &TermManager, out: &mut Vec<TermId>) -> Option<()> {
+    nixie_core::stack_guard!(None);
     let n = manager.get(sym)?;
     match &n.kind {
         TermKind::Var(_) => {
@@ -765,6 +766,7 @@ pub fn eval_rational(
     env: &HashMap<TermId, num_rational::BigRational>,
     manager: &TermManager,
 ) -> Option<num_rational::BigRational> {
+    nixie_core::stack_guard!(None);
     use num_rational::BigRational;
     enum Frame {
         Expand(TermId),
@@ -956,6 +958,7 @@ pub(crate) fn eval_bool_rational(
     env: &HashMap<TermId, num_rational::BigRational>,
     manager: &TermManager,
 ) -> Option<bool> {
+    nixie_core::stack_guard!(None);
     use num_rational::BigRational;
     let n = manager.get(term)?;
     match &n.kind {

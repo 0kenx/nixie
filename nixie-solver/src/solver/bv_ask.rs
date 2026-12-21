@@ -911,6 +911,7 @@ impl<'a> Walk<'a> {
     /// one, a singleton bound, a polynomial with its bounded atoms read as
     /// their constants, an `ite` whose condition the context has decided.
     fn ctx_value(&self, t: TermId, depth: u32) -> BvVal {
+        nixie_core::stack_guard!(BvVal::Opaque);
         let base = self.memo.bv(&t);
         match &base {
             BvVal::Const(_) | BvVal::Opaque => return base,
@@ -1083,6 +1084,7 @@ impl<'a> Walk<'a> {
 
     /// The literal `t` under polarity `s` (read negatively when `false`).
     fn formula(&mut self, t: TermId, s: bool) -> Res {
+        nixie_core::stack_guard!(Res::U(None));
         if self.fuel == 0 || self.depth >= FORMULA_DEPTH {
             return Res::U(None);
         }
@@ -1150,6 +1152,7 @@ impl<'a> Walk<'a> {
     /// disjunct decided true makes a disjunction true; the decided rest
     /// drops out, which preserves the formula.
     fn junction(&mut self, lits: Vec<(TermId, bool)>, is_and: bool) -> Res {
+        nixie_core::stack_guard!(Res::U(None));
         self.depth += 1;
         let mark = self.mark();
         let n = lits.len();
@@ -1213,6 +1216,7 @@ impl<'a> Walk<'a> {
 
     /// `(ite c a b)` under polarity `s`: a branch under its guard assumed.
     fn ite(&mut self, c: TermId, a: TermId, b: TermId, s: bool) -> Res {
+        nixie_core::stack_guard!(Res::U(None));
         if let Value::Bool(v) = self.memo.value(&c) {
             return self.formula(if v { a } else { b }, s);
         }
