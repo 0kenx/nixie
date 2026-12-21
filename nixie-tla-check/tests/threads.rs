@@ -49,6 +49,26 @@ Never == [](n = 0 ~> n = 5)
 ====
 "#;
 
+/// One state reached from many parents of one layer – every fifth of
+/// `0..N` steps to it – with a violation in it alone, and the first of
+/// those parents slow to expand where the others are quick: the threads
+/// offer the state from a parent the one-threaded search reaches later,
+/// and the race is lost by the one it reaches first.
+const FANIN: &str = r#"
+---- MODULE Fanin ----
+EXTENDS Integers
+CONSTANTS N
+VARIABLE x
+Init == x \in 0..N
+Slow0(v) == \A i \in 1..(IF v = 0 THEN 200 ELSE 1):
+             \A j \in 1..200: \A k \in 1..20: (i * j + k + v) % 3 >= 0
+Next == /\ x' = 10000 + (x % 5)
+        /\ (x # 0 \/ Slow0(x))
+Spec == Init /\ [][Next]_x
+Low == x # 10000
+====
+"#;
+
 /// Two processes with nothing in common: the reduction's smallest subject.
 const CYCLE: &str = r#"
 ---- MODULE Cycle ----
@@ -237,6 +257,33 @@ fn a_violated_invariant_is_reported_as_the_one_thread_reports_it() {
     assert!(
         reports[0]
             .ends_with("; states 75 generated 169 depth 10 evaluations 155 kept 70 reduced 0"),
+        "{}",
+        reports[0]
+    );
+}
+
+#[test]
+fn a_state_reached_from_many_parents_of_a_layer_is_reported_from_the_first() {
+    // TLC: `Invariant Low is violated.`, `x = 0` then `x = 10000`, 202
+    // states generated, 202 distinct states found, depth 1. A thread that
+    // finds a state another thread of the layer offered takes its edge to
+    // the offer; the state is the one-threaded search's at its first
+    // generation, and so is the violation in it – whichever thread
+    // offered it, the trace and the counters are the one thread's.
+    let runs = everywhere(
+        FANIN,
+        "CONSTANTS N = 200\nSPECIFICATION Spec\nINVARIANTS Low\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("Invariant Low\n"), "{}", reports[0]);
+    assert!(
+        reports[0].contains("\n  /\\ x = 0\nState 1:\n  /\\ x = 10000\n"),
+        "{}",
+        reports[0]
+    );
+    assert!(
+        reports[0].ends_with("; states 202 generated 202 depth 1 evaluations 202 kept 0 reduced 0"),
         "{}",
         reports[0]
     );
