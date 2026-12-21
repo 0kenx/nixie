@@ -12,7 +12,9 @@ A contribution lands on `main` only after:
    check, `cargo doc`, the gates (§3), the `no_std` configuration and
    both shipped wasm profiles (§4).
 2. `just test` is green: every test of every crate, with every feature on
-   (`cargo nextest run --workspace --all-features --lib --bins --tests`).
+   (`--workspace --all-features --lib --bins --tests`, built into a
+   nextest archive and run from it, so the build's slot is free while the
+   tests run: [`engineering.md`](engineering.md) §1.8).
 3. `just test-doc` is green: the doc-tests, which include the extension
    recipes of [`extension-points.md`](extension-points.md).
 4. A change to a solving path – the SAT core, a theory, the combination,

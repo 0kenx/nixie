@@ -8,8 +8,7 @@
 //! `#![cfg(...)]` gates keep working. nextest still runs every test in its
 //! own process; only the binary is shared. Test names gain the file stem as a
 //! prefix (`foo.rs`'s `bar` is now `foo::bar`), so run one file with
-//! `cargo nextest run -p nixie-core -E 'test(/^foo::/)'` or
-//! `cargo test -p nixie-core --test integration foo::`.
+//! `just t nixie-core 'test(/^foo::/)'`.
 //!
 //! `autotests = false` in Cargo.toml means a new `tests/*.rs` file is NOT
 //! picked up by itself: add it below (or as a standalone `[[test]]` in

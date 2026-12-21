@@ -262,11 +262,12 @@ fresh (but fully reproducible) slice of each logic's formula space.
 
 ### Running it
 
-Two `cargo test` entry points under `tests/`:
+Two test entry points under `tests/`, run by `just test` and from an
+archive on their own (`agent/memory/guides/build-slots.md`):
 
 1. **Always-on smoke test** (`tests/difftest_smoke.rs`) – a fixed seed,
-   ~25 generated cases per logic (100 total). Runs as part of a plain
-   `cargo test` in this crate with **no extra flags**. Like the existing
+   ~25 generated cases per logic (100 total). Runs as part of `just test`
+   with **no extra flags**. Like the existing
    `z3_runner` tests, it self-skips (prints a message, does not fail) when
    no `z3` binary is found on `PATH`, so CI without Z3 is never affected.
    Whenever Z3 *is* present, this is a real regression check: an Nixie
@@ -276,7 +277,9 @@ Two `cargo test` entry points under `tests/`:
    environment variable so it never runs by accident:
 
    ```bash
-   NIXIE_DIFFTEST=1 cargo test --test difftest_full -- --nocapture
+   cargo nextest archive --workspace --all-features --lib --bins --tests --archive-file target/tests.tar.zst
+   NIXIE_DIFFTEST=1 cargo nextest run --archive-file target/tests.tar.zst \
+     -E 'package(nixie-z3-parity) & binary(difftest_full)' --no-capture
    ```
 
    Tunable via:
@@ -355,7 +358,7 @@ z3 --version  # Should print version info
 Check that Nixie builds successfully:
 ```bash
 cd ../../nixie
-cargo test
+just test
 ```
 
 ### Timeout issues

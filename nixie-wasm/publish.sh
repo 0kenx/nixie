@@ -69,9 +69,10 @@ if [ -n "$(git status --porcelain)" ]; then
     fi
 fi
 
-# Run tests
+# Run the tests from a nextest archive: the development shell's cargo shim
+# refuses a bare `cargo test` (spec/system/engineering.md §1.8)
 print_step "Running tests..."
-cargo test
+just test
 
 # Check for warnings
 print_step "Checking for warnings..."

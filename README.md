@@ -16,7 +16,7 @@ cargo build --release                          # the solver: target/release/nixi
 cargo build --release -p nixie-tla-check       # the TLA+ model checker: target/release/nixie-tla
 cargo build --release -p nixie-tla-check --features server   # ... with `nixie-tla server` (Apalache's gRPC command executor)
 just wasm                                     # the WebAssembly package (wasm-pack)
-cargo nextest run --workspace --all-features   # the test suite
+just test                                     # the test suite, from a nextest archive
 just verify                                   # build, clippy, fmt, docs, the gates, no_std and wasm checks
 ```
 
@@ -27,6 +27,20 @@ the front end, the wasm `cdylib` and the tooling are built on request.
 the merge gate is `just verify` and `just test`, run locally. Some
 soundness pins read two gitignored corpora; [`agent/memory/guides/corpora.md`](agent/memory/guides/corpora.md)
 says how to fetch them and what a fresh clone runs without them.
+
+The development shell is the Nix flake (`direnv allow` once, or
+`nix develop`). In it `cargo` is a shim that leases one of two shared
+build slots for a build, so every checkout of this repository – the main
+one and its worktrees – compiles into the same build directories and links
+the final artifacts into its own `./target`; `just cargo-slots` shows who
+holds a slot and who waits. A waiting build prints
+`cargo-slot: waiting for a build slot`; exit status 75 means the queue
+refused the build, not that it failed. Tests run from a nextest archive
+(`just test`, `just t <package> [filter]`), which gives the slot back
+before the tests run, and the shim refuses a bare `cargo test`. The rules
+are [`spec/system/engineering.md`](spec/system/engineering.md) §1.8
+([ADR 0033](spec/ADRs/0033-shared-build-slots.md)); the runbook is
+[`agent/memory/guides/build-slots.md`](agent/memory/guides/build-slots.md).
 
 An integer that overflows is a panic in every build: `release` carries
 `overflow-checks`, with it every profile that inherits `release`, and only

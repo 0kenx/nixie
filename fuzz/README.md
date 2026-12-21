@@ -10,6 +10,17 @@ Install cargo-fuzz (requires nightly Rust):
 cargo install cargo-fuzz
 ```
 
+In the repository's development shell (the Nix flake) `cargo` is a shim that
+leases a shared build slot for a build or a run
+([`spec/system/engineering.md`](../spec/system/engineering.md) §1.8). The
+fuzz workspace is its own and builds outside that pool: `just fuzz-run`
+names the target directory, which is the shim's opt-out. A `cargo fuzz`
+command typed by hand does the same with
+`CARGO_TARGET_DIR=target cargo +nightly fuzz run …` from this directory
+(the target directory is `fuzz/target` either way); without it the
+nightly build lands in a shared slot and the run holds the slot for as
+long as the fuzzer runs.
+
 ## Fuzz Targets
 
 ### fuzz_smtlib_parser

@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# One attempt under the scheduler's inherited worktree and slot locks.
+set -euo pipefail
+root=$1 slot=$2 toplevel=$3 common_dir=$4 real_cargo=$5 sub=$6
+shift 6
+shim_self=${BASH_SOURCE[0]}
+build_dir=$root/$slot
+# Older shims truncate the lock on open, clearing its checkout marker.
+"$toplevel/scripts/cargo-slot/invalidate-local" "$build_dir" "$toplevel" "$root/$slot.lock"
+
+stamp=$root/$slot.gc-stamp
+if [[ ! -f $root/state/gc-$slot.disabled && -z $(find "$stamp" -mmin -360 2>/dev/null) ]]; then
+	if python3 "${shim_self%/*}/collect.py" leased "$build_dir"; then touch "$stamp"; fi
+fi
+
+export CARGO_BUILD_BUILD_DIR=$build_dir
+
+# Dependencies compile once for the whole pool through sccache (see
+# sccache-rustc). A caller's own non-sccache wrapper wins; an unusable sccache
+# server (restricted sandboxes) builds without the cache and says why.
+# NIXIE_USE_SCCACHE=0 opts out.
+enable_sccache() {
+	local bin start_lock output status=0
+	case ${NIXIE_USE_SCCACHE:-1} in 0 | false | no) return 0 ;; esac
+	case ${RUSTC_WRAPPER:-} in "" | sccache | */sccache) ;; *) return 0 ;; esac
+	bin=$(command -v sccache) || return 0
+	# Start the server only when none answers (`--start-server` would orphan
+	# a live one, see sccache-server), serialized so concurrent shims cannot
+	# race two servers up. The daemon outlives this build: it must not inherit
+	# the admission or slot lock, or it holds them until the server exits;
+	# `flock -o` keeps the start lock out of it too.
+	start_lock=${SCCACHE_SERVER_UDS:-${TMPDIR:-/tmp}/sccache-$(id -u)}.start.lock
+	# Neither flock (it opens the lock file) nor sccache (it binds the socket)
+	# creates the socket's directory, which a fresh machine lacks for the dev
+	# shell's ~/.cache/nixie default; without it every build skips the cache.
+	output=$(
+		{
+			for fd in $NIXIE_CARGO_SLOT_FDS; do exec {fd}>&-; done
+			# shellcheck disable=SC2174 # owner-only applies to the socket directory only, not its parents
+			mkdir -p -m 700 -- "$(dirname -- "$start_lock")" &&
+				timeout 10 flock -o "$start_lock" python3 "${shim_self%/*}/sccache-server" "$bin"
+		} 2>&1
+	) || status=$?
+	if ((status)); then
+		echo "cargo-slot: sccache server unavailable (exit $status); building without the dependency cache" >&2
+		[[ -z $output ]] || printf '%s\n' "$output" >&2
+		return 0
+	fi
+	export NIXIE_SCCACHE=$bin NIXIE_SCCACHE_DEPS=${CARGO_HOME:-$HOME/.cargo}
+	export RUSTC_WRAPPER=${shim_self%/*}/sccache-rustc
+}
+enable_sccache
+
+# Only intercept commands whose stdout is a Cargo artifact stream. Test/program
+# output and options with another output contract go directly to the caller.
+record_build() {
+	local format=$1 key=$2 mode=filter arg value
+	shift 2
+	local -a command=("$@") formats=() status
+	local i
+	for ((i = 0; i < ${#command[@]}; i++)); do
+		arg=${command[i]}
+		case $arg in
+		--) break ;;
+		--help | -h | --version | -V | --unit-graph | --build-plan | --future-incompat-report)
+			"$real_cargo" "${command[@]}" && return 0
+			return $?
+			;;
+		"$format") formats+=("${command[i + 1]:-}") ;;
+		"$format"=*) formats+=("${arg#*=}") ;;
+		esac
+	done
+	if ((${#formats[@]})); then
+		for value in "${formats[@]}"; do
+			if [[ ! $value =~ ^json([-a-z]*)(,json[-a-z]*)*$ ]]; then
+				"$real_cargo" "${command[@]}" && return 0
+				return $?
+			fi
+		done
+		mode=forward
+	else
+		command=("${command[@]:0:i}" "$format=json-render-diagnostics" "${command[@]:i}")
+	fi
+	"$real_cargo" "${command[@]}" | python3 "$toplevel/scripts/cargo-slot/record.py" \
+		"$build_dir" "$common_dir" "$toplevel" "$key" "$mode" || {
+		status=("${PIPESTATUS[@]}")
+		((status[0] == 0)) || return "${status[0]}"
+		return "${status[1]}"
+	}
+}
+build_key() {
+	local -a key=("${PWD#"$toplevel"}" "${CARGO_BUILD_TARGET:-}" "${CARGO_ENCODED_RUSTFLAGS:-}" "${RUSTFLAGS:-}" "${RUSTUP_TOOLCHAIN:-}")
+	while (($#)); do
+		case $1 in
+		--)
+			key+=("$@")
+			break
+			;;
+		--archive-file | --zstd-level | --color | --message-format | --cargo-message-format | --jobs | --build-jobs | -j)
+			(($# < 2)) || shift
+			;;
+		--archive-file=* | --zstd-level=* | --color=* | --message-format=* | --cargo-message-format=* | \
+			--jobs=* | --build-jobs=* | -j?* | --quiet | -q | --verbose | -v) ;;
+		*) key+=("$1") ;;
+		esac
+		shift
+	done
+	printf '%s\0' "${key[@]}" | sha256sum | cut -d' ' -f1
+}
+
+case $sub in
+build | b | check | c | clippy) format=--message-format ;;
+nextest) format=--cargo-message-format ;;
+*) format= ;;
+esac
+if [[ -n $format ]]; then
+	record_build "$format" "$(build_key "$@")" "$@"
+	exit $?
+fi
+# The lock fd is inherited by cargo, so the slot stays leased until the build exits.
+exec "$real_cargo" "$@"

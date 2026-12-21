@@ -96,8 +96,9 @@ fn els_rewrite_detects_falsified_clause_as_unsat() {
 /// full-assignment guard honestly returned `Unknown` on a SATISFIABLE
 /// instance (before that guard existed this was the false-`Sat` shape).
 ///
-/// Slow (tens of seconds in debug): run explicitly with
-/// `cargo nextest run -p nixie-sat --runignored only --test els_value_filter_soundness`.
+/// Slow (tens of seconds in debug): run explicitly, from the archive `just test` builds
+/// (`cargo nextest archive --workspace --all-features --lib --bins --tests --archive-file target/tests.tar.zst`),
+/// with `cargo nextest run --archive-file target/tests.tar.zst --run-ignored only -E 'package(nixie-sat) & binary(els_value_filter_soundness)'`.
 #[test]
 #[ignore = "slow: full solve of a 2720-var instance; run with --runignored"]
 fn els_constraints_17_mid_search_rewrite_answers_sat_not_unknown() {

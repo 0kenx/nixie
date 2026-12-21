@@ -56,6 +56,24 @@ documented. Each rule names the decision behind it.
    its reason. `just member-check` builds every member alone and reads
    the resolved features back from cargo (ADR
    [0020](../ADRs/0020-member-builds-alone.md)).
+8. **A build leases a slot of the shared pool.** In the development
+   shell `cargo` is the shim `scripts/cargo-slot/cargo`: a build, a
+   check, a clippy run or a documentation build leases one of the pool's
+   two build directories, compiles there and links its final artifacts
+   into the invoking checkout's `./target`, so every checkout of the
+   repository shares what it compiles. A build that finds every slot
+   leased waits in the queue; exit status 75 is the queue's refusal, not
+   a failure, and the build is submitted again. The pool is not left to
+   dodge a wait (`CARGO_TARGET_DIR`, `CARGO_BUILD_BUILD_DIR`,
+   `--target-dir`, `NIXIE_CARGO_SLOTS=0`): those are for what cannot
+   build in a pool – a fuzz target, Miri, a gate that reads what the
+   compiler emits into a directory it names – and for the escape hatch a
+   handoff names. Tests run from a nextest archive (`just test`,
+   `just t <package> [filter]`), which gives the slot back before the
+   tests run; the shim refuses `cargo test`, and a doc test holds its
+   slot for its run. The pool is collected with `just cargo-slots-gc`
+   and never deleted by hand (ADR
+   [0033](../ADRs/0033-shared-build-slots.md)).
 
 ## 2. Module layout
 
@@ -204,7 +222,9 @@ what the manifests or the call sites can prove, and never the tree's state.
    another step is never swept into a commit.
 3. Worktrees, branches and artifacts created for a step are removed when it
    lands; a precompiled binary of a landed commit may be kept under the
-   gitignored `precompile/` as a measurement baseline.
+   gitignored `precompile/` as a measurement baseline. The shared build
+   pool is none of a step's artifacts (§1.8): a removed checkout's units
+   age out of it, and only `just cargo-slots-gc` collects it.
 4. The verification bar is [`verification.md`](verification.md) §1; the
    landing gate for a solving change is [`measurement.md`](measurement.md)
    §2.

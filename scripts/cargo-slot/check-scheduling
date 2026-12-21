@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+"""Exercise scheduling through the real shim with controllable Cargo children."""
+from contextlib import ExitStack
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from unittest.mock import patch
+
+import evict
+import schedule
+from record import record
+
+HERE = Path(__file__).resolve().parent
+
+
+def until(predicate):
+    deadline = time.monotonic() + 10
+    while not predicate():
+        assert time.monotonic() < deadline, predicate
+        time.sleep(0.025)
+
+
+def check_removed_repository(tmp, checkout, env):
+    pool = tmp / "gc-pool"
+    slot = pool / "0"
+    profile = slot / "debug"
+    profile.mkdir(parents=True)
+    (pool / "0.lock").touch()
+    (profile / ".cargo-build-lock").touch()
+    env = dict(env, NIXIE_CARGO_SLOT_ROOT=str(pool), GIT_CEILING_DIRECTORIES=str(tmp.parent))
+
+    def collect(*args, cwd=checkout):
+        return subprocess.run(["python3", HERE / "collect.py", *args], cwd=cwd, env=env,
+                              capture_output=True, text=True, timeout=10)
+
+    gate = tmp / "gate"
+    subprocess.run(["git", "init", "-q", gate], check=True)
+    stale = "debug/build/pkg/0000000000000001"
+    live = "debug/build/pkg/0000000000000002"
+    for unit in (stale, live):
+        (slot / unit).mkdir(parents=True)
+        os.utime(slot / unit, (time.time() - 2 * 3600,) * 2)
+    record(slot, str(gate / ".git"), str(gate), "check", {stale}, True)
+    manifest, = (pool / "state/roots/0").glob("*.json")
+    # A Git error in an existing repository must still stop collection.
+    (gate / ".git/HEAD").unlink()
+    broken = collect("gc", "--hours", "1", "--apply")
+    assert broken.returncode and (slot / stale).exists() and manifest.exists(), broken.stderr
+    shutil.rmtree(gate)
+
+    preview = collect("gc", "--hours", "1")
+    assert preview.returncode == 0 and "fatal:" not in preview.stderr, preview.stderr
+    assert (slot / stale).exists()
+    # A missing repo alone cannot satisfy the roots rollout check.
+    blocked = collect("gc", "--mode", "roots", "--apply", cwd=tmp)
+    assert blocked.returncode and "needs a Git checkout" in blocked.stderr, blocked.stderr
+    record(slot, str(checkout / ".git"), str(checkout), "check", {live}, True)
+    report = collect("report")
+    assert report.returncode == 0 and "fatal:" not in report.stderr, report.stderr
+    sweep = collect("gc", "--mode", "roots", "--retired-hours", "3", "--apply")
+    assert sweep.returncode == 0 and "1 protected" in sweep.stderr and "1 at 3h retired" in sweep.stderr, sweep.stderr
+    assert json.loads(manifest.read_bytes())["retired"] == [stale]
+    assert (slot / stale).exists() and (slot / live).exists()
+
+    sweep = collect("gc", "--hours", "1", "--apply")
+    assert sweep.returncode == 0 and "fatal:" not in sweep.stderr, sweep.stderr
+    assert not (slot / stale).exists() and not manifest.exists()
+
+
+def check(tmp):
+    a = tmp / "tree A"
+    a.mkdir()
+    shutil.copytree(HERE, a / "scripts/cargo-slot", ignore=shutil.ignore_patterns("__pycache__"))
+    git = ["git", "-C", a]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "scripts"], check=True)
+    subprocess.run([*git, "-c", "user.name=test", "-c", "user.email=test@localhost",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "fixture"], check=True)
+    trees = [a]
+    for n in range(12):
+        tree = tmp / f"tree {n}"
+        subprocess.run([*git, "worktree", "add", "-q", "--detach", tree], check=True)
+        trees.append(tree)
+
+    # New pools keep their files outside the common Git directory.
+    fresh = tmp / "fresh"
+    subprocess.run(["git", "init", "-q", fresh], check=True)
+    settings = {k: v for k, v in os.environ.items() if k != "NIXIE_CARGO_SLOT_ROOT"}
+    for _ in range(2):
+        subprocess.run(["python3", HERE / "location.py"], cwd=fresh, env=settings, check=True)
+        assert (fresh / ".git/cargo-slots").samefile(fresh / ".nixie-cargo-slots")
+
+    # The fixture starts with a legacy pool. A live lease must remain the
+    # same open file through relocation and older worktrees must see it.
+    legacy = a / ".git/cargo-slots"
+    legacy.mkdir()
+    dest = a / ".nixie-cargo-slots"
+    migrate = ["python3", HERE / "location.py", "--migrate"]
+    dest.mkdir()
+    collision = subprocess.run(migrate, cwd=trees[1], env=settings, stderr=subprocess.PIPE)
+    assert collision.returncode and not legacy.is_symlink()
+    dest.rmdir()
+    with (legacy / "1.lock").open("w") as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX)
+        for tree in (trees[1], a):
+            subprocess.run(migrate, cwd=tree, env=settings, check=True)
+            assert legacy.is_symlink() and dest.samefile(legacy)
+            assert os.path.samefile(lease.fileno(), legacy / "1.lock")
+    pool = tmp / "pool"
+    pool.mkdir()
+    queue = pool / "state/queue"
+    stub = tmp / "cargo"
+    stub.write_text("""#!/bin/sh
+echo "$CARGO_BUILD_BUILD_DIR" >> "$BARRIER/$JOB.started"
+while [ ! -f "$BARRIER/$JOB.finish" ]; do sleep 0.05; done
+exit "${RESULT:-0}"
+""")
+    stub.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NIXIE_CARGO_")
+           and k not in ("CARGO_BUILD_BUILD_DIR", "CARGO_TARGET_DIR")}
+    env.update(PATH=f"{tmp}:{env['PATH']}", BARRIER=str(tmp), NIXIE_CARGO_SLOTS="2",
+               NIXIE_CARGO_SLOT_ROOT=str(pool), NIXIE_USE_SCCACHE="0")
+    check_removed_repository(tmp, a, env)
+    jobs = []
+
+    def submit(tree, name, *args, **settings):
+        proc = subprocess.Popen([a / "scripts/cargo-slot/cargo", *args], cwd=tree,
+                                env=dict(env, JOB=name, **settings), stderr=subprocess.PIPE, text=True)
+        jobs.append(proc)
+        return proc
+
+    def started(name, count=1):
+        path = tmp / f"{name}.started"
+        until(lambda: path.exists() and len(path.read_text().splitlines()) >= count)
+        return path.read_text().splitlines()[-1]
+
+    def queued(proc):
+        until(lambda: list(queue.glob(f"*-{proc.pid}")))
+        return next(queue.glob(f"*-{proc.pid}"))
+
+    def finish(proc, name, code=0):
+        (tmp / f"{name}.finish").touch()
+        assert proc.wait(timeout=10) == code, proc.stderr.read()
+
+    def collect(*args):
+        return subprocess.Popen(["python3", HERE / "collect.py", "gc", *args], cwd=a, env=env,
+                                stderr=subprocess.PIPE, text=True)
+
+    def control(*args):
+        return subprocess.check_output(["python3", HERE / "control.py", *map(str, args)],
+                                       cwd=a, env=env, text=True)
+
+    try:
+        old = submit(a, "old", "clippy")
+        warm = started("old")
+        follow = submit(a, "archive", "nextest", "archive", "--archive-file", "out")
+        queued(follow)
+        third = submit(a, "third", "check")
+        assert third.wait(timeout=5) == 75
+        assert not (tmp / "archive.started").exists()
+        young = submit(trees[1], "young", "check", RESULT="37")
+        other = started("young")
+        assert other != warm
+        normal = submit(trees[2], "ordinary", "check")
+        queued(normal)
+        urgent = submit(trees[3], "urgent", "check", NIXIE_CARGO_EMERGENCY="1")
+        assert started("urgent") == other
+        assert queued(young).name.startswith("01-")
+        assert old.poll() is None and normal.poll() is None
+        finish(urgent, "urgent")
+        assert started("young", 2) == other
+        assert not (tmp / "ordinary.started").exists()
+        finish(young, "young", code=37)
+        started("ordinary")
+        finish(normal, "ordinary")
+        assert not (tmp / "archive.started").exists()
+        finish(old, "old")
+        assert started("archive") == warm
+        finish(follow, "archive")
+        cold_start = submit(trees[2], "return", "check")
+        assert started("return") == other
+        finish(cold_start, "return")
+
+        holder = submit(a, "mixed-holder", "check")
+        held_slot = started("mixed-holder")
+        follow = submit(a, "mixed-follow", "check")
+        follow_ticket = queued(follow)
+        assert schedule.ticket_version(follow_ticket) == 3
+        assert schedule.ticket_version(follow_ticket.with_name(follow_ticket.name.replace("-v3-", "-v2-"))) == 2
+        assert schedule.ticket_version(follow_ticket.with_name(follow_ticket.name.replace("-v3-", "-"))) == 1
+        # An already queued Bash shim counts the follow ticket ahead of it
+        # and needs two free slots to take its turn. The free slot must go
+        # to the next build whose scheduler can take it.
+        with subprocess.Popen(["sleep", "30"]) as legacy:
+            legacy_ticket = queue / f"{time.time_ns()}-{legacy.pid}"
+            try:
+                assert schedule.ticket_version(legacy_ticket) == 0
+                schedule.Record(legacy.pid, int(time.time()), str(trees[1]), "legacy").publish(legacy_ticket)
+                runnable = submit(trees[2], "mixed-runnable", "check")
+                assert started("mixed-runnable") != held_slot
+                assert holder.poll() is None and legacy_ticket.exists()
+                finish(runnable, "mixed-runnable")
+            finally:
+                legacy.terminate()
+                legacy_ticket.unlink(missing_ok=True)
+        finish(holder, "mixed-holder")
+        assert started("mixed-follow") == held_slot
+        finish(follow, "mixed-follow")
+
+        # A swept slot resumes dispatch while GC still waits for an older build.
+        mature = submit(a, "mature", "clippy")
+        mature_slot = Path(started("mature"))
+        history = pool / "state/history" / mature_slot.name
+        attempt = json.loads(history.read_bytes())
+        history.write_text(json.dumps({**attempt, "started": time.monotonic_ns() - 181 * 10**9}))
+        fresh = submit(trees[1], "fresh", "check", RESULT="37")
+        fresh_slot = Path(started("fresh"))
+        stale = fresh_slot / "debug/incremental/stale"
+        stale.mkdir(parents=True)
+        (stale.parent.parent / ".cargo-build-lock").touch()
+        old_time = time.time() - 2 * 3600
+        os.utime(stale, (old_time, old_time))
+        normal = submit(trees[2], "after-gc", "check")
+        queued(normal)
+        with collect("--hours", "1") as preview:
+            assert "busy, live estimate" in preview.communicate(timeout=10)[1]
+            assert preview.returncode == 0 and stale.exists()
+        with collect("--hours", "1", "--apply") as sweep:
+            try:
+                assert started("fresh", 2) == str(fresh_slot)
+                assert not stale.exists(), "Cargo restarted before its slot was swept"
+                assert sweep.poll() is None and mature.poll() is None
+                with (pool / "state/gc.lock").open("a") as legacy_gate:
+                    fcntl.flock(legacy_gate, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                # The scheduler can pass, but an older collector cannot take
+                # the exclusive gate and block while reserving pending slots.
+                with (pool / "state/gc.lock").open("a") as legacy_collector:
+                    try:
+                        fcntl.flock(legacy_collector, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        pass
+                    else:
+                        raise AssertionError("an older collector can overlap this sweep")
+                assert not list(queue.glob(f"*-{mature.pid}"))
+                assert not (tmp / "after-gc.started").exists()
+                finish(fresh, "fresh", code=37)
+                assert "yielded for garbage collection" in fresh.stderr.read()
+                assert started("after-gc") == str(fresh_slot)
+                assert sweep.poll() is None and mature.poll() is None
+                finish(normal, "after-gc")
+                finish(mature, "mature")
+                assert sweep.communicate(timeout=10)[1].count("entries removed") == 3
+                assert sweep.returncode == 0
+            finally:
+                if sweep.poll() is None:
+                    sweep.terminate()
+        # Cancelling an applied sweep must release the pending reservation
+        # while a nonrestartable command still holds the corresponding lease.
+        program = submit(a, "program", "run")
+        program_slot = Path(started("program"))
+        with schedule.gc_slot_lock(pool / "state", program_slot.name).open("a") as probe:
+            fcntl.flock(probe, fcntl.LOCK_SH)
+            assert not schedule.gc_slot_reserved(pool / "state", program_slot.name)
+        with collect("--apply") as sweep:
+            try:
+                until(lambda: schedule.gc_slot_reserved(pool / "state", program_slot.name))
+                normal = submit(trees[2], "while-pending", "check")
+                assert Path(started("while-pending")) != program_slot
+                sweep.send_signal(signal.SIGINT)
+                assert sweep.wait(timeout=10) != 0 and program.poll() is None
+                assert not schedule.gc_slot_reserved(pool / "state", program_slot.name)
+                finish(normal, "while-pending")
+            finally:
+                if sweep.poll() is None:
+                    sweep.terminate()
+        with collect("--apply") as sweep:
+            try:
+                until(lambda: schedule.gc_slot_reserved(pool / "state", program_slot.name))
+                control("disable", "slot", program_slot.name)
+                assert "GC disabled, skipped" in sweep.communicate(timeout=10)[1]
+                assert sweep.returncode == 0 and program.poll() is None
+                assert not schedule.gc_slot_reserved(pool / "state", program_slot.name)
+                status = subprocess.check_output([HERE / "cargo-slot-status"], cwd=a, env=env, text=True)
+                assert any(f"slot {program_slot.name} " in line and "(GC disabled)" in line
+                           for line in status.splitlines())
+            finally:
+                if sweep.poll() is None:
+                    sweep.terminate()
+        finish(program, "program")
+        control("enable", "slot", program_slot.name)
+
+        # Disabled slots retain caches during a full sweep and on build startup.
+        disabled_slot = pool / "0"
+        retained = disabled_slot / "debug/incremental/disabled"
+        retained.mkdir(parents=True)
+        (retained.parent.parent / ".cargo-build-lock").touch()
+        os.utime(retained, (time.time() - 48 * 3600,) * 2)
+        stamp = pool / "0.gc-stamp"
+        stamp.unlink(missing_ok=True)
+        control("disable", "slot", 0)
+        with collect("all", "--apply") as sweep:
+            assert "slot 0: GC disabled, skipped" in sweep.communicate(timeout=10)[1]
+            assert sweep.returncode == 0 and retained.exists()
+        bypass = submit(a, "disabled-auto", "check", NIXIE_CARGO_SLOTS="1")
+        started("disabled-auto")
+        assert retained.exists() and not stamp.exists()
+        finish(bypass, "disabled-auto")
+        control("enable", "slot", 0)
+        enabled = submit(a, "enabled-auto", "check", NIXIE_CARGO_SLOTS="1")
+        started("enabled-auto")
+        assert not retained.exists() and stamp.exists()
+        finish(enabled, "enabled-auto")
+
+        # Promotions affect the displayed and actual order. A promoted second
+        # submission still waits for the first build from the same worktree.
+        with (pool / "0.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            first = submit(a, "bump-first", "check", NIXIE_CARGO_SLOTS="1")
+            queued(first)
+            second = submit(a, "bump-follow", "check", NIXIE_CARGO_SLOTS="1")
+            second_ticket = queued(second)
+            promoted = submit(trees[1], "bump-independent", "check", NIXIE_CARGO_SLOTS="1")
+            promoted_ticket = queued(promoted)
+            assert f"PID {promoted.pid}" in control("bump", 3)
+            assert f"PID {second.pid}" in control("bump", 3)
+            status = subprocess.check_output([HERE / "cargo-slot-status"], cwd=a, env=env, text=True)
+            positions = [line for line in status.splitlines() if line.lstrip().startswith("#")]
+            assert f"pid={second.pid}" in positions[0] and f"pid={promoted.pid}" in positions[1]
+            assert second_ticket.exists() and promoted_ticket.exists()
+        started("bump-independent")
+        assert not (tmp / "bump-first.started").exists()
+        finish(promoted, "bump-independent")
+        started("bump-first")
+        assert not (tmp / "bump-follow.started").exists()
+        finish(first, "bump-first")
+        started("bump-follow")
+        finish(second, "bump-follow")
+        assert not schedule.bumped_tickets(pool / "state")
+
+        # Eviction ends a live build with its supervisor, and the children a
+        # killed supervisor leaves holding the slot: whoever holds the lock
+        # is the lease.
+        def evict_slot(*args):
+            return subprocess.run([sys.executable, HERE / "evict.py", *map(str, args)], cwd=a, env=env,
+                                  capture_output=True, text=True, timeout=20)
+
+        def lease_holders(slot):
+            return evict.lock_holders(pool / f"{slot}.lock")
+
+        live = submit(a, "evicted", "check")
+        live_slot = Path(started("evicted")).name
+        evicted = evict_slot("slot", live_slot)
+        assert evicted.returncode == 0 and f"evicted PID {live.pid}" in evicted.stdout, evicted.stderr
+        assert live.wait(timeout=5) != 0
+        assert schedule.lock_is_free(pool / f"{live_slot}.lock")
+
+        orphan = submit(a, "orphan", "check")
+        orphan_slot = Path(started("orphan")).name
+        assert (pool / f"{orphan_slot}.lease").read_text().startswith(f"{orphan.pid}\t")
+        os.kill(orphan.pid, signal.SIGKILL)  # The supervisor alone, as a harness's timeout does.
+        orphan.wait(timeout=5)
+        holders = lease_holders(orphan_slot)
+        assert holders and orphan.pid not in holders
+        status = subprocess.check_output([HERE / "cargo-slot-status"], cwd=a, env=env, text=True)
+        line = next(line for line in status.splitlines() if line.startswith(f"  slot {orphan_slot} "))
+        shown = int(line.split("pid=")[1].split()[0])
+        assert "~" in line and shown in holders
+        refused = evict_slot("slot", orphan_slot, "--pid", orphan.pid + 1)
+        assert refused.returncode != 0 and lease_holders(orphan_slot), refused.stderr
+        evicted = evict_slot("slot", orphan_slot, "--pid", shown)
+        assert evicted.returncode == 0 and f"of the lease of PID {orphan.pid}" in evicted.stdout, evicted.stderr
+        assert schedule.lock_is_free(pool / f"{orphan_slot}.lock")
+        stale = evict_slot("slot", orphan_slot)
+        assert stale.returncode != 0 and "no process holds" in stale.stderr, stale.stderr
+
+        # Compatible checkouts use the entry scheduler and build wrapper.
+        legacy_tree = trees[10]
+        legacy_shim = legacy_tree / "scripts/cargo-slot/cargo"
+        legacy_shim.write_text("#!/bin/sh\n# cargo-slot roots protocol 2\n# cargo-slot admission protocol 1\nexit 73\n")
+        legacy_shim.with_name("build").write_text("#!/bin/sh\nexit 74\n")
+        # Hold both leases as maintenance. Ten actual waiters must survive
+        # concurrent admission, and even an emergency from the older worktree
+        # must respect the limit.
+        with ExitStack() as leases:
+            for n in range(2):
+                lock = leases.enter_context((pool / f"{n}.lock").open("a"))
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            waiters = [submit(tree, f"wait{i}", "check") for i, tree in enumerate(trees[:10])]
+            for proc in waiters:
+                queued(proc)
+            excess = submit(legacy_tree, "eleventh", "check", NIXIE_CARGO_EMERGENCY="1")
+            assert excess.wait(timeout=5) == 75 and "wait and retry" in excess.stderr.read()
+            assert len(list(queue.iterdir())) == 10
+            for proc in waiters:
+                proc.terminate()
+                proc.wait(timeout=5)
+
+            # Pin the admission clock to exercise both strict boundaries
+            # against real live tickets without waiting twenty minutes.
+            aged = [submit(a, "age0", "check")]
+            scheduler = schedule.Pool(pool, 2)
+
+            def probe(age, refused):
+                oldest = min(r.since for r in schedule.queue(queue.parent).values())
+                with patch("schedule.time.time", return_value=oldest + age), ExitStack() as admission:
+                    try:
+                        record = schedule.Record(os.getpid(), 0, str(a), "check")
+                        path, _, _ = schedule.admit(scheduler, a / ".git", record, False, admission)
+                    except SystemExit as exc:
+                        assert refused and exc.code == 75
+                    else:
+                        path.unlink()
+                        assert not refused, "overloaded queue admitted a new build"
+
+            queued(aged[0])
+            probe(1201, refused=False)
+            for i in (1, 2):
+                proc = submit(trees[i], f"age{i}", "check")
+                queued(proc)
+                aged.append(proc)
+            probe(1201, refused=False)
+            fourth = submit(trees[3], "fourth", "check")
+            queued(fourth)
+            probe(1200, refused=False)
+            probe(1201, refused=True)
+            assert len(list(queue.iterdir())) == 4
+            for proc in [*aged, fourth]:
+                proc.terminate()
+                proc.wait(timeout=5)
+        compatible = submit(legacy_tree, "legacy-compatible", "check")
+        started("legacy-compatible")
+        finish(compatible, "legacy-compatible")
+    finally:
+        for proc in jobs:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=5)
+            proc.stderr.close()
+
+
+with tempfile.TemporaryDirectory(prefix="cargo-slot-scheduler-") as work:
+    check(Path(work))
+print("Cargo slot scheduling checks passed")

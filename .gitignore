@@ -70,6 +70,12 @@ perf.data.old
 /target-baseline/
 /target-bench/
 
+# The shared Cargo build slots (scripts/cargo-slot): .git/cargo-slots links
+# here, so every checkout of the repository compiles into the same build dirs
+# and links the final artifacts into its own ./target (ADR 0033). Per-machine,
+# never committed; `just cargo-slots-gc` collects it.
+/.nixie-cargo-slots/
+
 # Prebuilt solver binaries and benchmark records cached per commit SHA:
 # per-machine, never committed (agent/memory/guides/precompile-cache.md)
 /precompile

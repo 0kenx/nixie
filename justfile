@@ -6,7 +6,7 @@ _fuzz_targets := "fuzz_smtlib_parser fuzz_term_builder fuzz_solver fuzz_theory_a
 
 # Every recipe selects the SAME package set and features (`--workspace
 # --all-features`). Cargo resolves features per invocation, and a different
-# selection (`cargo build` vs `cargo test -p x`, with or without
+# selection (`cargo build` vs `cargo build -p x`, with or without
 # `--all-features`) resolves a different feature set for the shared crates –
 # so it compiles and keeps a second copy of them, and every later edit to
 # nixie-core & co. is compiled once per selection you alternate between.
@@ -19,6 +19,72 @@ build:
 
 build-release:
     cargo build --workspace --release --all-features
+
+# ======== Shared build slots ========
+#
+# In the dev shell `cargo` is scripts/cargo-slot/cargo. A build, a check, a
+# clippy run or a doc build leases one of two shared build dirs
+# (`NIXIE_CARGO_SLOTS`), compiles there and links its final artifacts into
+# ./target, so the checkouts of this repository share what they compile
+# instead of each keeping a target dir of its own (ADR 0033).
+#
+# `cargo-slot: waiting for a build slot (queue position N)` means wait. Exit
+# 75 is a queue state, not a failure: at most two builds queue per checkout,
+# and a new submission is refused when the queue is long. Weigh whether the
+# build is needed and retry later; never take a build out of the pool
+# (CARGO_TARGET_DIR, CARGO_BUILD_BUILD_DIR, --target-dir) to dodge the wait.
+# Tests run from a nextest archive (just test, just t), which releases its
+# slot before the tests run; a bare `cargo test` is refused.
+
+# Show who holds each shared cargo build slot, for how long, and the queue.
+cargo-slots *args='':
+    ./scripts/cargo-slot/cargo-slot-status {{ args }}
+
+# Cancel a slot holder or queue ticket shown by cargo-slots. Local developer
+# tooling for the shared pool, never a deployment or authorization gate.
+[positional-arguments]
+cargo-slots-evict *args:
+    python3 scripts/cargo-slot/evict.py "$@"
+
+# Atomically relocate an existing pool on Linux. All checkouts keep the same leases.
+cargo-slots-migrate:
+    python3 scripts/cargo-slot/location.py --migrate
+
+# Preview busy slots live. Pass --apply to collect ahead of queued builds.
+cargo-slots-gc *args='':
+    python3 scripts/cargo-slot/collect.py gc {{ args }}
+
+# Exclude one slot from Cargo GC until re-enabled.
+[positional-arguments]
+slots-gc-disable target number:
+    python3 scripts/cargo-slot/control.py disable "$@"
+
+# Allow Cargo GC in one slot again.
+[positional-arguments]
+slots-gc-enable target number:
+    python3 scripts/cargo-slot/control.py enable "$@"
+
+# Move a build to the front by its displayed queue position.
+[positional-arguments]
+slot action position:
+    python3 scripts/cargo-slot/control.py "$@"
+
+# Exercise queue limits, history and emergency preemption in a disposable pool.
+check-cargo-slot-scheduling:
+    python3 scripts/cargo-slot/check-scheduling
+
+# Disk use: ignored artifacts in the checkout and the shared build slots.
+disk:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "== ignored artifacts in the checkout (largest first) =="
+    git status --ignored --porcelain=v1 | awk '$1 == "!!" { $1 = ""; sub(/^ /, ""); print }' |
+        { grep -v -e '/target/' -e '^\.git/' || true; } |
+        while IFS= read -r path; do du -sh -- "$path" 2>/dev/null; done | sort -rh | head -25
+    echo "== shared cargo build slots (never delete .git/cargo-slots; see just cargo-slots-gc) =="
+    du -sh -- "$(git rev-parse --git-common-dir)"/cargo-slots/* 2>/dev/null || echo "(none)"
+    echo "== filesystem =="
+    df -h -- .
 
 # The `nixie-tla` a release serves: statically linked against musl by the
 # flake's `packages.nixie-tla`, so it runs on any Linux outside any shell,
@@ -47,22 +113,30 @@ watch:
 
 # ======== Test ========
 
+# Tests run from a nextest archive (scripts/cargo-slot/test-archive): the build
+# leases a shared build slot and releases it before the tests run, and the
+# binaries are the archive's own copy, which no later build of this checkout
+# replaces under a running test. The dev shell's cargo shim refuses `cargo
+# test` and a bare `cargo nextest run` (ADR 0033).
+
 # `--lib --bins --tests` skips the ~50 examples: nextest runs no tests from
 # them, yet building them was ~1/4 of a test rebuild's compile+link time.
 # `just lint` (clippy --all-targets) still compiles every example.
 #
 # Run every test in the workspace.
 test:
-    cargo nextest run --workspace --all-features --lib --bins --tests
+    ./scripts/cargo-slot/test-archive --workspace --all-features --lib --bins --tests --
 
 # Same `--workspace --all-features` selection as `just test`, so it reuses
 # those artifacts instead of resolving (and compiling) a second feature set
-# of nixie-core & co. the way `cargo nextest run -p <pkg>` does.
+# of nixie-core & co. the way a `-p <pkg>` build does.
 #
 # One crate's tests: `just t nixie-sat` or `just t nixie-sat 'test(/^kitten::/)'`.
 t pkg filter="all()":
-    cargo nextest run --workspace --all-features --lib --bins --tests -E 'package({{pkg}}) & ({{filter}})'
+    ./scripts/cargo-slot/test-archive --workspace --all-features --lib --bins --tests -- -E 'package({{pkg}}) & ({{filter}})'
 
+# A doc test is compiled by rustdoc as it runs, so no archive can carry it:
+# this build leases a slot and holds it for the whole run.
 test-doc:
     cargo test --doc --workspace --all-features
 
@@ -229,6 +303,11 @@ verify-full:
 
 # ======== Fuzz ========
 
+# cargo-fuzz builds the target and then runs it through `cargo run`, which
+# in the dev shell's cargo shim would lease a shared build slot for the whole
+# run. The fuzz workspace is its own and builds on a nightly toolchain, so it
+# builds outside the pool (ADR 0033): a named target directory is the shim's
+# opt-out, and `fuzz/target` is where cargo-fuzz finds the binary anyway.
 fuzz-run target duration="60":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -239,6 +318,7 @@ fuzz-run target duration="60":
       echo "cargo-fuzz requires a nightly rustc; enter the Nix dev shell or set NIXIE_FUZZ_TOOLCHAIN_BIN to a nightly toolchain bin directory." >&2
       exit 1
     fi
+    export CARGO_TARGET_DIR="$PWD/{{_fuzz_dir}}/target"
     corpus_dir="{{_fuzz_dir}}/corpus/{{target}}"
     mkdir -p "$corpus_dir"
     cargo fuzz run --fuzz-dir {{_fuzz_dir}} {{target}} "$corpus_dir" -- -timeout=5 -max_total_time={{duration}}
@@ -486,6 +566,9 @@ wasm profile="minimal":
 cli *args="":
     cargo run --release -p nixie-cli -- {{args}}
 
+# Removes this checkout's ./target. The shared build slots are not this
+# checkout's to remove: `just cargo-slots-gc` previews what they hold and
+# `just cargo-slots-gc --apply` collects what no build has used for a day.
 clean:
     cargo clean
     rm -rf result

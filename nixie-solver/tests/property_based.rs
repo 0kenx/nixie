@@ -5,7 +5,7 @@
 //! propagation) compiles and runs under plain `cargo test`/`cargo nextest`:
 //!
 //! ```text
-//! cargo nextest run -p nixie-solver --test property_based
+//! just t nixie-solver 'binary(property_based)'
 //! ```
 //!
 //! Measured runtime: well under a second of test execution (48 tests,

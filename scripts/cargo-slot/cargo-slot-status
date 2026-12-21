@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Show the shared cargo build slots: each slot's holder and hold time (~ marks a
+# holder without a lease file, timed from process start), the
+# waiters in queue order, and nextest runs executing tests after releasing
+# their slot. Reads the bookkeeping that scripts/cargo-slot/cargo writes.
+# Usage: cargo-slot-status [ROOT]   (default: <git common dir>/cargo-slots)
+set -uo pipefail
+
+if [[ ${1:-} == --disk ]]; then
+	shift
+	exec python3 "$(dirname "$0")/collect.py" report "$@"
+fi
+
+root=${1:-${NIXIE_CARGO_SLOT_ROOT:-$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/cargo-slots}}
+[[ -d $root ]] || {
+	echo "cargo-slot-status: no slot root at $root" >&2
+	exit 1
+}
+state=$root/state
+now=$(date +%s)
+boot=$(awk '/^btime/{print $2}' /proc/stat)
+hz=$(getconf CLK_TCK)
+
+dur() {
+	local d=$((${1:-0} < 0 ? 0 : ${1:-0}))
+	if ((d >= 3600)); then printf '%dh%02dm' $((d / 3600)) $((d % 3600 / 60)); else printf '%dm%02ds' $((d / 60)) $((d % 60)); fi
+}
+alive() { [[ -n ${1:-} && -d /proc/$1 ]]; }
+short() { sed "s|^${HOME}/||; s|^/media/data/proj/||" <<<"$1"; }
+# pid -> start time in epoch seconds (for holders that predate lease files).
+started() { local t; t=$(awk '{print $22}' "/proc/$1/stat" 2>/dev/null) && echo $((boot + t / hz)); }
+holds_lock() {
+	local fd
+	for fd in /proc/"$1"/fd/*; do
+		if [[ $fd -ef $2 ]] && grep -Eq '^lock:.*FLOCK +ADVISORY +WRITE ' "/proc/$1/fdinfo/${fd##*/}" 2>/dev/null; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+printf 'cargo build slots (%s)  %s\n' "$(short "$root")" "$(date +%T)"
+for lock in "$root"/[0-9]*.lock; do
+	[[ -e $lock ]] || continue
+	n=${lock##*/}
+	n=${n%.lock}
+	gc_status=""
+	[[ -f $state/gc-$n.disabled ]] && gc_status=" (GC disabled)"
+	if flock -n "$lock" true 2>/dev/null; then
+		if [[ -z $gc_status && -f $state/gc-$n.lock ]] && ! flock -sn "$state/gc-$n.lock" true 2>/dev/null; then
+			printf '  slot %s  reserved for GC\n' "$n"
+		else
+			printf '  slot %s  free%s\n' "$n" "$gc_status"
+		fi
+		continue
+	fi
+	pid="" since="" wt="" cmd="" approx=""
+	[[ -s $root/$n.lease ]] && IFS=$'\t' read -r pid since wt cmd <"$root/$n.lease"
+	if ! alive "$pid" || ! holds_lock "$pid" "$lock"; then
+		# Holder from a shim without lease files: find the oldest process holding the lock.
+		pid="" since=""
+		for p in $(pgrep -f 'cargo|nextest|rustc'); do
+			holds_lock "$p" "$lock" || continue
+			s=$(started "$p") || continue
+			if [[ -z $since ]] || ((s < since)); then pid=$p since=$s; fi
+		done
+		if [[ -z $pid ]]; then
+			printf '  slot %s  held (maintenance or unrecorded holder)%s\n' "$n" "$gc_status"
+			continue
+		fi
+		wt=$(readlink "/proc/$pid/cwd" 2>/dev/null)
+		cmd=$(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline" | sed -E 's|/nix/store/[^ ]*/bin/||g')
+		# Without a lease file the time runs from process start, so it includes queueing.
+		approx="~"
+	fi
+	printf '  slot %s  held %8s  %-32s pid=%s %s%s\n' "$n" "$approx$(dur $((now - ${since:-$now})))" "$(short "${wt:-?}")" "${pid:-?}" "${cmd:0:100}" "$gc_status"
+done
+
+position=0
+while IFS= read -r -d '' t; do
+	[[ -e $t ]] || continue
+	IFS=$'\t' read -r pid since wt cmd <"$t" || continue
+	alive "$pid" || continue
+	((position++ == 0)) && echo "queue (dispatch order among runnable worktrees):"
+	printf '  #%-3d waiting %7s  %-32s pid=%s %s\n' "$position" "$(dur $((now - since)))" "$(short "$wt")" "$pid" "${cmd:0:100}"
+done < <(python3 "$(dirname "$0")/control.py" --root "$root" queue-paths)
+((position)) || echo "queue: empty"
+
+# Waiters from shims without queue tickets race for slots outside the queue order.
+legacy=0
+for p in $(pgrep -f 'scripts/cargo-slot/cargo'); do
+	mapfile -d '' -t argv 2>/dev/null <"/proc/$p/cmdline" || continue
+	[[ ${argv[0]:-} == *bash && ${argv[1]:-} == *scripts/cargo-slot/cargo ]] || continue
+	compgen -G "$state/queue/*-$p" >/dev/null && continue
+	cwd=$(readlink "/proc/$p/cwd" 2>/dev/null) || continue
+	[[ ${NIXIE_CARGO_SLOT_ROOT:-$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/cargo-slots} == "$root" ]] || continue
+	[[ -e $state/testing/$p ]] && continue
+	held=0
+	for lock in "$root"/[0-9]*.lock; do holds_lock "$p" "$lock" && held=1 && break; done
+	((held)) && continue
+	((legacy++ == 0)) && echo "waiting outside the queue (shim without queue tickets):"
+	s=$(started "$p")
+	printf '  waiting %7s  %-32s %s\n' "$(dur $((now - ${s:-now})))" "$(short "$cwd")" "${argv[*]:2:100}"
+done
+
+testing=0
+for t in "$state"/testing/*; do
+	[[ -e $t ]] || continue
+	IFS=$'\t' read -r pid since wt cmd <"$t" || continue
+	alive "$pid" || continue
+	((testing++ == 0)) && echo "running tests with the slot released:"
+	printf '  testing %7s  %-32s %s\n' "$(dur $((now - since)))" "$(short "$wt")" "${cmd:0:100}"
+done

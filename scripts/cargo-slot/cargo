@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# cargo-slot roots protocol 2
+# cargo-slot admission protocol 1
+# Cargo shim: builds lease one of NIXIE_CARGO_SLOTS shared build dirs (two by
+# default) so worktrees share intermediates without serializing on one build-dir
+# lock. Final artifacts stay in ./target. The dev shell puts this shim first on
+# PATH; spec/ADRs/0033-shared-build-slots.md is the decision.
+set -euo pipefail
+
+clean_path=$(
+	IFS=:
+	for p in $PATH; do [[ $p == */scripts/cargo-slot ]] || printf '%s:' "$p"; done
+)
+real_cargo=$(PATH=${clean_path%:} command -v cargo)
+
+sub="" sub_at=0 skip=0
+for arg in "$@"; do
+	sub_at=$((sub_at + 1))
+	if ((skip)); then skip=0 && continue; fi
+	case $arg in
+	--config | -Z | -C | --color | --manifest-path) skip=1 ;;
+	+* | -*) ;;
+	*)
+		sub=$arg
+		break
+		;;
+	esac
+done
+record() {
+	local tmp=${1%/*}/.record-$$
+	printf '%s\t%s\t%s\t%s\n' "$$" "$(date +%s)" "$toplevel" "$command_line" >"$tmp"
+	mv -f "$tmp" "$1"
+}
+
+archive_required() {
+	cat >&2 <<'EOF'
+cargo-slot: tests require an explicit nextest archive. Build it once for this checkout:
+  cargo nextest archive <build selectors> --archive-file tests.tar.zst
+  cargo nextest run --archive-file tests.tar.zst <test filters>
+Or run `just test`, or `just t <package> [filter]`; a run from an archive releases
+its slot while the tests run.
+EOF
+	exit 2
+}
+
+# A run from an archive makes its scratch under TMPDIR, in a directory of the run's own
+# that test-scratch removes when the run succeeds. A listing makes none.
+scratch_run() {
+	if [[ $nextest_sub == list ]]; then
+		"$real_cargo" "$@"
+	else
+		"${shim_self%/*}/test-scratch" "$real_cargo" "$@"
+	fi
+}
+
+reuse_archive() {
+	# Archive reuse never takes a build lease, even through an older shim.
+	if [[ $nextest_sub != list ]] && common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+		testing=${NIXIE_CARGO_SLOT_ROOT:-$common_dir/cargo-slots}/state/testing/$$
+		if [[ -d ${testing%/*} && -w ${testing%/*} ]]; then
+			toplevel=$(git rev-parse --show-toplevel)
+			command_line=$(printf '%s ' "$@" | tr '\t\n' '  ' | cut -c1-200)
+			record "$testing"
+			trap 'rm -f "$testing"' EXIT
+			scratch_run "$@"
+			exit $?
+		fi
+	fi
+	scratch_run "$@"
+	exit $?
+}
+
+# Trust gate: only scripts/cargo-slot code from this shim's own Git repository
+# (linked worktrees included, which is every checkout the dev shell's PATH shim
+# hands off to) may execute here. Common directories are compared by inode so
+# symlinked checkouts match; any unresolvable path fails closed.
+shim_self=$(readlink -f -- "${BASH_SOURCE[0]}") || shim_self=${BASH_SOURCE[0]}
+anchor_common=$(
+	cd -- "$(dirname -- "$shim_self")/../.." 2>/dev/null &&
+		git rev-parse --path-format=absolute --git-common-dir 2>/dev/null
+) || anchor_common=""
+here_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || here_common=""
+same_repo() {
+	[[ -n $anchor_common && -n $here_common && $anchor_common -ef $here_common ]]
+}
+
+# The archive-only test policy and the pool belong to this repository. A dev shell
+# reused in an unrelated repository runs the real Cargo there, tests included.
+same_repo || exec "$real_cargo" "$@"
+
+case $sub in
+test | t)
+	# A doc test is compiled by rustdoc as it runs, so no archive can carry it:
+	# like a program run, it leases a slot until it exits.
+	for arg in "${@:sub_at+1}"; do
+		case $arg in
+		--) break ;;
+		--doc) sub=run ;;
+		esac
+	done
+	[[ $sub == run ]] || archive_required ;;
+nextest)
+	# Enforce this before PATH handoff or slot opt-outs, including in older worktrees.
+	nextest_sub="" skip=0
+	for arg in "${@:sub_at+1}"; do
+		if ((skip)); then
+			skip=0
+			continue
+		fi
+		if [[ -z $nextest_sub ]]; then
+			case $arg in
+			--color | --manifest-path | --config-file | --user-config-file | --tool-config-file | -P | --profile)
+				skip=1
+				;;
+			-*) ;;
+			archive)
+				nextest_sub=archive
+				break
+				;;
+			run | r | list) nextest_sub=$arg ;;
+			*) archive_required ;;
+			esac
+		else
+			case $arg in
+			--) break ;;
+			--archive-file | --archive-file=*)
+				reuse_archive "$@"
+				;;
+			esac
+		fi
+	done
+	[[ $nextest_sub == archive ]] || archive_required
+	# nextest invokes Cargo internally to compile the selected test binaries.
+	export CARGO="$real_cargo"
+	;;
+esac
+
+
+# Honor pool opt-outs before any worktree handoff so NIXIE_CARGO_SLOTS=0 never
+# executes a repository-provided shim, including older ones that ignore it.
+[[ ${NIXIE_CARGO_SLOTS:-2} != 0 && -z ${CARGO_BUILD_BUILD_DIR:-} && -z ${CARGO_TARGET_DIR:-} ]] || exec "$real_cargo" "$@"
+
+# Keep checkout-specific build helpers within the anchor repository. The
+# entry shim schedules builds for worktrees that support the shared layout.
+worktree_shim=""
+own_shim=$(git rev-parse --show-toplevel 2>/dev/null)/scripts/cargo-slot/cargo || own_shim=""
+if [[ -n $own_shim && -x $own_shim && ! $own_shim -ef ${BASH_SOURCE[0]} ]] && same_repo; then
+	worktree_shim=$own_shim
+fi
+
+passthrough() { exec "${worktree_shim:-$real_cargo}" "$@"; }
+
+for arg in "$@"; do
+	case $arg in
+	--) break ;;
+	--target-dir | --target-dir=* | --build-dir*) passthrough "$@" ;;
+	esac
+done
+
+# llvm-cov and miri change RUSTFLAGS, which cargo no longer hashes into unit dirs; keep them separate.
+case $sub in
+build | b | check | c | nextest | clippy | run | r | bench | doc | d | rustc | rustdoc | fix) ;;
+*) passthrough "$@" ;;
+esac
+
+common_dir=$here_common
+[[ -n $common_dir ]] || passthrough "$@"
+toplevel=$(git rev-parse --show-toplevel)
+# The shared pool and its helper scripts belong to the anchor repository;
+# unrelated repositories build through the real Cargo without a lease.
+same_repo || exec "$real_cargo" "$@"
+# A checkout at a revision that predates the shared layout has no per-checkout
+# helpers for the scheduler to run; it builds through the real Cargo in ./target.
+if [[ ! -x $toplevel/scripts/cargo-slot/invalidate-local || ! -f $toplevel/scripts/cargo-slot/build ]]; then
+	exec "$real_cargo" "$@"
+fi
+root=${NIXIE_CARGO_SLOT_ROOT:-$common_dir/cargo-slots}
+if [[ -z ${NIXIE_CARGO_SLOT_ROOT:-} && ! -d $root ]]; then
+	python3 "$(dirname "${BASH_SOURCE[0]}")/location.py"
+fi
+slots=${NIXIE_CARGO_SLOTS:-2}
+if ! mkdir -p "$root" 2>/dev/null || [[ ! -w $root ]]; then
+	echo "cargo-slot: $root not writable; using ./target" >&2
+	passthrough "$@"
+fi
+
+git_dir=$(git rev-parse --absolute-git-dir)
+if [[ -n $worktree_shim ]] && ! grep -Fxq '# cargo-slot roots protocol 2' "$worktree_shim"; then
+	if grep -Fxq '# cargo-slot admission protocol 1' "$worktree_shim"; then exec "$worktree_shim" "$@"; fi
+	admission=$git_dir/cargo-slot-admission.lock
+	exec {admission_fd}>>"$admission"
+	flock -n -E 75 "$admission_fd" || {
+		status=$?
+		((status == 75)) || exit "$status"
+		if [[ ${NIXIE_CARGO_WAIT_FOR_ADMISSION:-0} != 1 ]]; then
+			echo "cargo-slot: $toplevel already has a build queued or running; retry after it releases its slot" >&2
+			exit 75
+		fi
+		echo "cargo-slot: waiting for the existing build in $toplevel to release its slot" >&2
+		flock "$admission_fd"
+	}
+	exec "$worktree_shim" "$@"
+fi
+
+exec python3 "${shim_self%/*}/schedule.py" "$root" "$slots" "$git_dir" "$toplevel" "$common_dir" "$real_cargo" "$sub" "$@"

@@ -254,9 +254,11 @@ over a small heaplet vocabulary against independently enumerated finite maps,
 and includes a CVC5 reference test with nil fixed to zero:
 
 ```bash
-cargo test -p nixie-solver --test integration heap_separation::
-CVC5=/path/to/cvc5 cargo test -p nixie-solver --test integration heap_separation:: \
-  cvc5_ -- --ignored
+just t nixie-heap 'test(/heap_separation::/)'
+# The CVC5 reference tests are `#[ignore]`d: run them from an archive on their own.
+cargo nextest archive --workspace --all-features --lib --bins --tests --archive-file target/tests.tar.zst
+CVC5=/path/to/cvc5 cargo nextest run --archive-file target/tests.tar.zst \
+  -E 'package(nixie-heap) & test(/heap_separation::cvc5_/)' --run-ignored only
 ```
 
 The reference test treats any `unknown`, error, missing output, or wrong verdict

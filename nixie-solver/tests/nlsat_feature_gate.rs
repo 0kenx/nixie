@@ -4,7 +4,8 @@
 //! `nlsat` is on by default, so the interesting build is the other one:
 //!
 //! ```text
-//! cargo test -p nixie-solver --no-default-features --features std,property-tests
+//! cargo nextest archive -p nixie-solver --no-default-features --features std,property-tests --archive-file target/tests.tar.zst
+//! cargo nextest run --archive-file target/tests.tar.zst
 //! ```
 //!
 //! which drops the `nixie-nlsat` crate from the dependency graph entirely (the
