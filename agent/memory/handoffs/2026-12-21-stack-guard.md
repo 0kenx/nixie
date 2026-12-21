@@ -32,15 +32,20 @@ dir is what filled the data disk. In every shell:
 - The scratch lives in the worktree's ignored `target/nx/` (`runs/`
   with the tables and scripts, `corpus/`, `sys/`, `bin/`): `cargo clean`
   would take it; nothing large goes there.
+- `just recursion-gate` builds MIR into the worktree's own `target/debug`
+  (it sets its own target dir, outside the pool): 11 GB a run. Remove
+  `target/debug` after it; the gates' other artifacts in `target/` are
+  a few hundred megabytes.
+- The PR is #283.
 
 ## Verified
 
 - nextest on `nixie-base`, `nixie-tla`, `nixie-tla-syntax`,
   `nixie-tla-check` through `just t`: all pass (1,064 in the TLA crates).
-- `just recursion-gate`: rc=0 (run before the `value_in_set` change and
-  the ledger's wording; rerun on the final tree).
+- `just recursion-gate` on the final tree: see the PR.
 - The corpus at `9ed354a9b` before and after on one and eight threads:
-  see the study.
+  624 cells, 0 differ; 3393 → 3030 G on one thread, 3739 → 3340 G on
+  eight.
 
 ## Not done
 

@@ -62,6 +62,14 @@ Instructions, `perf stat` over the process, no LTO.
 | the cell of 58,056 states, one thread | 700 G | **575 G** |
 | the cell of 58,056 states, eight threads | 841 G | **696 G** |
 | the cell of 1,259 states, eight threads | 58.8 G | 50 G |
+| the corpus, 624 cells, one thread | 3393 G | **3030 G** |
+| the corpus, 624 cells, eight threads | 3739 G | **3340 G** |
+
+The corpus at 2,000 states a cell: outputs identical before and after on
+one thread and on eight, and one against eight; its eight threads cost
+1.10 times one before and after (the copy per thread had taken that from
+1.30). For scale, #275 and #276 had taken the corpus from 2916 G to
+3393 G on one thread between two handoffs.
 
 In steps: the seven helpers' checks were 96 G, `go_inner`'s at every
 level 32 G more. What remains above the guardless build is 17 G: the
@@ -84,7 +92,8 @@ eighth-level check, and the check's own cost where it stays.
 The budget's own tests (`nixie-base`), the TLA crates' 1,064, the
 recursion audit (every function on a cycle checks or is covered; the
 ledger's lines say which), the corpus at one and eight threads before
-and after. A refusal still unwinds through a stand-in, at the next
+and after: 624 cells, none differs. The gates through the shared build
+slots (#281). A refusal still unwinds through a stand-in, at the next
 eighth level at the latest.
 
 ## What this study does not show
