@@ -189,14 +189,16 @@ differs timed out before.
   the worst cell pays 23 % for it. Keying by what the definition reads is
   the fix sketched above, to be done with the invariant planner's
   counter understood.
-- **Against TLC, on a quiet machine**, the 25 cells were not rerun on this
-  snapshot: the wall-clock table of the study before stands, and the
-  family's three cells are now under a minute and a half at four threads
-  under load where they were 83 s to 426 s at eight on a quiet machine.
-- **Eight threads still cost 2.2 times one thread's CPU** on the
-  record-heavy cell: the atomics are 12 % of the profile now, and the
-  rest of the excess is elsewhere – the memo tables, the search's locks,
-  the graph. Not measured on a quiet machine.
+- **Against TLC**: measured on the next snapshot under load (44 to 91),
+  in the study after (`2026-12-21-explicit-scaling.md`): the family's
+  eight cells at eight threads are at parity in sum, the three largest
+  under TLC, the record-heavy cell at 1.2 times TLC's wall where it was
+  6.2 – and at one thread, half of TLC's CPU on the three cells measured.
+- **Eight threads cost 2.4 to 2.6 times one thread's CPU**: the study
+  after found the larger part – a state reached by several threads of a
+  layer was made a candidate once per thread, its invariants read each
+  time – and fixed it; what is left there is the lowering once per pool
+  thread and the cache.
 - Everything the study before left: the fairness guarded by a state
   predicate, the composition's cells, the memo tables' memory.
 
