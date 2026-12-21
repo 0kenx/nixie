@@ -170,9 +170,10 @@ code commit alone as well as the branch.
 
 - The lowering, once per pool thread: 9.5 G instructions each on this
   family, the whole of a small cell's cost (the cell of 1,259 states:
-  TLC's whole check is 14.5 s CPU; nixie lowers for 6 s per thread). Either
-  the lowering gets cheaper – it is the inlining, and it is a study of its
-  own – or the terms are shared, which is the representation.
+  TLC's whole check is 14.5 s CPU). The study after
+  (`2026-12-21-explicit-lowering.md`) made one lowering 31 % cheaper and
+  names what is left: a copy of the lowered terms per thread rather than
+  seven lowerings.
 - The cache side at eight threads: a quiet machine and `perf` with
   cache events.
 - The mutants (1,799 cells) on the final tree, as the study before owes.
