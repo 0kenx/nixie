@@ -532,6 +532,14 @@ impl Actions {
 /// The state variables a term reads, or `None` when the analysis cannot
 /// read it in full – an operator it cannot see into, a walk too deep – and
 /// the term may read anything.
+///
+/// For a **checked predicate** – an invariant, a `[]P` conjunct, a step
+/// conjunct – a monotone read is a read like any other ([`Footprint::mono`]):
+/// `\A v \in m : v \in sent` changes with every removal from `sent`, so a
+/// verdict kept by the values of what the predicate reads must be kept by
+/// `sent`'s, and an action that writes `sent` is visible to the reduction.
+/// The monotone reading is for one action against another, where an
+/// addition is what the other does ([`Footprint::interferes_with`]).
 pub(crate) fn reads_of(
     term: &KeraRef,
     vars: &Rc<HashSet<Name>>,
@@ -547,6 +555,7 @@ pub(crate) fn reads_of(
             .map(|k| match k {
                 Key::Whole(v) | Key::Cell(v, _) => v.clone(),
             })
+            .chain(fp.mono.iter().cloned())
             .collect(),
     )
 }
@@ -1636,6 +1645,81 @@ IsLast(p) == \A q \in {n1, n2} : q = p \/ pc[q] = "done""#,
         let a = build("", r"\E self \in pc : x' = x + 1", &["pc", "x"]).expect("a table");
         assert_eq!(a.len(), 1, "the binder stays inside: one action");
         assert!(!a.reducible());
+    }
+
+    /// What a checked predicate reads, by [`reads_of`]: the names of the
+    /// state variables, sorted, or `None` where the analysis cannot read it.
+    fn predicate_reads(defs: &str, name: &str, vars: &[&str]) -> Option<Vec<String>> {
+        let src = format!(
+            "---- MODULE T ----\nCONSTANT Unknown(_)\nVARIABLE {}\nn1 == 1\nn2 == 2\n{defs}\n====\n",
+            vars.join(", ")
+        );
+        let parsed = nixie_tla_syntax::parse_file(&src).expect("parses");
+        let mut low = nixie_tla::Lowerer::new()
+            .with_recursive_calls()
+            .with_enabled()
+            .with_let_bindings();
+        low.add_module(&parsed.module);
+        let term: KeraRef = low.lower_named(&parsed.module, name).expect("lowers");
+        let vars: Rc<nixie_tla::Set<nixie_tla::Name>> =
+            Rc::new(vars.iter().map(|v| nixie_tla::Name::from(*v)).collect());
+        let recursive = Rc::new(
+            low.recursive_definitions()
+                .expect("defs")
+                .into_iter()
+                .collect(),
+        );
+        let mut read: Vec<String> = super::reads_of(&term, &vars, &recursive)?
+            .into_iter()
+            .map(|n| n.to_string())
+            .collect();
+        read.sort();
+        Some(read)
+    }
+
+    #[test]
+    fn a_checked_predicate_reads_a_set_it_ranges_over_and_a_set_it_is_a_subset_of() {
+        // The shapes of the corpus: `\A t \in died : t \in told`, and the
+        // subset it is written as. Both `died` and `told` are read: the
+        // predicate's truth changes with a removal from `told`, which the
+        // monotone reading of an action's footprint does not see, and a
+        // verdict kept by what the predicate reads must see.
+        assert_eq!(
+            predicate_reads(
+                "Inv == \\A t \\in died : t \\in told",
+                "Inv",
+                &["died", "told", "other"]
+            ),
+            Some(vec!["died".into(), "told".into()])
+        );
+        assert_eq!(
+            predicate_reads(
+                "Inv == died \\subseteq told",
+                "Inv",
+                &["died", "told", "other"]
+            ),
+            Some(vec!["died".into(), "told".into()])
+        );
+        // Over a constant set: the set alone.
+        assert_eq!(
+            predicate_reads(
+                "Inv == \\A t \\in {n1, n2} : t \\in told",
+                "Inv",
+                &["died", "told", "other"]
+            ),
+            Some(vec!["told".into()])
+        );
+        // A membership of a value the analysis can name reads that variable
+        // too, and nothing else.
+        assert_eq!(
+            predicate_reads("Inv == n1 \\in told", "Inv", &["died", "told", "other"]),
+            Some(vec!["told".into()])
+        );
+        // An operator the analysis cannot see into reads everything.
+        assert_eq!(
+            predicate_reads("Inv == Unknown(1)", "Inv", &["died", "told", "other"]),
+            None
+        );
     }
 
     #[test]

@@ -1205,6 +1205,9 @@ impl Bmc {
         // into `Unknown`: a correct specification the checker could never
         // answer for.
         let reports = nixie_tla_syntax::check_spec(spec);
+        // The same reports, for the temporal walk's reading of a property's
+        // members through an instance (`Runs == I!Runs`).
+        low = low.with_levels(&reports);
         let levels = reports
             .iter()
             .find(|(n, _)| n == &spec.root)
@@ -5512,9 +5515,34 @@ fn kernel_eq(a: KeraRef, b: KeraRef) -> KeraRef {
     Kera::Eq(a, b).rc()
 }
 
+/// The state variables of a specification: the `VARIABLE`s its root module
+/// declares and the modules it transitively extends (`EXTENDS` re-exports
+/// declarations), in the loader's dependency-first order. TLC's and
+/// Apalache's set.
+///
+/// A variable of an instantiated module is not among them. Every one the
+/// instantiated module declares is substituted – by a `WITH` clause or by
+/// the same-named symbol at the instance, which the lowering insists on – so
+/// none is ever free in a lowered term: `Product`'s `ThroughMutex`
+/// substitutes Traps' `able` with a constant, and `able'` is no variable of
+/// the product's state. Collected from every module, as it was, the explicit
+/// search asked every action to determine such a variable and stopped at
+/// `Init` with `able'` undetermined; and the bounded encoding carried it as
+/// one more free name. A free name in a lowered term is a declared variable
+/// of this closure or a declared constant; the first are here.
 pub(crate) fn all_state_variables(spec: &LoadedSpec) -> Vec<String> {
+    let Some(root) = spec.root_module() else {
+        return Vec::new();
+    };
+    let closure: std::collections::HashSet<&str> = nixie_tla_syntax::extends_closure(spec, root)
+        .into_iter()
+        .map(|m| m.name.name.as_str())
+        .collect();
     let mut out: Vec<String> = Vec::new();
     for (_, module) in &spec.modules {
+        if !closure.contains(module.name.name.as_str()) {
+            continue;
+        }
         for unit in &module.units {
             if let UnitKind::VariableDecl(ids) = &unit.kind {
                 for id in ids {

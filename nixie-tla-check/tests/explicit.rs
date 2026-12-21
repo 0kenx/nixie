@@ -24,12 +24,22 @@ fn run_loaded(spec: &LoadedSpec, cfg: &str) -> (Verdict, Stats) {
         Some(nixie_tla_syntax::ConfigValue::Bool(b)) => Some(*b),
         _ => None,
     };
-    let form = nixie_tla_syntax::safety_form_under(
+    let replaced = |n: &str| {
+        config
+            .replacements
+            .get(n)
+            .filter(|r| r.module.is_none())
+            .and_then(|r| nixie_tla_syntax::visible_definition(spec, module, &r.to))
+            .filter(|d| d.params.is_empty())
+            .map(|d| (d.module, d.body))
+    };
+    let form = nixie_tla_syntax::safety_form_configured(
         spec,
         module,
         &nixie_tla_syntax::check_spec(spec),
         name,
         &constant,
+        &replaced,
     )
     .expect("decomposes");
     let roles = SpecRoles {
@@ -918,4 +928,221 @@ fn a_record_changed_through_excepts_is_explored_as_tlc_explores_it() {
         "{v:?}"
     );
     assert_eq!((stats.states, stats.generated, stats.depth), (7, 9, 3));
+}
+
+/// A variable of an instantiated module that the instance substitutes is
+/// no variable of the specification's state. `Inner` declares `able`;
+/// `I` substitutes it with a constant, so no lowered term of `Outer` names
+/// it free, and `Init` assigns nothing to it. Collected from every module
+/// of the spec, the search asked every action to determine it and stopped
+/// at `Init` with `able'` undetermined: `Product`'s `ThroughMutex`, which
+/// substitutes Traps' `able` with a constant function, and `Hosted`, with
+/// Inputs' `fresh`. The state variables are the root module's and its
+/// `EXTENDS` closure's, as TLC's and Apalache's are.
+#[test]
+fn a_substituted_variable_of_an_instance_is_no_state_variable() {
+    let spec = loaded(
+        &[
+            (
+                "Inner",
+                r"
+---- MODULE Inner ----
+EXTENDS Integers
+VARIABLE x, able
+Init == x = 0 /\ able = 1
+Next == x' = x + 1 /\ UNCHANGED able
+Bounded == x < 3
+Spec == Init /\ [][Next]_<<x, able>>
+====
+",
+            ),
+            (
+                "Outer",
+                r"
+---- MODULE Outer ----
+VARIABLE x
+I == INSTANCE Inner WITH x <- x, able <- 1
+Init == I!Init
+Next == I!Next
+Spec == Init /\ [][Next]_x
+Bounded == I!Bounded
+====
+",
+            ),
+        ],
+        "Outer",
+    );
+    let (v, st) = run_loaded(&spec, "SPECIFICATION Spec\nINVARIANT Bounded\n");
+    let Verdict::Invariant { name, trace } = v else {
+        panic!("expected `Bounded` violated at 3, got {v:?}");
+    };
+    assert_eq!(name, "Bounded");
+    assert_eq!(st.states, 4, "0, 1, 2, 3");
+    assert_eq!(
+        trace
+            .states
+            .last()
+            .map(|s| s[&nixie_tla::Name::from("x")].to_string())
+            .as_deref(),
+        Some("3")
+    );
+    // The state is the root's variable alone: `able` is not in it.
+    assert_eq!(
+        trace.states.last().map(|s| s.len()),
+        Some(1),
+        "{:?}",
+        trace.states.last()
+    );
+}
+
+/// `ENABLED A` asks whether a state `t` has `A(s, t)`: a variable `A`
+/// leaves free takes any value in one. `HubStep` on its own assigns the
+/// hub's variable and not the part's, and `Product`'s `HubIsNeverRefused`
+/// asks `ENABLED K!Spawn => ENABLED Plain(K!Spawn)` of the hub's action by
+/// itself, as TLC reads it. Requiring the witness to assign every variable,
+/// the oracle stopped with `b_got'` undetermined at the initial state.
+#[test]
+fn an_enabled_action_need_not_assign_every_variable() {
+    let src = r"
+---- MODULE Hub ----
+EXTENDS Integers
+VARIABLE hub, part
+Init == hub = 0 /\ part = 0
+HubStep == hub < 2 /\ hub' = hub + 1
+Next == HubStep /\ UNCHANGED part
+Spec == Init /\ [][Next]_<<hub, part>>
+NeverRefused == ENABLED HubStep => ENABLED (HubStep /\ UNCHANGED part)
+AlwaysCanStep == ENABLED HubStep
+====
+";
+    // No deadlock: the hub rests at 2, which the configuration says not to
+    // count.
+    let (v, st) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT NeverRefused\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 3, "0, 1, 2");
+    let (v, _) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT AlwaysCanStep\nCHECK_DEADLOCK FALSE\n",
+    );
+    let Verdict::Invariant { name, trace } = v else {
+        panic!("expected `AlwaysCanStep` violated at 2, got {v:?}");
+    };
+    assert_eq!(name, "AlwaysCanStep");
+    assert_eq!(
+        trace
+            .states
+            .last()
+            .map(|s| s[&nixie_tla::Name::from("hub")].to_string())
+            .as_deref(),
+        Some("2")
+    );
+}
+
+/// A temporal property reached through an instance – `Runs == I!Runs`, the
+/// shape of `Hosted`'s seven configurations – is the instantiated module's
+/// `[]`/`<>` under the substitution, checked on the specification's own
+/// behaviours. The level report of the instantiating module reads `Runs` as
+/// constant-level, and the ordinary lowering met `Inputs`' `<>` and refused
+/// it; `Product`'s `HubSteps`, a conjunction of instanced `[][…]._vars`,
+/// met the subscripted action.
+#[test]
+fn a_temporal_property_through_an_instance_is_the_members_under_the_substitution() {
+    let spec = loaded(
+        &[
+            (
+                "Inputs",
+                r"
+---- MODULE Inputs ----
+EXTENDS Integers
+VARIABLE th
+CONSTANT N
+Init == th = 0
+Next == th' = IF th < N THEN th + 1 ELSE th
+Runs == [](th < N => <>(th = N))
+NeverRuns == [](th = N => <>(th < N))
+Steps == Init /\ [][UNCHANGED th \/ Next]_th
+====
+",
+            ),
+            (
+                "Hosted",
+                r"
+---- MODULE Hosted ----
+VARIABLE k_th, other
+CONSTANT M
+I == INSTANCE Inputs WITH th <- k_th, N <- M
+vars == <<k_th, other>>
+Init == I!Init /\ other = 0
+Next == I!Next /\ UNCHANGED other
+Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
+Runs == I!Runs
+Never == I!NeverRuns
+Refined == I!Steps
+====
+",
+            ),
+        ],
+        "Hosted",
+    );
+    let (v, st) = run_loaded(
+        &spec,
+        "CONSTANT M = 2\nSPECIFICATION Spec\nPROPERTIES Runs Refined\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(st.states, 3, "0, 1, 2");
+    let (v, _) = run_loaded(
+        &spec,
+        "CONSTANT M = 2\nSPECIFICATION Spec\nPROPERTIES Never\n",
+    );
+    assert!(
+        matches!(v, Verdict::Property { ref name, .. } if name == "Never"),
+        "{v:?}"
+    );
+}
+
+/// A guard of the specification's fairness that the configuration replaces
+/// is read as replaced, as the lowering has it. `BuiltServices` writes
+/// `RestartIsOwed => WF_vars(Restart)` with `RestartIsOwed == Returns`, and
+/// its `NoRestart` mutant puts `FALSE` in the guard's place: the fairness
+/// guarded is then none, and `EveryTriggerAnswered` breaks. Read as the
+/// module's own definition (`Returns`, which the configuration sets), the
+/// guard held, the restart was assumed, and the broken property was proved.
+#[test]
+fn a_guard_the_configuration_replaces_is_read_as_replaced() {
+    let src = r"
+---- MODULE Owed ----
+EXTENDS Integers
+VARIABLE x
+CONSTANTS Returns
+Owed == Returns
+Mut_NotOwed == FALSE
+Init == x = 0
+Step == x < 2 /\ x' = x + 1
+Restart == x > 0 /\ x' = 0
+Next == \/ Step \/ Restart
+vars == <<x>>
+Spec == Init /\ [][Next]_vars /\ (Owed => WF_vars(Restart))
+Answered == [](x = 1 => <>(x = 0))
+====
+";
+    // Owed, as the configuration sets it: the restart is fair, and every
+    // step to 1 is answered by a return to 0.
+    let (v, _) = run(
+        src,
+        "CONSTANT Returns = TRUE\nSPECIFICATION Spec\nPROPERTIES Answered\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    // Replaced: nothing is owed, no restart is fair, and a behaviour that
+    // steps forever is the lasso that breaks the property.
+    let (v, _) = run(
+        src,
+        "CONSTANT Returns = TRUE\nCONSTANT Owed <- Mut_NotOwed\nSPECIFICATION Spec\nPROPERTIES Answered\n",
+    );
+    assert!(
+        matches!(v, Verdict::Property { ref name, .. } if name == "Answered"),
+        "{v:?}"
+    );
 }

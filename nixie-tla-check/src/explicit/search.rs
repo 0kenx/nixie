@@ -1581,7 +1581,7 @@ impl Drop for Active<'_, '_> {
 pub(super) fn enabled_oracle(spec: &Spec<'_>) -> nixie_tla::eval::EnabledOracle {
     let vars = Rc::clone(&spec.var_set);
     Rc::new(move |a, env| {
-        let mut succ = Gen::new(Rc::clone(&vars));
+        let mut succ = Gen::for_enabled(Rc::clone(&vars));
         let mut env = env.clone();
         let mut found = false;
         succ.enumerate(Mode::Action, a, &mut env, &mut |_, _| {

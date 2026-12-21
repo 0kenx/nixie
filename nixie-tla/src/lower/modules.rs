@@ -474,6 +474,52 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
+    /// Leave an instance entered by [`Self::enter_instance`].
+    pub(crate) fn leave_instance(&mut self) {
+        self.ctx.pop();
+        self.scopes.pop();
+        self.instance_action.pop();
+    }
+
+    /// Enter `inst` at its nullary member `member` for the temporal walk
+    /// ([`Self::temporal_member`]): the instance's context pushed as the
+    /// frame machine pushes it for an ordinary lowering ([`Frame::PushInstanceCtx`]),
+    /// its substitutions lowered where the instance is written, and nothing
+    /// else expanded – the caller walks the member's body under the context,
+    /// and leaves it with [`Self::leave_instance`].
+    ///
+    /// # Errors
+    ///
+    /// A substitution that does not resolve or lower, as the frame machine
+    /// reports it.
+    pub(crate) fn enter_instance(
+        &mut self,
+        inst: &Instantiation<'a>,
+        member: &str,
+        instance: Option<&str>,
+        span: Span,
+    ) -> Result<()> {
+        let (subst_names, subst_ops, subst_sources) = self.instance_substitutions(inst, span)?;
+        // A value for the machine to return once the context is in force:
+        // the substitutions are consumed by the frame that pushes it.
+        let mut stack: Vec<Frame<'a>> = vec![Frame::PushLiteral(Kera::Bool(true).rc())];
+        self.push_instance_context(
+            inst,
+            subst_names,
+            subst_ops,
+            subst_sources,
+            Rc::from([]),
+            Member::Op {
+                name: member.to_string(),
+                instance: instance.map(str::to_string),
+            },
+            &[],
+            &mut stack,
+        )?;
+        self.run_frames(stack, span)?;
+        Ok(())
+    }
+
     /// `inst`'s substitutions: for every declared constant and variable of
     /// the instantiated module, explicit (`WITH`) or implicit, as the names
     /// of the values, the operator substitutions, and the sources to lower.

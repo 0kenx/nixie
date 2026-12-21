@@ -79,7 +79,8 @@ pub mod token;
 pub use ast::{Expr, ExprKind, Module, Unit, UnitKind};
 pub use behavior::{
     BehaviorFormError, FairnessClause, RoleSource, SafetyForm, SettledGuard, UnsupportedClause,
-    VisibleDef, extends_closure, safety_form, safety_form_under, visible_definition,
+    VisibleDef, extends_closure, safety_form, safety_form_configured, safety_form_under,
+    visible_definition,
 };
 pub use config::{
     BehaviorSpec, ConfigError, ConfigErrorKind, ConfigValue, Replacement, TlcConfig, parse_config,
