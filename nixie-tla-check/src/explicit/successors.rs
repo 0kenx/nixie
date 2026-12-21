@@ -180,11 +180,9 @@ impl Gen {
                 self.primes.insert(key, true);
                 continue;
             }
-            let kids = x.as_ref().children();
+            let mut kids = x.as_ref().children();
             if expanded {
-                let b = kids
-                    .iter()
-                    .any(|c| self.primes.get(&Rc::as_ptr(c)).copied().unwrap_or(false));
+                let b = kids.any(|c| self.primes.get(&Rc::as_ptr(c)).copied().unwrap_or(false));
                 self.primes.insert(key, b);
             } else {
                 stack.push((x, true));

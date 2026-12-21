@@ -33,13 +33,20 @@
 //! reports [`crate::LowerErrorKind::InlineLimit`] rather than looping.
 
 use crate::error::{LowerError, LowerErrorKind, Result};
+use crate::eval::BuildHasher;
 use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp, Temporal};
 use nixie_tla_syntax::Span;
 use nixie_tla_syntax::ast::{
     Bound, CaseArm, ExceptSel, Expr, ExprKind, Module, Pattern, QuantKind, Unit, UnitKind,
 };
-use std::collections::HashMap;
 use std::rc::Rc;
+
+/// The lowerer's tables, by a name's text: on the evaluator's fixed, fast
+/// hasher ([`crate::eval::BuildHasher`]) rather than the standard library's
+/// – a lookup hashes the text once per scope frame it walks, and the
+/// lowering hashes names by the million. A fixed hasher has the maps
+/// iterate in one order on every run, as the evaluator's do.
+type HashMap<K, V> = std::collections::HashMap<K, V, BuildHasher>;
 
 // The `impl Lowerer` halves, split out so this file holds the types, the
 // free rewriting helpers and construction only (issue #64).
@@ -212,7 +219,7 @@ pub(crate) struct Def<'a> {
     /// Parameter names with their arities. A non-zero arity marks a
     /// *higher-order* parameter: `Op(F(_), x)` takes an operator, not a value,
     /// and the argument has to be bound as an operator to be applied.
-    params: Vec<(String, usize)>,
+    params: Rc<[(String, usize)]>,
     body: &'a Expr,
     /// Whether the lowered form may be cached and shared.
     ///
@@ -396,8 +403,7 @@ fn skolemize_walk(
         Rebuild(&'a KeraRef, Polarity, usize, usize),
     }
 
-    let mut seen: std::collections::HashMap<(*const Kera, Polarity), KeraRef> =
-        std::collections::HashMap::new();
+    let mut seen: crate::eval::Map<(*const Kera, Polarity), KeraRef> = crate::eval::Map::default();
     let mut stack: Vec<Frame> = vec![Frame::Visit(root, root_polarity)];
     let mut values: Vec<KeraRef> = Vec::new();
 
@@ -508,7 +514,6 @@ fn skolemize_walk(
                 // and trip that invariant where the source never did.
                 let old_kids = t.as_ref().children();
                 let unchanged = old_kids
-                    .iter()
                     .zip(kids.iter())
                     .all(|(o, k)| std::rc::Rc::ptr_eq(o, k));
                 let rebuilt = if unchanged {
@@ -536,7 +541,7 @@ pub fn skolemize_infinite_existentials(root: &KeraRef) -> KeraRef {
 /// the existential of its negated body first).
 fn skolemize_infinite_existentials_cached(
     t: &KeraRef,
-    seen: &mut std::collections::HashMap<(*const Kera, Polarity), KeraRef>,
+    seen: &mut crate::eval::Map<(*const Kera, Polarity), KeraRef>,
     counter: &std::cell::RefCell<usize>,
     syms: &Syms,
 ) -> KeraRef {
@@ -567,7 +572,7 @@ fn skolemize_infinite_existentials_cached(
 /// meant to remove.
 fn alpha_refresh_binders(t: &KeraRef, counter: &std::cell::RefCell<usize>) -> KeraRef {
     let mut binders: Vec<Name> = Vec::new();
-    let mut visited: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+    let mut visited: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack: Vec<&KeraRef> = vec![t];
     while let Some(x) = stack.pop() {
         if !visited.insert(Rc::as_ptr(x)) {
@@ -580,7 +585,7 @@ fn alpha_refresh_binders(t: &KeraRef, counter: &std::cell::RefCell<usize>) -> Ke
             stack.push(c);
         }
     }
-    let mut renames: std::collections::HashMap<Name, Name> = std::collections::HashMap::new();
+    let mut renames: HashMap<Name, Name> = HashMap::default();
     for b in binders {
         let fresh = {
             let mut c = counter.borrow_mut();
@@ -605,7 +610,7 @@ fn refresh_own_binders(t: KeraRef, counter: &std::cell::RefCell<usize>) -> KeraR
     if own.is_empty() {
         return t;
     }
-    let mut renames: std::collections::HashMap<Name, Name> = std::collections::HashMap::new();
+    let mut renames: HashMap<Name, Name> = HashMap::default();
     for b in own {
         let fresh = {
             let mut c = counter.borrow_mut();
@@ -628,7 +633,7 @@ fn refresh_own_binders(t: KeraRef, counter: &std::cell::RefCell<usize>) -> KeraR
 /// rename – so unchanged parts keep their identity with the source tree,
 /// which is what the binder-uniqueness invariant and the encoder's term
 /// interning both rely on.
-fn alpha_rename(t: &KeraRef, renames: &std::collections::HashMap<Name, Name>) -> KeraRef {
+fn alpha_rename(t: &KeraRef, renames: &HashMap<Name, Name>) -> KeraRef {
     if renames.is_empty() {
         return Rc::clone(t);
     }
@@ -636,8 +641,7 @@ fn alpha_rename(t: &KeraRef, renames: &std::collections::HashMap<Name, Name>) ->
         Visit(&'a KeraRef),
         Rebuild(&'a KeraRef, usize),
     }
-    let mut memo: std::collections::HashMap<*const Kera, KeraRef> =
-        std::collections::HashMap::new();
+    let mut memo: crate::eval::Map<*const Kera, KeraRef> = crate::eval::Map::default();
     let mut stack: Vec<Frame> = vec![Frame::Visit(t)];
     let mut values: Vec<KeraRef> = Vec::new();
     while let Some(frame) = stack.pop() {
@@ -661,7 +665,7 @@ fn alpha_rename(t: &KeraRef, renames: &std::collections::HashMap<Name, Name>) ->
                     continue;
                 }
                 stack.push(Frame::Rebuild(x, n));
-                for c in x.as_ref().children().into_iter().rev() {
+                for c in x.as_ref().children().rev() {
                     stack.push(Frame::Visit(c));
                 }
             }
@@ -670,10 +674,7 @@ fn alpha_rename(t: &KeraRef, renames: &std::collections::HashMap<Name, Name>) ->
                 let old_kids = x.as_ref().children();
                 let binders_renamed = x.as_ref().binders().iter().any(|b| renames.contains_key(b));
                 let out = if !binders_renamed
-                    && old_kids
-                        .iter()
-                        .zip(kids.iter())
-                        .all(|(o, k)| Rc::ptr_eq(o, k))
+                    && old_kids.zip(kids.iter()).all(|(o, k)| Rc::ptr_eq(o, k))
                 {
                     Rc::clone(x)
                 } else {
@@ -703,8 +704,7 @@ fn rename_var(t: &KeraRef, from: &Name, to: &Name) -> KeraRef {
     // that copied per occurrence would put one binder name in several
     // nodes – the exact shape the binder-uniqueness invariant refuses.
     // Keeping the copy shared keeps the (unique) names unique.
-    let mut memo: std::collections::HashMap<*const Kera, KeraRef> =
-        std::collections::HashMap::new();
+    let mut memo: crate::eval::Map<*const Kera, KeraRef> = crate::eval::Map::default();
     let mut stack = vec![Frame::Visit(t)];
     let mut values: Vec<KeraRef> = Vec::new();
     while let Some(frame) = stack.pop() {
@@ -724,18 +724,14 @@ fn rename_var(t: &KeraRef, from: &Name, to: &Name) -> KeraRef {
                     continue;
                 }
                 stack.push(Frame::Rebuild(x, n));
-                for c in x.as_ref().children().into_iter().rev() {
+                for c in x.as_ref().children().rev() {
                     stack.push(Frame::Visit(c));
                 }
             }
             Frame::Rebuild(x, n) => {
                 let kids: Vec<KeraRef> = values.split_off(values.len() - n);
                 let old_kids = x.as_ref().children();
-                let rebuilt = if old_kids
-                    .iter()
-                    .zip(kids.iter())
-                    .all(|(o, k)| Rc::ptr_eq(o, k))
-                {
+                let rebuilt = if old_kids.zip(kids.iter()).all(|(o, k)| Rc::ptr_eq(o, k)) {
                     Rc::clone(x)
                 } else {
                     rebuild(x, true, &kids)
@@ -754,11 +750,7 @@ fn rename_var(t: &KeraRef, from: &Name, to: &Name) -> KeraRef {
 /// exactly. Binder fields and their occurrences are renamed *together* by
 /// the caller ([`alpha_rename`]) – renaming one without the other is how a
 /// bound occurrence becomes a free variable wearing the wrong name.
-fn rebuild_renamed(
-    t: &KeraRef,
-    kids: &[KeraRef],
-    renames: &std::collections::HashMap<Name, Name>,
-) -> KeraRef {
+fn rebuild_renamed(t: &KeraRef, kids: &[KeraRef], renames: &HashMap<Name, Name>) -> KeraRef {
     let k = |i: usize| Rc::clone(&kids[i]);
     let mv = |n: &Name| renames.get(n).cloned().unwrap_or_else(|| n.clone());
     match t.as_ref() {
@@ -843,8 +835,7 @@ pub fn subst_term(t: &KeraRef, from: &Name, to: &KeraRef) -> KeraRef {
         Visit(&'a KeraRef),
         Rebuild(&'a KeraRef, usize),
     }
-    let mut memo: std::collections::HashMap<*const Kera, KeraRef> =
-        std::collections::HashMap::new();
+    let mut memo: crate::eval::Map<*const Kera, KeraRef> = crate::eval::Map::default();
     let mut stack: Vec<Frame> = vec![Frame::Visit(t)];
     let mut values: Vec<KeraRef> = Vec::new();
     while let Some(frame) = stack.pop() {
@@ -864,18 +855,14 @@ pub fn subst_term(t: &KeraRef, from: &Name, to: &KeraRef) -> KeraRef {
                     continue;
                 }
                 stack.push(Frame::Rebuild(x, n));
-                for c in x.as_ref().children().into_iter().rev() {
+                for c in x.as_ref().children().rev() {
                     stack.push(Frame::Visit(c));
                 }
             }
             Frame::Rebuild(x, n) => {
                 let kids: Vec<KeraRef> = values.split_off(values.len() - n);
                 let old_kids = x.as_ref().children();
-                let out = if old_kids
-                    .iter()
-                    .zip(kids.iter())
-                    .all(|(o, k)| Rc::ptr_eq(o, k))
-                {
+                let out = if old_kids.zip(kids.iter()).all(|(o, k)| Rc::ptr_eq(o, k)) {
                     Rc::clone(x)
                 } else {
                     rebuild(x, true, &kids)
@@ -900,8 +887,7 @@ pub fn strip_primes(t: &KeraRef) -> KeraRef {
         Visit(&'a KeraRef),
         Rebuild(&'a KeraRef, usize),
     }
-    let mut memo: std::collections::HashMap<*const Kera, KeraRef> =
-        std::collections::HashMap::new();
+    let mut memo: crate::eval::Map<*const Kera, KeraRef> = crate::eval::Map::default();
     let mut stack: Vec<Frame> = vec![Frame::Visit(t)];
     let mut values: Vec<KeraRef> = Vec::new();
     while let Some(frame) = stack.pop() {
@@ -921,18 +907,14 @@ pub fn strip_primes(t: &KeraRef) -> KeraRef {
                     continue;
                 }
                 stack.push(Frame::Rebuild(x, n));
-                for c in x.as_ref().children().into_iter().rev() {
+                for c in x.as_ref().children().rev() {
                     stack.push(Frame::Visit(c));
                 }
             }
             Frame::Rebuild(x, n) => {
                 let kids: Vec<KeraRef> = values.split_off(values.len() - n);
                 let old_kids = x.as_ref().children();
-                let out = if old_kids
-                    .iter()
-                    .zip(kids.iter())
-                    .all(|(o, k)| Rc::ptr_eq(o, k))
-                {
+                let out = if old_kids.zip(kids.iter()).all(|(o, k)| Rc::ptr_eq(o, k)) {
                     Rc::clone(x)
                 } else {
                     rebuild(x, true, &kids)
@@ -953,13 +935,15 @@ pub fn strip_primes(t: &KeraRef) -> KeraRef {
 /// this?" of the solver once the current one is fixed. The same binder
 /// discipline as [`subst_term`]. Memoised by pointer and unchanged-preserving.
 #[must_use]
-pub fn pin_unprimed(t: &KeraRef, values: &std::collections::HashMap<Name, KeraRef>) -> KeraRef {
+pub fn pin_unprimed<S>(t: &KeraRef, values: &std::collections::HashMap<Name, KeraRef, S>) -> KeraRef
+where
+    S: std::hash::BuildHasher,
+{
     pub(crate) enum Frame<'a> {
         Visit(&'a KeraRef),
         Rebuild(&'a KeraRef, usize),
     }
-    let mut memo: std::collections::HashMap<*const Kera, KeraRef> =
-        std::collections::HashMap::new();
+    let mut memo: crate::eval::Map<*const Kera, KeraRef> = crate::eval::Map::default();
     let mut stack: Vec<Frame> = vec![Frame::Visit(t)];
     let mut out: Vec<KeraRef> = Vec::new();
     while let Some(frame) = stack.pop() {
@@ -987,18 +971,14 @@ pub fn pin_unprimed(t: &KeraRef, values: &std::collections::HashMap<Name, KeraRe
                     continue;
                 }
                 stack.push(Frame::Rebuild(x, n));
-                for c in x.as_ref().children().into_iter().rev() {
+                for c in x.as_ref().children().rev() {
                     stack.push(Frame::Visit(c));
                 }
             }
             Frame::Rebuild(x, n) => {
                 let kids: Vec<KeraRef> = out.split_off(out.len() - n);
                 let old_kids = x.as_ref().children();
-                let rebuilt = if old_kids
-                    .iter()
-                    .zip(kids.iter())
-                    .all(|(o, k)| Rc::ptr_eq(o, k))
-                {
+                let rebuilt = if old_kids.zip(kids.iter()).all(|(o, k)| Rc::ptr_eq(o, k)) {
                     Rc::clone(x)
                 } else {
                     rebuild(x, true, &kids)
@@ -1171,7 +1151,7 @@ fn witness_for<'a>(
 /// is read once per instance. Walked with an explicit stack,
 /// pointer-deduplicated.
 fn names_something(t: &KeraRef) -> bool {
-    let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+    let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack: Vec<&KeraRef> = vec![t];
     while let Some(x) = stack.pop() {
         if !seen.insert(Rc::as_ptr(x)) {
@@ -1189,7 +1169,7 @@ fn names_something(t: &KeraRef) -> bool {
 /// Whether `t` reads the variable `var` under a prime. Walked with an
 /// explicit stack, pointer-deduplicated per priming context.
 fn primes_var(t: &KeraRef, var: &Name) -> bool {
-    let mut seen: std::collections::HashSet<(*const Kera, bool)> = std::collections::HashSet::new();
+    let mut seen: crate::eval::Set<(*const Kera, bool)> = crate::eval::Set::default();
     let mut stack: Vec<(&KeraRef, bool)> = vec![(t, false)];
     while let Some((x, primed)) = stack.pop() {
         if !seen.insert((Rc::as_ptr(x), primed)) {
@@ -1198,7 +1178,7 @@ fn primes_var(t: &KeraRef, var: &Name) -> bool {
         match x.as_ref() {
             Kera::Var(n) if primed && n == var => return true,
             Kera::Prime(inner) => stack.push((inner, true)),
-            other => stack.extend(other.children().into_iter().map(|c| (c, primed))),
+            other => stack.extend(other.children().map(|c| (c, primed))),
         }
     }
     false
@@ -1420,8 +1400,8 @@ pub(crate) fn rebuild(t: &KeraRef, _pos: bool, kids: &[KeraRef]) -> KeraRef {
 ///
 /// Public so the checker and the corpus harness can assert it too.
 pub fn binder_uniqueness(root: &KeraRef) -> core::result::Result<(), String> {
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut visited: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+    let mut seen: crate::eval::Set<String> = crate::eval::Set::default();
+    let mut visited: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack: Vec<&KeraRef> = vec![root];
     while let Some(t) = stack.pop() {
         if !visited.insert(std::rc::Rc::as_ptr(t)) {
@@ -1479,7 +1459,7 @@ pub(crate) enum Binding<'a> {
     /// applied.
     Op {
         /// Its parameters, with arities.
-        params: Vec<(String, usize)>,
+        params: Rc<[(String, usize)]>,
         /// Its body.
         body: &'a Expr,
         /// The **lexical environment** of the body: the scope frames in
@@ -1540,13 +1520,13 @@ pub struct Lowerer<'a> {
     /// `Fib[k \in 0..15] == … Fib[k-1] …` is ordinary TLA+ and needs no
     /// `RECURSIVE` keyword. Expanding it reproduces the body inside itself and
     /// the only thing that stops is the lowering budget.
-    recursing: std::collections::HashSet<String>,
+    recursing: crate::eval::Set<String>,
     /// The zero-argument `LET` definitions in scope, during the temporal
     /// walk, whose bodies are temporal-level themselves: the level report
     /// knows module-level names only, so `LET T == [](x < 2) IN T /\ …`
     /// would read `T` as a state-level leaf and lower its body by the
     /// ordinary path, where `[]` has no kernel form.
-    let_temporal: std::collections::HashSet<String>,
+    let_temporal: crate::eval::Set<String>,
     /// Whether a subscripted action lowers to a **step term** – set only
     /// while the temporal walk lowers an action-level operand of `[]`/`<>`
     /// ([`Self::lower_action_leaf`]). Everywhere else `[A]_v` is refused:
@@ -1601,10 +1581,19 @@ pub struct Lowerer<'a> {
     /// Higher-order arguments resolved by `expand`, keyed by the application's
     /// start offset, waiting for the matching `Inline` frame.
     pending_ops: HashMap<u32, Vec<(String, Binding<'a>)>>,
+    /// Per surface body, by its address: the names it reads ([`reads_of`]).
+    /// A definition's body is inlined at every application of it, and its
+    /// parameters are asked of it one by one ([`Self::body_reads`]); it is
+    /// walked once, not once per application and parameter.
+    body_reads: HashMap<*const Expr, Rc<crate::eval::Set<String>>>,
+    /// Per lowered node, by its address: the node, and whether it mentions
+    /// `'` anywhere ([`Self::mentions_prime`]). The node is held, so its
+    /// address is not reused while the entry is.
+    primes: HashMap<*const Kera, (KeraRef, bool)>,
     /// Names declared `RECURSIVE`, plus definitions that mention
     /// themselves – the inline limit on either is a recursion diagnostic,
     /// not a depth one.
-    recursive_names: std::collections::HashSet<String>,
+    recursive_names: crate::eval::Set<String>,
     /// `INSTANCE` targets that could not be resolved, with their spans –
     /// reported once, after `add_spec`, rather than silently dropped.
     missing_instances: Vec<(String, Span)>,
@@ -1698,7 +1687,7 @@ pub(crate) enum Frame<'a> {
     /// continue into `body`.
     Inline {
         name: String,
-        params: Vec<(String, usize)>,
+        params: Rc<[(String, usize)]>,
         body: &'a Expr,
         span: Span,
         /// Cache the result under this name once the body is lowered.
@@ -1890,7 +1879,7 @@ pub(crate) enum Frame<'a> {
         /// on the value stack: an operator has no value to push.
         subst_ops: Vec<(String, Def<'a>)>,
         /// The member's own parameters, bound to the popped arguments.
-        member_params: Vec<(String, usize)>,
+        member_params: Rc<[(String, usize)]>,
         /// What to mark the member's lowered body as, for the action names
         /// ([`Lowerer::with_action_names`]).
         action: Option<ActionInlined<'a>>,
@@ -1908,35 +1897,37 @@ impl<'a> Lowerer<'a> {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            defs: HashMap::new(),
-            constants: HashMap::new(),
-            module_defs: HashMap::new(),
-            instances: HashMap::new(),
+            defs: HashMap::default(),
+            constants: HashMap::default(),
+            module_defs: HashMap::default(),
+            instances: HashMap::default(),
             open_instances: Vec::new(),
             ctx: Vec::new(),
-            funs: HashMap::new(),
-            recursing: std::collections::HashSet::new(),
-            let_temporal: std::collections::HashSet::new(),
+            funs: HashMap::default(),
+            recursing: crate::eval::Set::default(),
+            let_temporal: crate::eval::Set::default(),
             action_leaves: false,
             scopes: Vec::new(),
             scope_saves: Vec::new(),
-            let_envs: HashMap::new(),
+            let_envs: HashMap::default(),
             let_env_saves: Vec::new(),
-            let_rec: HashMap::new(),
+            let_rec: HashMap::default(),
             let_rec_saves: Vec::new(),
             let_rec_count: 0,
-            binder_names: HashMap::new(),
+            binder_names: HashMap::default(),
             action_marks: None,
             inline_open: Vec::new(),
             instance_action: Vec::new(),
-            cache: HashMap::new(),
-            modules: HashMap::new(),
-            pending_ops: HashMap::new(),
+            cache: HashMap::default(),
+            modules: HashMap::default(),
+            pending_ops: HashMap::default(),
+            body_reads: HashMap::default(),
+            primes: HashMap::default(),
             missing_instances: Vec::new(),
             builtin_with: Vec::new(),
             lower_module: None,
             root: None,
-            recursive_names: std::collections::HashSet::new(),
+            recursive_names: crate::eval::Set::default(),
             fresh: 0,
             inline_depth: 0,
             max_inline_depth: DEFAULT_MAX_INLINE_DEPTH,
@@ -2023,9 +2014,9 @@ impl<'a> Lowerer<'a> {
             if self.rec_defs.contains_key(&name) {
                 continue;
             }
-            let mut scope = HashMap::new();
+            let mut scope = HashMap::default();
             let mut params = Vec::with_capacity(def.params.len());
-            for (p, _) in &def.params {
+            for (p, _) in def.params.iter() {
                 let fresh = self.fresh_name(p);
                 scope.insert(p.clone(), Binding::Bound(fresh.clone()));
                 params.push(fresh);
@@ -2090,7 +2081,7 @@ impl<'a> Lowerer<'a> {
                         names,
                         ops,
                         sources,
-                        Vec::new(),
+                        Rc::from([]),
                         Member::Inline,
                         &[],
                         &mut stack,
@@ -2179,7 +2170,7 @@ impl<'a> Lowerer<'a> {
     /// have installed are part of it: a nullary `LET` name resolves through
     /// `defs`, not through a scope frame.
     pub(crate) fn snapshot(&self) -> Env<'a> {
-        let mut defs = HashMap::new();
+        let mut defs = HashMap::default();
         for frame in &self.let_env_saves {
             for (name, _) in frame {
                 if let Some(d) = self.defs.get(name) {
@@ -2848,7 +2839,7 @@ fn nest_except(fun: KeraRef, path: &[KeraRef], value: KeraRef, span: Span) -> Re
 pub(crate) fn is_a_read(t: &KeraRef) -> bool {
     // Explicit stack: the argument is user-controlled, and a lowered term
     // is deep. Shared nodes are visited once.
-    let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+    let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack = vec![t];
     while let Some(t) = stack.pop() {
         if !seen.insert(Rc::as_ptr(t)) {
@@ -2870,22 +2861,6 @@ pub(crate) fn is_a_read(t: &KeraRef) -> bool {
         }
     }
     true
-}
-
-/// Whether a lowered term mentions `'` anywhere.
-pub(crate) fn mentions_prime(term: &KeraRef) -> bool {
-    let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
-    let mut stack = vec![term];
-    while let Some(t) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(t)) {
-            continue;
-        }
-        if matches!(t.as_ref(), Kera::Prime(_)) {
-            return true;
-        }
-        stack.extend(t.children());
-    }
-    false
 }
 
 /// Whether a lowered argument is a value for certain: its root is not one
@@ -2916,28 +2891,6 @@ pub(crate) fn is_a_value(t: &KeraRef) -> bool {
             _ => return true,
         }
     }
-}
-
-/// How many times a surface body reads the name `p` – by spelling, as the
-/// body is before its own binders are renamed apart, so a binder of the
-/// body spelled alike counts too. A count for the cost of a binding, not a
-/// fact about scope: an argument the body never reads is not bound
-/// ([`Frame::WrapLets`]), the binding never being forced; one it reads is,
-/// evaluated on the first read, since the operators the body calls read
-/// their own parameters again once inlined.
-pub(crate) fn reads_of(body: &Expr, p: &str) -> usize {
-    let mut stack = vec![body];
-    let mut n = 0;
-    while let Some(e) = stack.pop() {
-        if let ExprKind::Name(q) = &e.kind
-            && q.path.len() == 1
-            && q.path[0].name == p
-        {
-            n += 1;
-        }
-        stack.extend(e.subexprs());
-    }
-    n
 }
 
 /// Whether a surface expression reads `@` anywhere below it.
@@ -3145,7 +3098,7 @@ fn field_names_indexed_by(set: &KeraRef, body: &KeraRef, var: &Name) -> Option<V
     if elems.is_empty() || !elems.iter().all(|e| matches!(e.as_ref(), Kera::Str(_))) {
         return None;
     }
-    let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+    let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack = vec![body];
     while let Some(t) = stack.pop() {
         if !seen.insert(Rc::as_ptr(t)) {

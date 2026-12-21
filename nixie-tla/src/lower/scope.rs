@@ -242,7 +242,7 @@ impl<'a> Lowerer<'a> {
         let mut stack: Vec<Frame<'a>> = Vec::new();
         self.push_instance_frames(
             &inst,
-            Vec::new(),
+            Rc::from([]),
             Member::Inline,
             expr,
             &[],
@@ -250,6 +250,59 @@ impl<'a> Lowerer<'a> {
             &mut stack,
         )?;
         self.run_frames(stack, expr.span)
+    }
+
+    /// Whether a surface body reads the name `p` ([`reads_of`]), by a memo
+    /// per body: a definition's body is inlined at every application of it.
+    pub(crate) fn body_reads(&mut self, body: &'a Expr, p: &str) -> bool {
+        let reads = self
+            .body_reads
+            .entry(body as *const Expr)
+            .or_insert_with(|| {
+                let mut reads = crate::eval::Set::default();
+                let mut stack = vec![body];
+                while let Some(e) = stack.pop() {
+                    if let ExprKind::Name(q) = &e.kind
+                        && q.path.len() == 1
+                    {
+                        reads.insert(q.path[0].name.clone());
+                    }
+                    stack.extend(e.subexprs());
+                }
+                Rc::new(reads)
+            });
+        reads.contains(p)
+    }
+
+    /// Whether a lowered term mentions `'` anywhere ([`mentions_prime`]),
+    /// by a memo per node: a lowered term is shared and never changes, and
+    /// an application's argument is asked of it once per application it is
+    /// an argument of.
+    pub(crate) fn mentions_prime(&mut self, term: &KeraRef) -> bool {
+        let of = |t: &KeraRef| Rc::as_ptr(t);
+        if let Some((_, b)) = self.primes.get(&of(term)) {
+            return *b;
+        }
+        let mut visited: Vec<&KeraRef> = Vec::new();
+        let mut stack = vec![term];
+        while let Some(t) = stack.pop() {
+            if self.primes.contains_key(&of(t)) {
+                if self.primes[&of(t)].1 {
+                    return true;
+                }
+                continue;
+            }
+            if matches!(t.as_ref(), Kera::Prime(_)) {
+                self.primes.insert(of(t), (Rc::clone(t), true));
+                return true;
+            }
+            visited.push(t);
+            stack.extend(t.children());
+        }
+        for t in visited {
+            self.primes.insert(of(t), (Rc::clone(t), false));
+        }
+        false
     }
 
     /// The surface names bound in the scopes in force – by a quantifier, by a
@@ -293,8 +346,7 @@ impl<'a> Lowerer<'a> {
     /// beside another copy) keeps the binder-uniqueness invariant.
     pub(crate) fn refresh_binders(&mut self, t: &crate::KeraRef) -> crate::KeraRef {
         let mut binders: Vec<Name> = Vec::new();
-        let mut visited: std::collections::HashSet<*const crate::Kera> =
-            std::collections::HashSet::new();
+        let mut visited: crate::eval::Set<*const crate::Kera> = crate::eval::Set::default();
         let mut stack: Vec<&crate::KeraRef> = vec![t];
         while let Some(x) = stack.pop() {
             if !visited.insert(std::rc::Rc::as_ptr(x)) {
@@ -306,7 +358,7 @@ impl<'a> Lowerer<'a> {
         if binders.is_empty() {
             return std::rc::Rc::clone(t);
         }
-        let mut renames: std::collections::HashMap<Name, Name> = std::collections::HashMap::new();
+        let mut renames: HashMap<Name, Name> = HashMap::default();
         for b in binders {
             let fresh = self.fresh_name(b.as_str());
             renames.insert(b, fresh);

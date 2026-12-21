@@ -48,7 +48,7 @@ impl<'a> Lowerer<'a> {
                         ));
                     };
                     let read = Kera::FunApp(Rc::clone(&fun), Kera::Var(elem).rc()).rc();
-                    let mut scope = HashMap::new();
+                    let mut scope = HashMap::default();
                     scope.insert(p0, Binding::Value(read));
                     scope.insert(p1, Binding::Value(Kera::Var(acc).rc()));
                     // Through `enter_scoped`, like every scope its
@@ -149,7 +149,7 @@ impl<'a> Lowerer<'a> {
                         };
                         at = Kera::FunApp(at, Rc::clone(idx)).rc();
                     }
-                    let mut scope = HashMap::new();
+                    let mut scope = HashMap::default();
                     scope.insert("@".to_string(), Binding::Value(at));
                     // Closed by `Frame::PopScope`, so opened like the others
                     // (see `BindMappedFold`).
@@ -204,7 +204,7 @@ impl<'a> Lowerer<'a> {
                             span,
                         ));
                     }
-                    let mut scope = HashMap::new();
+                    let mut scope = HashMap::default();
                     // The arguments bound by name ([`Lowerer::with_let_bindings`]):
                     // their names and terms, the last parameter's first, as
                     // they come off the stack.
@@ -234,8 +234,8 @@ impl<'a> Lowerer<'a> {
                         // would never be forced, and costs its entry.
                         if self.let_bindings
                             && !is_a_read(&v)
-                            && reads_of(body, p) > 0
-                            && (is_a_value(&v) || !mentions_prime(&v))
+                            && self.body_reads(body, p)
+                            && (is_a_value(&v) || !self.mentions_prime(&v))
                         {
                             let fresh = self.fresh_name(p);
                             scope.insert(p.clone(), Binding::Bound(fresh.clone()));
@@ -320,7 +320,7 @@ impl<'a> Lowerer<'a> {
                     identity,
                 } => {
                     // Arguments were pushed last, so they come off first.
-                    let mut scope = HashMap::new();
+                    let mut scope = HashMap::default();
                     for (p, arity) in member_params.iter().rev() {
                         if *arity > 0 {
                             continue;
@@ -334,7 +334,7 @@ impl<'a> Lowerer<'a> {
                         };
                         scope.insert(p.clone(), Binding::Value(v));
                     }
-                    let mut subst = HashMap::new();
+                    let mut subst = HashMap::default();
                     for n in subst_names.iter().rev() {
                         let Some(v) = values.pop() else {
                             return Err(LowerError::unsupported(
@@ -398,7 +398,7 @@ impl<'a> Lowerer<'a> {
                         stack.push(Frame::PopRecursion(name.clone()));
                     }
                     let total: usize = bounds.iter().map(|b| b.patterns.len()).sum();
-                    let mut scope = HashMap::new();
+                    let mut scope = HashMap::default();
                     let var = if total == 1 {
                         let mut first = None;
                         for b in bounds {
@@ -831,7 +831,7 @@ impl<'a> Lowerer<'a> {
         // Children pushed, in evaluation order: every domain, then the body.
         // `Build` rebuilds the chain from them.
         let total: usize = bounds.iter().map(|b| b.patterns.len()).sum();
-        let mut scope = HashMap::new();
+        let mut scope = HashMap::default();
         let mut names = Vec::with_capacity(total);
         for b in bounds {
             for p in &b.patterns {
@@ -907,7 +907,7 @@ impl<'a> Lowerer<'a> {
         stack: &mut Vec<Frame<'a>>,
     ) {
         let total: usize = bounds.iter().map(|b| b.patterns.len()).sum();
-        let mut scope = HashMap::new();
+        let mut scope = HashMap::default();
         let tv = self.bind_product(bounds, &mut scope);
         self.binder_names.insert(e.span.start.offset, vec![tv]);
         stack.push(Frame::Build(e, total + 1));
@@ -1018,7 +1018,7 @@ impl<'a> Lowerer<'a> {
         }
         let acc = self.fresh_name(&params[0].0);
         let elem = self.fresh_name(&params[1].0);
-        let mut scope = HashMap::new();
+        let mut scope = HashMap::default();
         if swapped {
             scope.insert(
                 params[0].0.clone(),
@@ -1292,7 +1292,7 @@ impl<'a> Lowerer<'a> {
                 domain,
                 body,
             } => {
-                let mut scope = HashMap::new();
+                let mut scope = HashMap::default();
                 let Some(domain) = domain else {
                     // `CHOOSE x : P` is legal TLA+ and the standard idiom for
                     // a fresh value (`None == CHOOSE v : v \notin Values`), so
@@ -1318,7 +1318,7 @@ impl<'a> Lowerer<'a> {
                 domain,
                 pred,
             } => {
-                let mut scope = HashMap::new();
+                let mut scope = HashMap::default();
                 let name = self.bind_pattern(pattern, &mut scope);
                 self.binder_names.insert(span.start.offset, vec![name]);
                 stack.push(Frame::Build(e, 2));
@@ -1380,7 +1380,7 @@ impl<'a> Lowerer<'a> {
                         continue;
                     };
                     let fresh = self.fresh_name(&name.name);
-                    let mut scope = HashMap::new();
+                    let mut scope = HashMap::default();
                     scope.insert(name.name.clone(), Binding::Bound(fresh.clone()));
                     frames.push(Frame::Expand(value));
                     frames.push(Frame::PushScope { scope, env: None });
@@ -1501,7 +1501,7 @@ impl<'a> Lowerer<'a> {
                 CtxResolution::Def(def) if def.params.is_empty() => {
                     stack.push(Frame::Inline {
                         name: id.name.clone(),
-                        params: Vec::new(),
+                        params: Rc::from([]),
                         body: def.body,
                         span,
                         cache_as: None,
@@ -1573,7 +1573,7 @@ impl<'a> Lowerer<'a> {
                     }
                     stack.push(Frame::Inline {
                         name: id.name.clone(),
-                        params: Vec::new(),
+                        params: Rc::from([]),
                         body: def.body,
                         span,
                         cache_as: shareable.then(|| id.name.clone()),
@@ -1769,9 +1769,9 @@ impl<'a> Lowerer<'a> {
                     stack.push(Frame::Expand(a));
                 }
                 if !self.rec_defs.contains_key(&unique) {
-                    let mut scope = HashMap::new();
+                    let mut scope = HashMap::default();
                     let mut params = Vec::with_capacity(def.params.len());
-                    for (p, _) in &def.params {
+                    for (p, _) in def.params.iter() {
                         let fresh = self.fresh_name(p);
                         scope.insert(p.clone(), Binding::Bound(fresh.clone()));
                         params.push(fresh);
@@ -1956,7 +1956,7 @@ impl<'a> Lowerer<'a> {
             }
             let acc = self.fresh_name("sel_acc");
             let elem = self.fresh_name("sel_e");
-            let mut tscope = HashMap::new();
+            let mut tscope = HashMap::default();
             tscope.insert(
                 params[0].0.clone(),
                 Binding::Value(Kera::Var(elem.clone()).rc()),
@@ -2031,7 +2031,7 @@ impl<'a> Lowerer<'a> {
             let acc = self.fresh_name("rep_acc");
             let elem = self.fresh_name("rep_i");
             let items: Vec<KeraRef> = (1..=n).map(|k| Kera::Int(k.to_string()).rc()).collect();
-            let mut scope = HashMap::new();
+            let mut scope = HashMap::default();
             scope.insert(
                 params[0].0.clone(),
                 Binding::Value(Kera::Var(acc.clone()).rc()),
@@ -2111,7 +2111,7 @@ impl<'a> Lowerer<'a> {
                 ));
             }
             let var = self.fresh_name("apa_i");
-            let mut scope = HashMap::new();
+            let mut scope = HashMap::default();
             scope.insert(
                 params[0].0.clone(),
                 Binding::Value(Kera::Var(var.clone()).rc()),
@@ -2373,7 +2373,7 @@ impl<'a> Lowerer<'a> {
                 ));
             }
             let var = self.fresh_name("mkseq_i");
-            let mut fscope = HashMap::new();
+            let mut fscope = HashMap::default();
             fscope.insert(
                 params[0].0.clone(),
                 Binding::Value(Kera::Var(var.clone()).rc()),
@@ -2420,7 +2420,7 @@ impl<'a> Lowerer<'a> {
             let out = self.fresh_name("bag_out");
             // `F(elem)`: F's body lowered once, its parameter bound to
             // the fold's element name.
-            let mut fscope = HashMap::new();
+            let mut fscope = HashMap::default();
             fscope.insert(
                 params[0].0.clone(),
                 Binding::Value(Kera::Var(elem.clone()).rc()),

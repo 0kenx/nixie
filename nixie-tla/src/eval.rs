@@ -193,12 +193,58 @@ impl Drop for EnabledScope {
 /// Which subterms are **ground** – no free variable, no `'` below a state
 /// variable, no recursive call, no `ENABLED` – for [`Folder`].
 ///
-/// Keyed by node, holding the node: a node freed meanwhile cannot have its
-/// address reused by another term while the table keeps it.
+/// Keyed by node, holding the node and its free names: a node freed
+/// meanwhile cannot have its address reused by another term while the
+/// table keeps it. The names are interned ([`Name`]), sorted by index, so
+/// that a child's are copied into its parent's and a binder's are removed
+/// by a compare of indices; a node that reads the state whatever its
+/// arguments has [`STATE`] free, and is never ground.
 #[derive(Default)]
 struct GroundCache {
-    /// Per node: the node, and whether it is ground.
-    ground: HashMap<*const Kera, (KeraRef, bool)>,
+    /// Per node: the node, and its free names – empty when it is ground.
+    ground: HashMap<*const Kera, (KeraRef, std::rc::Rc<[Name]>)>,
+}
+
+/// The name a node that reads the state whatever its arguments – a
+/// recursive call, `ENABLED` – has free.
+static STATE: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::new("\u{0}state"));
+
+std::thread_local! {
+    /// No free names, shared: a node whose children have none takes a
+    /// count of this one, not an allocation of its own.
+    static NO_NAMES: std::rc::Rc<[Name]> = std::rc::Rc::from(Vec::new());
+}
+
+/// No free names ([`is_ground`], and the memo planner's facts).
+pub(crate) fn no_names() -> std::rc::Rc<[Name]> {
+    NO_NAMES.with(std::rc::Rc::clone)
+}
+
+/// Two lists of names, each sorted by [`Name`]'s order and without a
+/// repeat, as one such list: the free names of a node whose children's are
+/// known, without a re-sort.
+pub(crate) fn merged(a: &[Name], b: &[Name]) -> std::rc::Rc<[Name]> {
+    let mut out: Vec<Name> = Vec::with_capacity(a.len() + b.len());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => {
+                out.push(a[i].clone());
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                out.push(b[j].clone());
+                j += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                out.push(a[i].clone());
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    out.extend(a[i..].iter().chain(b[j..].iter()).cloned());
+    out.into()
 }
 
 /// Whether `term` is ground, by the cache's memo: post-order over the
@@ -207,26 +253,14 @@ struct GroundCache {
 /// difference is exact), plus its own if it is a name; a recursive call
 /// and `ENABLED` read the state whatever their arguments.
 fn is_ground(cache: &mut GroundCache, term: &KeraRef) -> bool {
-    if let Some((_, g)) = cache.ground.get(&std::rc::Rc::as_ptr(term)) {
-        return *g;
+    let of = |t: &KeraRef| std::rc::Rc::as_ptr(t);
+    if let Some((_, names)) = cache.ground.get(&of(term)) {
+        return names.is_empty();
     }
-    // The free names of the nodes computed on this walk; a node already in
-    // the memo contributes "not ground" through a sentinel when it is not.
-    let mut free: HashMap<*const Kera, std::rc::Rc<Vec<String>>> = HashMap::default();
-    const STATE: &str = "\u{0}state";
     let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
     while let Some((t, expanded)) = stack.pop() {
-        let key = std::rc::Rc::as_ptr(t);
-        if free.contains_key(&key) {
-            continue;
-        }
-        if let Some((_, g)) = cache.ground.get(&key) {
-            let names = if *g {
-                Vec::new()
-            } else {
-                vec![STATE.to_string()]
-            };
-            free.insert(key, std::rc::Rc::new(names));
+        let key = of(t);
+        if cache.ground.contains_key(&key) {
             continue;
         }
         let kids = t.as_ref().children();
@@ -237,29 +271,41 @@ fn is_ground(cache: &mut GroundCache, term: &KeraRef) -> bool {
             }
             continue;
         }
-        let mut names: Vec<String> = match t.as_ref() {
-            Kera::Var(n) => vec![n.as_str().to_string()],
-            Kera::RecCall { .. } | Kera::Enabled(_) => vec![STATE.to_string()],
-            _ => Vec::new(),
+        // Post-order: every child is in the cache by now, expanded before
+        // the parent however many parents share it.
+        // A node's names are its children's and its own minus the names it
+        // binds, each list sorted; a list is built where two sources meet
+        // or a binder removes a name, and one source alone is its list.
+        let mut names: std::rc::Rc<[Name]> = match t.as_ref() {
+            Kera::Var(n) => vec![n.clone()].into(),
+            Kera::RecCall { .. } | Kera::Enabled(_) => vec![STATE.clone()].into(),
+            _ => no_names(),
         };
         for c in kids {
-            if let Some(f) = free.get(&std::rc::Rc::as_ptr(c)) {
-                names.extend(f.iter().cloned());
+            if let Some((_, f)) = cache.ground.get(&of(c))
+                && !f.is_empty()
+            {
+                names = if names.is_empty() {
+                    std::rc::Rc::clone(f)
+                } else {
+                    merged(&names, f)
+                };
             }
         }
-        let bound: Vec<&Name> = t.as_ref().binders();
-        names.retain(|n| !bound.iter().any(|b| b.as_str() == n));
-        names.sort_unstable();
-        names.dedup();
-        cache
-            .ground
-            .insert(key, (std::rc::Rc::clone(t), names.is_empty()));
-        free.insert(key, std::rc::Rc::new(names));
+        let bound = t.as_ref().binders();
+        if !bound.is_empty() && !names.is_empty() {
+            names = names
+                .iter()
+                .filter(|n| !bound.contains(n))
+                .cloned()
+                .collect();
+        }
+        cache.ground.insert(key, (std::rc::Rc::clone(t), names));
     }
     cache
         .ground
-        .get(&std::rc::Rc::as_ptr(term))
-        .is_some_and(|(_, g)| *g)
+        .get(&of(term))
+        .is_some_and(|(_, names)| names.is_empty())
 }
 
 /// Ground subterms folded to their values, once: each subterm with no free
@@ -313,27 +359,35 @@ impl Folder {
                     continue;
                 }
                 stack.push((std::rc::Rc::clone(&t), true));
+                // A child already folded – one built below this node was –
+                // is not walked again.
                 for c in t.as_ref().children() {
-                    stack.push((std::rc::Rc::clone(c), false));
+                    if !self.done.contains_key(&std::rc::Rc::as_ptr(c)) {
+                        stack.push((std::rc::Rc::clone(c), false));
+                    }
                 }
                 continue;
             }
-            let olds = t.as_ref().children();
-            let kids: Vec<KeraRef> = olds
-                .iter()
-                .map(|c| {
-                    self.done
-                        .get(&std::rc::Rc::as_ptr(c))
-                        .map_or_else(|| std::rc::Rc::clone(c), |(_, f)| std::rc::Rc::clone(f))
-                })
-                .collect();
-            let same = olds
-                .iter()
-                .zip(&kids)
-                .all(|(a, b)| std::rc::Rc::ptr_eq(a, b));
-            let out = if same {
+            // The children are folded, post-order. Whether any of them
+            // stands for another node than itself: the node is rebuilt only
+            // then, and the list of its children is built only then – most
+            // nodes have nothing folded below them.
+            let changed = t.children().clone().any(|c| {
+                self.done
+                    .get(&std::rc::Rc::as_ptr(c))
+                    .is_some_and(|(_, f)| !std::rc::Rc::ptr_eq(f, c))
+            });
+            let out = if !changed {
                 std::rc::Rc::clone(&t)
             } else {
+                let kids: Vec<KeraRef> = t
+                    .children()
+                    .map(|c| {
+                        self.done
+                            .get(&std::rc::Rc::as_ptr(c))
+                            .map_or_else(|| std::rc::Rc::clone(c), |(_, f)| std::rc::Rc::clone(f))
+                    })
+                    .collect();
                 crate::lower::rebuild(&t, true, &kids)
             };
             self.done.insert(key, (std::rc::Rc::clone(&t), out));

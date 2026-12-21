@@ -3146,7 +3146,7 @@ fn acc_read_only_at(e: &KeraRef, acc: &Name, elem: &Name) -> bool {
             // The accumulator as a whole – a dependency on the entire
             // accumulated state, not one original point.
             Kera::Var(n) if n == acc => return false,
-            _ => stack.extend(t.as_ref().children().into_iter().cloned()),
+            _ => stack.extend(t.as_ref().children().cloned()),
         }
     }
     true

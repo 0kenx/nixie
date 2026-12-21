@@ -771,7 +771,7 @@ fn reads(k: &Kera, n: &str) -> bool {
         {
             return true;
         }
-        stack.extend(t.as_ref().children().into_iter().cloned());
+        stack.extend(t.as_ref().children().cloned());
     }
     false
 }

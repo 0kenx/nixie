@@ -92,7 +92,7 @@ fn reads(root: &KeraRef, state: &HashSet<String>, out: &mut HashSet<String>) {
         {
             out.insert(n.as_str().to_string());
         }
-        stack.extend(t.as_ref().children().into_iter().cloned());
+        stack.extend(t.as_ref().children().cloned());
     }
 }
 
@@ -111,11 +111,7 @@ fn marked(roots: &[KeraRef], relevant: &HashSet<String>) -> Mark {
             if visited {
                 let hit = match t.as_ref() {
                     Kera::Var(n) => relevant.contains(n.as_str()),
-                    _ => t
-                        .as_ref()
-                        .children()
-                        .iter()
-                        .any(|c| mark.contains(&Rc::as_ptr(c))),
+                    _ => t.as_ref().children().any(|c| mark.contains(&Rc::as_ptr(c))),
                 };
                 if hit {
                     mark.insert(at);

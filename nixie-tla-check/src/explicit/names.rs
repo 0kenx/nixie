@@ -138,7 +138,6 @@ impl Actions {
                 Kera::Or(_) if mark.is_some_and(|m| m.disjunction) => {
                     stack.extend(
                         t.children()
-                            .iter()
                             .map(|x| (Rc::clone(x), current.clone(), env.clone())),
                     );
                     Role::Split(current)
