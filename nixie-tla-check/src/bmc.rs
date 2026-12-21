@@ -5338,7 +5338,7 @@ fn collect_unsortable(root: &KeraRef, out: &mut Vec<KeraRef>) {
         {
             out.push(t.clone());
         }
-        stack.extend(t.as_ref().children().into_iter().cloned());
+        stack.extend(t.as_ref().children().cloned());
     }
 }
 

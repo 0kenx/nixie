@@ -732,6 +732,116 @@ pub struct RecDef {
     pub closed: bool,
 }
 
+/// A record field's value, as [`Children`] yields it.
+fn field_value(f: &(Name, KeraRef)) -> &KeraRef {
+    &f.1
+}
+
+/// Where [`Children`] draws a node's children from.
+#[derive(Clone)]
+enum ChildrenIn<'a> {
+    /// A leaf: nothing.
+    Done,
+    One([&'a KeraRef; 1]),
+    Two([&'a KeraRef; 2]),
+    Three([&'a KeraRef; 3]),
+    /// A node's own list: a conjunction, a tuple, a call's arguments.
+    List(std::slice::Iter<'a, KeraRef>),
+    /// A record's values.
+    Fields(
+        std::iter::Map<
+            std::slice::Iter<'a, (Name, KeraRef)>,
+            fn(&'a (Name, KeraRef)) -> &'a KeraRef,
+        >,
+    ),
+}
+
+/// The direct children of a node, in source order ([`Kera::children`]):
+/// an iterator over the node's own storage, allocating nothing, that a
+/// walk extends its stack with, zips against, counts or takes from the
+/// back. The lowering walks a term once per pass it makes over it, node
+/// by node, and a buffer per node was a tenth of its time.
+#[must_use]
+#[derive(Clone)]
+pub struct Children<'a> {
+    items: ChildrenIn<'a>,
+    /// For the fixed sizes, the items not yet yielded are `[head, tail)`.
+    head: usize,
+    tail: usize,
+}
+
+impl Children<'_> {
+    /// The next of a fixed-size list, from the front.
+    fn fixed_front<'a, const N: usize>(
+        a: &[&'a KeraRef; N],
+        head: &mut usize,
+        tail: usize,
+    ) -> Option<&'a KeraRef> {
+        if *head == tail {
+            return None;
+        }
+        let i = *head;
+        *head += 1;
+        Some(a[i])
+    }
+
+    /// The next of a fixed-size list, from the back.
+    fn fixed_back<'a, const N: usize>(
+        a: &[&'a KeraRef; N],
+        head: usize,
+        tail: &mut usize,
+    ) -> Option<&'a KeraRef> {
+        if head == *tail {
+            return None;
+        }
+        *tail -= 1;
+        Some(a[*tail])
+    }
+}
+
+impl<'a> Iterator for Children<'a> {
+    type Item = &'a KeraRef;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.items {
+            ChildrenIn::Done => None,
+            ChildrenIn::One(a) => Self::fixed_front(a, &mut self.head, self.tail),
+            ChildrenIn::Two(a) => Self::fixed_front(a, &mut self.head, self.tail),
+            ChildrenIn::Three(a) => Self::fixed_front(a, &mut self.head, self.tail),
+            ChildrenIn::List(it) => it.next(),
+            ChildrenIn::Fields(it) => it.next(),
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.len(), Some(self.len()))
+    }
+}
+
+impl ExactSizeIterator for Children<'_> {
+    fn len(&self) -> usize {
+        match &self.items {
+            ChildrenIn::Done => 0,
+            ChildrenIn::One(_) | ChildrenIn::Two(_) | ChildrenIn::Three(_) => self.tail - self.head,
+            ChildrenIn::List(it) => it.len(),
+            ChildrenIn::Fields(it) => it.len(),
+        }
+    }
+}
+
+impl DoubleEndedIterator for Children<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match &mut self.items {
+            ChildrenIn::Done => None,
+            ChildrenIn::One(a) => Self::fixed_back(a, self.head, &mut self.tail),
+            ChildrenIn::Two(a) => Self::fixed_back(a, self.head, &mut self.tail),
+            ChildrenIn::Three(a) => Self::fixed_back(a, self.head, &mut self.tail),
+            ChildrenIn::List(it) => it.next_back(),
+            ChildrenIn::Fields(it) => it.next_back(),
+        }
+    }
+}
+
 impl Kera {
     /// Wrap in an [`Rc`].
     #[must_use]
@@ -751,15 +861,16 @@ impl Kera {
         Kera::Bool(false).rc()
     }
 
-    /// The direct children of this node, in source order.
+    /// The direct children of this node, in source order, without a
+    /// buffer ([`Children`]).
     ///
     /// Exhaustive by construction: adding a variant without extending this
     /// stops compilation, which is the point of a closed kernel.
-    #[must_use]
-    pub fn children(&self) -> Vec<&KeraRef> {
-        match self {
+    pub fn children<'a>(&'a self) -> Children<'a> {
+        use ChildrenIn::*;
+        let (items, tail) = match self {
             Self::Var(_) | Self::Int(_) | Self::Str(_) | Self::Bool(_) | Self::Value(_) => {
-                Vec::new()
+                (Done, 0)
             }
             Self::Memo { body: a, .. }
             | Self::Prime(a)
@@ -768,45 +879,56 @@ impl Kera {
             | Self::BigUnion(a)
             | Self::Domain(a)
             | Self::Neg(a)
-            | Self::Enabled(a) => vec![a],
-            Self::Let { value, body, .. } => vec![value, body],
-            Self::ChooseUnbounded { body, .. } => vec![body],
+            | Self::Enabled(a) => (One([a]), 1),
+            Self::Let { value, body, .. } => (Two([value, body]), 2),
+            Self::ChooseUnbounded { body, .. } => (One([body]), 1),
             Self::And(xs)
             | Self::Or(xs)
             | Self::SetEnum(xs)
             | Self::Tuple(xs)
-            | Self::Times(xs) => xs.iter().collect(),
-            Self::Ite(a, b, c) => vec![a, b, c],
+            | Self::Times(xs) => (List(xs.iter()), 0),
+            Self::Ite(a, b, c) => (Three([a, b, c]), 3),
             Self::Forall { set, body, .. }
             | Self::Exists { set, body, .. }
             | Self::Choose { set, body, .. }
-            | Self::FunDef { set, body, .. } => vec![set, body],
-            Self::RecFun { set, body, .. } => vec![set, body],
-            Self::Filter { set, pred, .. } => vec![set, pred],
-            Self::Map { set, expr, .. } => vec![set, expr],
+            | Self::FunDef { set, body, .. } => (Two([set, body]), 2),
+            Self::RecFun { set, body, .. } => (Two([set, body]), 2),
+            Self::Filter { set, pred, .. } => (Two([set, pred]), 2),
+            Self::Map { set, expr, .. } => (Two([set, expr]), 2),
             Self::Eq(a, b)
             | Self::In(a, b)
             | Self::SetBin(_, a, b)
             | Self::Range(a, b)
             | Self::FunApp(a, b)
             | Self::Arith(_, a, b)
-            | Self::Cmp(_, a, b) => vec![a, b],
-            Self::Except { fun, index, value } => vec![fun, index, value],
-            Self::FunSet { set, cod } => vec![set, cod],
-            Self::Record(fs) | Self::RecordSet(fs) => fs.iter().map(|(_, v)| v).collect(),
-            Self::Variant { value, .. } | Self::VariantTag(value) => vec![value],
+            | Self::Cmp(_, a, b) => (Two([a, b]), 2),
+            Self::Except { fun, index, value } => (Three([fun, index, value]), 3),
+            Self::FunSet { set, cod } => (Two([set, cod]), 2),
+            Self::Record(fs) | Self::RecordSet(fs) => (
+                Fields(
+                    fs.iter()
+                        .map(field_value as fn(&'a (Name, KeraRef)) -> &'a KeraRef),
+                ),
+                0,
+            ),
+            Self::Variant { value, .. } | Self::VariantTag(value) => (One([value]), 1),
             Self::VariantGet { value, or_else, .. } => match or_else {
-                Some(e) => vec![value, e],
-                None => vec![value],
+                Some(e) => (Two([value, e]), 2),
+                None => (One([value]), 1),
             },
-            Self::VariantFilter { set, .. } => vec![set],
+            Self::VariantFilter { set, .. } => (One([set]), 1),
             Self::Fold {
                 base,
                 collection,
                 body,
                 ..
-            } => vec![base, collection, body],
-            Self::Opaque(_, args) | Self::RecCall { args, .. } => args.iter().collect(),
+            } => (Three([base, collection, body]), 3),
+            Self::Opaque(_, args) | Self::RecCall { args, .. } => (List(args.iter()), 0),
+        };
+        Children {
+            items,
+            head: 0,
+            tail,
         }
     }
 
@@ -850,9 +972,9 @@ impl Kera {
     /// Walked with an explicit stack: a lowered term is user-controlled.
     #[must_use]
     pub fn dag_size(&self) -> usize {
-        let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
+        let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
         let mut n = 1usize; // the root, which has no `Rc` to identify it by
-        let mut stack: Vec<&KeraRef> = self.children();
+        let mut stack: Vec<&KeraRef> = self.children().collect();
         while let Some(e) = stack.pop() {
             if !seen.insert(Rc::as_ptr(e)) {
                 continue;
@@ -975,4 +1097,77 @@ pub fn bounded_int_range(var: &Name, pred: &KeraRef, nat: bool) -> Option<(i128,
         return Some((lo, hi));
     }
     None
+}
+
+#[cfg(test)]
+mod children_tests {
+    use super::{Kera, KeraRef, Name};
+    use std::rc::Rc;
+
+    fn str(s: &str) -> KeraRef {
+        Kera::Str(Name::from(s)).rc()
+    }
+
+    fn names<'a>(cs: impl Iterator<Item = &'a KeraRef>) -> Vec<String> {
+        cs.map(|c| match c.as_ref() {
+            Kera::Str(n) => n.as_str().to_string(),
+            other => panic!("not a string: {other:?}"),
+        })
+        .collect()
+    }
+
+    /// Forward in source order, backward in reverse, counted, without a
+    /// buffer: a leaf, one child, two, three, a list, a record's values.
+    #[test]
+    fn children_yield_the_node_s_own_storage_in_order() {
+        let a = str("a");
+        let b = str("b");
+        let c = str("c");
+        let leaf = Kera::Int("1".to_string()).rc();
+        let one = Kera::Not(Rc::clone(&a)).rc();
+        let two = Kera::Eq(Rc::clone(&a), Rc::clone(&b)).rc();
+        let three = Kera::Ite(Rc::clone(&a), Rc::clone(&b), Rc::clone(&c)).rc();
+        let list = Kera::And(vec![Rc::clone(&a), Rc::clone(&b), Rc::clone(&c)]).rc();
+        let record = Kera::Record(vec![
+            (Name::from("x"), Rc::clone(&a)),
+            (Name::from("y"), Rc::clone(&b)),
+        ])
+        .rc();
+        let let_ = Kera::Let {
+            var: Name::from("v"),
+            value: Rc::clone(&a),
+            body: Rc::clone(&b),
+        }
+        .rc();
+        for (node, want) in [
+            (&leaf, vec![]),
+            (&one, vec!["a"]),
+            (&two, vec!["a", "b"]),
+            (&three, vec!["a", "b", "c"]),
+            (&list, vec!["a", "b", "c"]),
+            (&record, vec!["a", "b"]),
+            (&let_, vec!["a", "b"]),
+        ] {
+            let want: Vec<&str> = want;
+            assert_eq!(node.children().len(), want.len(), "{node:?}");
+            assert_eq!(names(node.children()), want, "{node:?}");
+            let mut rev: Vec<&str> = want.clone();
+            rev.reverse();
+            assert_eq!(names(node.children().rev()), rev, "{node:?}");
+            let mut front_back = Vec::new();
+            let mut it = node.children();
+            while let Some(x) = it.next() {
+                front_back.push(x);
+                if let Some(y) = it.next_back() {
+                    front_back.push(y);
+                }
+            }
+            assert_eq!(front_back.len(), want.len(), "{node:?}");
+            assert_eq!(
+                node.children().count(),
+                want.len(),
+                "counted once, {node:?}"
+            );
+        }
+    }
 }

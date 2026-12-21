@@ -34,10 +34,10 @@
 //! ([`nixie_tla_syntax::ExprLevels`]); the mark keeps the arguments as
 //! written and the consumer decides.
 
+use super::HashMap;
 use super::{Kera, KeraRef, Lowerer, Module};
 use crate::kera::Name;
 use nixie_tla_syntax::ast::Expr;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 /// What a lowered node is to TLC's walk of `Next`, as the lowering saw it.
@@ -87,7 +87,7 @@ impl<'a> Lowerer<'a> {
     /// name a step as TLC does ([`Self::action_marks`]).
     #[must_use]
     pub fn with_action_names(mut self) -> Self {
-        self.action_marks = Some(HashMap::new());
+        self.action_marks = Some(HashMap::default());
         self
     }
 

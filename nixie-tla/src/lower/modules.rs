@@ -44,7 +44,7 @@ impl<'a> Lowerer<'a> {
         }
         // A per-module view, so that a definition reached through an instance
         // resolves its own module's names rather than the root's.
-        let mut own: HashMap<String, Def<'a>> = HashMap::new();
+        let mut own: HashMap<String, Def<'a>> = HashMap::default();
         for unit in &module.units {
             if let UnitKind::OpDef {
                 name, params, body, ..
@@ -447,7 +447,7 @@ impl<'a> Lowerer<'a> {
     pub(crate) fn push_instance_frames(
         &mut self,
         inst: &Instantiation<'a>,
-        member_params: Vec<(String, usize)>,
+        member_params: Rc<[(String, usize)]>,
         member: Member,
         body: &'a Expr,
         args: &[&'a Expr],
@@ -554,7 +554,7 @@ impl<'a> Lowerer<'a> {
         subst_names: Vec<String>,
         subst_ops: Vec<(String, Def<'a>)>,
         subst_sources: Vec<SubstSource<'a>>,
-        member_params: Vec<(String, usize)>,
+        member_params: Rc<[(String, usize)]>,
         member: Member,
         args: &[&'a Expr],
         stack: &mut Vec<Frame<'a>>,
@@ -721,7 +721,7 @@ impl<'a> Lowerer<'a> {
     /// declaration reached through it is as good as `m`'s own.
     pub(crate) fn declares_in_closure(&self, m: &'a Module, name: &str) -> bool {
         let mut work: Vec<&'a Module> = vec![m];
-        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut seen: crate::eval::Set<&str> = crate::eval::Set::default();
         while let Some(cur) = work.pop() {
             if !seen.insert(cur.name.name.as_str()) {
                 continue;

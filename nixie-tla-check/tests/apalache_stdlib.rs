@@ -275,7 +275,7 @@ Inv  == LET y == Guess({1, 2}) IN y > 0
                 stack.extend(args.iter().cloned());
             }
             nixie_tla::Kera::Choose { .. } => names.push("CHOOSE".into()),
-            other => stack.extend(other.children().into_iter().cloned()),
+            other => stack.extend(other.children().cloned()),
         }
     }
     assert!(names.contains(&"Guess".to_string()), "{names:?}");

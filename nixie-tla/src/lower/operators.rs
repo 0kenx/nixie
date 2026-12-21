@@ -58,7 +58,7 @@ impl<'a> Lowerer<'a> {
         };
         let mut queue: std::collections::VecDeque<&'a Module> = Default::default();
         queue.push_back(module);
-        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut seen: crate::eval::Set<&str> = crate::eval::Set::default();
         while let Some(cur) = queue.pop_front() {
             if !seen.insert(cur.name.name.as_str()) {
                 continue;

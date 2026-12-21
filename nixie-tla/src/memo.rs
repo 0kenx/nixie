@@ -371,9 +371,9 @@ fn facts(term: &KeraRef, reads: Option<&Map<String, Rc<[Name]>>>) -> Map<*const 
             stack.extend(kids.into_iter().map(|c| (c, false)));
             continue;
         }
-        let mut free: Vec<Name> = match t.as_ref() {
-            Kera::Var(n) => vec![n.clone()],
-            _ => Vec::new(),
+        let mut free: Rc<[Name]> = match t.as_ref() {
+            Kera::Var(n) => vec![n.clone()].into(),
+            _ => crate::eval::no_names(),
         };
         let call_reads = match t.as_ref() {
             Kera::RecCall { name, .. } => reads.and_then(|r| r.get(name.as_str())),
@@ -403,24 +403,41 @@ fn facts(term: &KeraRef, reads: Option<&Map<String, Rc<[Name]>>>) -> Map<*const 
                 | Kera::RecCall { .. }
                 | Kera::Opaque(..)
         );
-        for c in kids {
+        // A node's names are its children's and its own minus the names it
+        // binds. A list is built where two sources meet or a binder removes
+        // a name; one source alone is its list, shared.
+        for c in kids.clone() {
             if let Some(f) = out.get(&Rc::as_ptr(c)) {
-                free.extend(f.free.iter().cloned());
                 impure |= f.impure;
                 heavy |= f.heavy;
+                if !f.free.is_empty() {
+                    free = if free.is_empty() {
+                        Rc::clone(&f.free)
+                    } else {
+                        crate::eval::merged(&free, &f.free)
+                    };
+                }
             }
         }
         if let Some(extra) = call_reads {
-            free.extend(extra.iter().cloned());
+            free = if free.is_empty() {
+                Rc::clone(extra)
+            } else {
+                crate::eval::merged(&free, extra)
+            };
         }
         let bound = t.binders();
-        free.retain(|n| !bound.contains(&n));
-        free.sort();
-        free.dedup();
+        if !bound.is_empty() && !free.is_empty() {
+            free = free
+                .iter()
+                .filter(|n| !bound.contains(n))
+                .cloned()
+                .collect();
+        }
         out.insert(
             key,
             Facts {
-                free: free.into(),
+                free,
                 impure,
                 heavy,
             },
@@ -459,15 +476,19 @@ fn wrap(
             stack.extend(kids.into_iter().map(|c| (c, false)));
             continue;
         }
-        let new_kids: Vec<KeraRef> = kids
-            .iter()
-            .map(|c| {
-                done.get(&Rc::as_ptr(c))
-                    .map_or_else(|| Rc::clone(c), |(_, n)| Rc::clone(n))
-            })
-            .collect();
-        let changed = kids.iter().zip(&new_kids).any(|(a, b)| !Rc::ptr_eq(a, b));
+        // The list of the children is built only where one of them stands
+        // for another node than itself.
+        let changed = kids.clone().any(|c| {
+            done.get(&Rc::as_ptr(c))
+                .is_some_and(|(_, n)| !Rc::ptr_eq(n, c))
+        });
         let mut new = if changed {
+            let new_kids: Vec<KeraRef> = kids
+                .map(|c| {
+                    done.get(&Rc::as_ptr(c))
+                        .map_or_else(|| Rc::clone(c), |(_, n)| Rc::clone(n))
+                })
+                .collect();
             crate::lower::rebuild(t, true, &new_kids)
         } else {
             Rc::clone(t)
