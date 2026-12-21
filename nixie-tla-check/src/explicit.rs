@@ -103,7 +103,7 @@ use successors::{Gen, Mode};
 
 /// A specification lowered for the explicit-state engine.
 ///
-/// A thread of the search (`search`) copies it for itself ([`packed`]):
+/// A thread of the search (`search`) copies it for itself (`packed`):
 /// its terms carry memo tables that no two threads may write at once, so
 /// each thread has its own.
 pub struct Spec {

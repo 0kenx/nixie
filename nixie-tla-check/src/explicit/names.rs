@@ -217,7 +217,9 @@ impl Actions {
         })
     }
 
-    /// How many nodes of `Next` have a role.
+    /// How many nodes of `Next` have a role: for the tests, which compare
+    /// a copy's roles with the lowering's.
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.roles.len()
     }

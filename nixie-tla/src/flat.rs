@@ -9,9 +9,10 @@
 //! nothing of the lowering. A node the terms share is one entry, so the
 //! copy shares it as the original did.
 //!
-//! The two matches, [`Flat::of`] and [`Flat::to_kera`], are exhaustive
-//! over the kernel: a variant added to [`Kera`] stops the build here until
-//! it crosses, which is the point of a closed kernel.
+//! The two matches, [`Encoder::push`]'s over the kernel and
+//! `Flat::to_kera`'s over the array, are exhaustive over the kernel: a
+//! variant added to [`Kera`] stops the build here until it crosses, which
+//! is the point of a closed kernel.
 
 use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp, Temporal};
 use crate::memo::MemoTable;
