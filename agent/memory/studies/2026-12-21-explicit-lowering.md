@@ -88,13 +88,9 @@ counted – fails with a node's two children reversed.
 
 ## What is left
 
-- **Lower once, copy to each thread.** An `Arc` tree shared by the pool
-  would cost an atomic per clone on the hot path – the `Value` counts
-  that were 64 % of the eight-thread profile before #268 – and its memo
-  tables are each thread's to write. A deep copy in new `Rc`s is ~0.1 G
-  per thread (`lower::rebuild` rebuilds every variant from its children);
-  what it owes is re-keying what `Spec::prepare` keys by node's identity:
-  the planner's facts, `has_prime`, the read sets, the action marks.
+- **Lower once, copy to each thread** – done in the study after
+  (`2026-12-21-explicit-copy.md`): a flat form of the terms, a copy a
+  thread; the corpus's excess over one thread at eight 1.30 → 1.10.
 - The frame machine (`run_frames` 4 %, `lookup` 6 %): a lookup hashes the
   name once per scope frame.
 - Three per-node passes – the folder's ground, the planner's facts, the

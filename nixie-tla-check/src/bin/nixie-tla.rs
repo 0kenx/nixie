@@ -2079,7 +2079,7 @@ fn run_explicit(
         fairness: &'a [nixie_tla_syntax::FairnessClause<'a>],
         config: &'a nixie_tla_syntax::TlcConfig,
         inv: &'a [String],
-    ) -> Result<explicit::Spec<'a>, u8> {
+    ) -> Result<explicit::Spec, u8> {
         match explicit::Spec::prepare(spec, module, roles, inv, properties, fairness, config) {
             Ok(p) => Ok(p),
             Err(e) => {

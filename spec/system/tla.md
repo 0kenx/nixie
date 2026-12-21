@@ -479,8 +479,9 @@ rather than slipping through a catch-all.
     frontier of states expanded independently of one another, so it is
     given to N threads, the calling thread among them, and **merged** once
     they are all done; a layer of fewer than 32 states is the calling
-    thread's own, a wake-up costing more than its expansion. Each thread
-    lowers the specification for itself (its terms carry memo tables),
+    thread's own, a wake-up costing more than its expansion. The calling
+    thread lowers the specification once; each other thread builds its own
+    copy of the lowered terms (their memo tables are each thread's own),
     keeps its own enumerator and evaluators, and reads the search's tables
     without a lock, nothing writing them meanwhile: a successor whose row
     the index holds is known at once, and any other is a candidate, its

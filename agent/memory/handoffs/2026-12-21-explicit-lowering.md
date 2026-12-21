@@ -39,21 +39,9 @@ lists; `is_ground` over `Rc<[Name]>` with `merged`/`no_names`
 
 ## Not done
 
-- Lower once, copy per thread (the study's first leftover). What was
-  found of the shape: `Spec<'a>` (`explicit.rs`) is not `Send` – its
-  terms, the temporal properties, the fairness instances' terms, the
-  constraints and the `RecDef` bodies are `Rc` – so the pool threads
-  cannot be handed the main thread's tree, `Arc` or not: they need a
-  flat transport. The shape that works: an exhaustive encode of the
-  prepared terms to a post-order `Vec` of nodes with child indices
-  (`Name` and `Value` are `Send` already; a `Kera::Memo` carries its
-  `vars` and gets a fresh table on the way out) and its decode, the two
-  matches kept exhaustive so a new variant stops the build. A copy is
-  `lower::rebuild` in post-order, ~0.1 G against 6.6 G; it keeps the
-  plan (`Memo` nodes are in the tree), and owes `actions` (the action
-  names, keyed by node identity) re-keyed through the copy's old-to-new
-  map. Expected: the seven lowerings to a seventh, the 1,259-state cell
-  from 87 G to some 20 G at eight threads.
+- Lower once, copy per thread: done in the study after
+  (`2026-12-21-explicit-copy.md`). The scratch it names moved off the
+  root filesystem: see that handoff.
 - The three per-node passes as one; `lookup`'s hash per scope frame;
   `fresh_name`'s interning.
 - The mutants (1,799 cells) on a final tree, as the two studies before

@@ -186,6 +186,42 @@ impl Actions {
     /// The role of the node, if the walk reached it: `None` for a node below
     /// a leaf, or one the enumeration synthesises (an `IF` whose condition
     /// reads an unassigned variable becomes a disjunction of its own).
+    /// The roles of a packed specification's copy, each by the index of
+    /// its node in the copy's terms: the roles the calling thread resolved,
+    /// keyed by the copy's own nodes.
+    pub(crate) fn unpacked(
+        roles: &[(u32, super::packed::PackedRole)],
+        terms: &nixie_tla::flat::Decoded,
+        vars: Rc<Set<Name>>,
+    ) -> Result<Self, String> {
+        let mut map: HashMap<*const Kera, Role> = HashMap::with_capacity(roles.len());
+        for (at, role) in roles {
+            // The node lives in the copy's terms as long as the search runs.
+            let node = terms.get(*at)?;
+            map.insert(
+                Rc::as_ptr(&node),
+                match role {
+                    super::packed::PackedRole::Split(n) => Role::Split(n.clone()),
+                    super::packed::PackedRole::Leaf(n) => Role::Leaf(n.clone()),
+                    super::packed::PackedRole::Binder { binders, name } => Role::Binder {
+                        binders: Rc::from(binders.clone()),
+                        name: name.clone(),
+                    },
+                },
+            );
+        }
+        Ok(Self {
+            roles: map,
+            vars,
+            enumerable: RefCell::new(HashMap::default()),
+        })
+    }
+
+    /// How many nodes of `Next` have a role.
+    pub(crate) fn len(&self) -> usize {
+        self.roles.len()
+    }
+
     pub(crate) fn role(&self, t: &KeraRef) -> Option<&Role> {
         self.roles.get(&Rc::as_ptr(t))
     }
