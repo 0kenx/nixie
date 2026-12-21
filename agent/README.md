@@ -74,6 +74,7 @@ specification wins (ADR [0014](../spec/ADRs/0014-documentation-split.md)).
 | use a specific theory | the guides for [transcendentals](memory/guides/transcendental.md), [sequences](memory/guides/sequences.md), [finite fields](memory/guides/finite-fields.md), [floating point](memory/guides/fp-hybrid.md), [quantifiers](memory/guides/quantifiers.md) |
 | run the test corpora or a benchmark | [`guides/corpora.md`](memory/guides/corpora.md), [`guides/benchmarking.md`](memory/guides/benchmarking.md) |
 | keep a baseline binary, or find a recorded run | [`guides/precompile-cache.md`](memory/guides/precompile-cache.md) |
+| know why `cargo` waits, who holds a build slot, or how to free the disk the slots hold | [`guides/build-slots.md`](memory/guides/build-slots.md) |
 | know which `NIXIE_*` variable does what today | [`guides/environment.md`](memory/guides/environment.md) (generated) |
 | use the wasm package | [`guides/wasm/`](memory/guides/wasm/) |
 | continue a piece of work | the newest handoff on its topic under [`handoffs/`](memory/handoffs/) |

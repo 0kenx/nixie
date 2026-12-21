@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# RUSTC_WRAPPER the cargo-slot shim sets for leased builds.
+# Registry and Git dependencies compile through sccache, so one compilation
+# serves every slot and worktree. Local packages always compile from the
+# invoking worktree with the real rustc and never enter the cache.
+# sccache keys on CARGO_* variables; the slot path in CARGO_BUILD_BUILD_DIR
+# would key every slot apart, and no dependency compilation reads it.
+if [[ -n ${NIXIE_SCCACHE:-} && -n ${NIXIE_SCCACHE_DEPS:-} ]]; then
+	case ${CARGO_MANIFEST_DIR-} in
+	"$NIXIE_SCCACHE_DEPS"/registry/* | "$NIXIE_SCCACHE_DEPS"/git/checkouts/*)
+		# The client can start a daemon that outlives the build; close the
+		# shim's admission and slot lock descriptors so it cannot inherit them.
+		# Cargo and the shim keep their own copies, so the locks stay held.
+		for fd in ${NIXIE_CARGO_SLOT_FDS-}; do
+			[[ $fd =~ ^[0-9]+$ ]] && eval "exec $fd>&-"
+		done
+		# A server that dies mid-build degrades to a local compile.
+		exec env -u CARGO_BUILD_BUILD_DIR SCCACHE_IGNORE_SERVER_IO_ERROR=1 "$NIXIE_SCCACHE" "$@"
+		;;
+	esac
+fi
+exec "$@"

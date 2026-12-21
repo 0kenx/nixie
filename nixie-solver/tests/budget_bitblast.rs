@@ -249,8 +249,10 @@ fn a_timeout_bounds_the_bit_blasted_multiplier_vc() {
 /// development machine, and at 264.3 s in the dev profile at load average
 /// 22-37 (see this file's header table for the pre-fix baseline). That dev
 /// figure is what every `bounded_check_ceiling` dev bound is calibrated
-/// against: it is the cost of the budget not firing. Run it with
-/// `cargo nextest run --release -p nixie-solver --run-ignored all -E 'test(the_same_vc_without_a_budget_is_still_unsat)'`.
+/// against: it is the cost of the budget not firing. Run it from a release archive of the
+/// crate, `cargo nextest archive --release -p nixie-solver --archive-file target/release-tests.tar.zst`,
+/// with
+/// `cargo nextest run --archive-file target/release-tests.tar.zst --run-ignored all -E 'test(the_same_vc_without_a_budget_is_still_unsat)'`.
 #[test]
 #[ignore = "runs the full 64x64 multiplier refutation (~12 s in release)"]
 fn the_same_vc_without_a_budget_is_still_unsat() {

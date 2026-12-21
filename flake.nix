@@ -274,6 +274,9 @@
           export SCCACHE_DIR="$NIXIE_SCCACHE_CACHE_HOME/sccache"
           export SCCACHE_SERVER_UDS="$NIXIE_SCCACHE_CACHE_HOME/nixie-sccache.sock"
           export SCCACHE_CACHE_SIZE="5G"
+          # The cargo-slot shim enables sccache for the dependencies of a leased build
+          # on its own; NIXIE_USE_SCCACHE=0 opts out of that. The opt-in below wraps
+          # every other build as well (fuzz/, and a gate that builds outside the pool).
           case "''${NIXIE_USE_SCCACHE:-}" in
             1|true|yes)
               export RUSTC_WRAPPER="${pkgs.sccache}/bin/sccache"
@@ -282,6 +285,14 @@
               unset RUSTC_WRAPPER
               ;;
           esac
+
+          ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+            # Cargo builds lease one of two shared build-dir slots (ADR 0033), so the
+            # checkouts of this repository share what they compile; NIXIE_CARGO_SLOTS=0
+            # builds in ./target without the pool. The scheduler needs Linux procfs,
+            # so other hosts build without it.
+            export PATH="$NIXIE_REPO_ROOT/scripts/cargo-slot:$PATH"
+          ''}
         '';
 
         packages = [
@@ -296,6 +307,9 @@
           pkgs.cargo-machete
           pkgs.sccache
           pkgs.just
+          # The slot pool's tools: flock, pgrep.
+          pkgs.util-linux
+          pkgs.procps
           emrep.packages.${system}.emrep
           wasm-bindgen-cli.drv
           pkgs.wasm-pack

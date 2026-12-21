@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Run repository test recipes with a private archive. Arguments before -- go
+# to nextest archive; arguments after it go to nextest run.
+set -euo pipefail
+build=()
+while (($#)) && [[ $1 != -- ]]; do
+	build+=("$1")
+	shift
+done
+if (($# == 0)); then
+	echo "usage: test-archive [build options] -- [test options]" >&2
+	exit 2
+fi
+shift
+mkdir -p target/nextest-run
+scratch=$(mktemp -d "$PWD/target/nextest-run/archive.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+mkdir "$scratch/extract"
+cargo nextest archive "${build[@]}" --archive-file "$scratch/tests.tar.zst" --zstd-level 1
+cargo nextest run --archive-file "$scratch/tests.tar.zst" --extract-to "$scratch/extract" "$@"

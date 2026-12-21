@@ -8,7 +8,7 @@ This document provides a step-by-step checklist for releasing @0kenx/nixie to NP
 ## Pre-Release Checklist
 
 ### Code Quality
-- [x] All tests passing (`cargo test`)
+- [x] All tests passing (`just test`)
 - [x] No compiler warnings in nixie-wasm
 - [x] No clippy warnings (`cargo clippy`)
 - [x] Code formatted (`cargo fmt`)
@@ -50,7 +50,7 @@ Use the automated script:
 ### Testing
 - [ ] Unit tests pass
   ```bash
-  cargo test
+  just t nixie-wasm
   ```
 
 - [ ] Browser tests pass (Chrome)

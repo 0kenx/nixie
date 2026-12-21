@@ -498,8 +498,8 @@ model checker multiplies the blast radius. Three oracles, all cheap:
    never run, dominated by modules whose `ASSUME` rejects the model values the harness
    assigns. `METHODOLOGY.md` keeps them apart because they need different work.
 
-Plus the standing gates: `cargo build --all-features`, `cargo nextest run --workspace
---all-features`, `clippy -D warnings`, `fmt --check`, `cargo doc -D warnings`, and
+Plus the standing gates: `cargo build --all-features`, `just test`
+(`--workspace --all-features`, from a nextest archive), `clippy -D warnings`, `fmt --check`, `cargo doc -D warnings`, and
 `./bench/z3_parity/run_parity.sh` for anything that touches the solver core.
 
 ## 6. Milestones

@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Start the shared sccache server unless one already answers.
+
+Usage: sccache-server <sccache binary>
+
+`sccache --start-server` never checks for a live server. On a Unix socket
+(SCCACHE_SERVER_UDS) it unlinks and rebinds the path, orphaning the running
+server and its stats until that server idles out; on TCP it fails against a
+running one. `--show-stats` does not start a server either. The cargo-slot
+shim runs this under its start lock, so concurrent builds cannot race two
+servers onto one socket.
+"""
+
+import os
+import socket
+import sys
+
+
+def server_answers() -> bool:
+    uds = os.environ.get("SCCACHE_SERVER_UDS")
+    if uds:
+        family, address = socket.AF_UNIX, uds
+    else:
+        port = int(os.environ.get("SCCACHE_SERVER_PORT", "4226"))
+        family, address = socket.AF_INET, ("127.0.0.1", port)
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
+        probe.settimeout(2)
+        try:
+            probe.connect(address)
+        except OSError:
+            return False
+    return True
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        sys.exit("usage: sccache-server <sccache binary>")
+    if not server_answers():
+        os.execv(sys.argv[1], [sys.argv[1], "--start-server"])
+
+
+if __name__ == "__main__":
+    main()

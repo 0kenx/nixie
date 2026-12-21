@@ -4,7 +4,9 @@
 //! keeps CI independent of having Z3 installed. Opt in explicitly:
 //!
 //! ```text
-//! NIXIE_DIFFTEST=1 cargo test --test difftest_full -- --nocapture
+//! cargo nextest archive --workspace --all-features --lib --bins --tests --archive-file target/tests.tar.zst
+//! NIXIE_DIFFTEST=1 cargo nextest run --archive-file target/tests.tar.zst \
+//!   -E 'package(nixie-z3-parity) & binary(difftest_full)' --no-capture
 //! ```
 //!
 //! Optional environment variables:

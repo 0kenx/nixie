@@ -1,4 +1,7 @@
-# nextest configuration for the nixie workspace.
+# nextest configuration for the nixie workspace. Tests run from a nextest
+# archive (`just test`, scripts/cargo-slot/test-archive): the build leases a
+# shared build slot, the run releases it before the first test starts, and
+# nextest reads this file for the run as it does for the build (ADR 0033).
 #
 # `nixie-cli` ships a handful of tests that spawn the real `nixie` binary as a
 # subprocess and race it against a wall-clock deadline (the `--timeout`
@@ -41,9 +44,11 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 # debug runtime exceeds the verification gate harness's command budget, and
 # one slow test made the whole suite report failure (SIGTERM at ~291 s) even
 # though the assertion passes. It remains runnable (and must be run before
-# any landing that touches arrangement/congruence/model checking) via:
+# any landing that touches arrangement/congruence/model checking) from the
+# archive `just test` builds:
 #
-#   cargo nextest run -p nixie-solver --run-ignored only \
+#   cargo nextest archive --workspace --all-features --lib --bins --tests --archive-file target/tests.tar.zst
+#   cargo nextest run --archive-file target/tests.tar.zst --run-ignored only \
 #     -E 'test(pete_cxs_bp_is_unsat_on_every_trajectory)'
 #
 # This override still applies to that explicit run (profiles are shared),

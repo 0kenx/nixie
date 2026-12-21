@@ -112,15 +112,14 @@ fn pete_5s_family_instance_is_unsat() {
 /// / model-checking code:
 ///
 /// ```text
-/// cargo nextest run -p nixie-solver --run-ignored only \
+/// cargo nextest archive --workspace --all-features --lib --bins --tests --archive-file target/tests.tar.zst
+/// cargo nextest run --archive-file target/tests.tar.zst --run-ignored only \
 ///   -E 'test(pete_cxs_bp_is_unsat_on_every_trajectory)'
 /// ```
 ///
-/// (equivalently `cargo test -p nixie-solver --test
-/// arrangement_round_regressions pete_cxs_bp -- --ignored`).  The wider
-/// nextest slow-timeout budget for it lives in `.config/nextest.toml`.
+/// The wider nextest slow-timeout budget for it lives in `.config/nextest.toml`.
 #[test]
-#[ignore = "known-slow debug canary (~330 s debug / ~25 s release); run explicitly before landing: cargo nextest run -p nixie-solver --run-ignored only -E 'test(pete_cxs_bp)' (see the doc comment above)"]
+#[ignore = "known-slow debug canary (~330 s debug / ~25 s release); run explicitly before landing, from an archive (the command is in the doc comment above)"]
 fn pete_cxs_bp_is_unsat_on_every_trajectory() {
     let script = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),

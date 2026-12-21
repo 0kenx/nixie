@@ -119,7 +119,12 @@ def library_crates(target_dir: pathlib.Path) -> list[str]:
 
 
 def emit_mir(crate: str, target_dir: pathlib.Path) -> None:
-    """`cargo rustc -- --emit=mir` for one crate; a fresh unit costs a check."""
+    """`cargo rustc -- --emit=mir` for one crate; a fresh unit costs a check.
+
+    The target directory is named, so the dev shell's cargo shim builds this
+    outside the shared slot pool (ADR 0033): the audit reads the MIR back from
+    the directory it named, and a pooled build keeps its intermediates in the
+    pool, where no other command of the tree reads them."""
     subprocess.run(
         ["cargo", "rustc", "-p", crate, "--lib", "--all-features", "--", "--emit=mir"],
         cwd=ROOT, check=True, capture_output=True, text=True,

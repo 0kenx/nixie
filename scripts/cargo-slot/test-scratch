@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Run a command with a scratch directory of its own as TMPDIR, and remove the directory
+# when the command succeeds. The tests make their scratch under the temporary folder
+# (std::env::temp_dir()) and none of them removes it: here it is one directory per run
+# instead of thousands of entries beside whatever else shares the folder. A failed run
+# keeps its own to look at, until a day has passed: every run removes the kept ones.
+set -euo pipefail
+base=${TMPDIR:-/tmp}
+find "$base" -maxdepth 1 -user "$(id -un)" -name 'nixie-run.*' -mmin +1440 2>/dev/null |
+	while IFS= read -r stale; do
+		# A server killed with an overlay mounted leaves directories of mode 000.
+		chmod -R u+rX -- "$stale" 2>/dev/null || true
+		rm -rf -- "$stale" || true
+	done || true
+scratch=$(mktemp -d "$base/nixie-run.XXXXXXXX")
+chmod 755 "$scratch"
+kept() {
+	status=$?
+	if ((status == 0)); then
+		chmod -R u+rX -- "$scratch" 2>/dev/null || true
+		rm -rf -- "$scratch" || true
+	elif [[ -d $scratch ]]; then
+		echo "cargo-slot: the scratch of the failed run is kept: $scratch" >&2
+	fi
+	exit $status
+}
+trap kept EXIT
+# A signal ends the run as a failure does: the scratch stays, and is named.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+TMPDIR=$scratch "$@"
