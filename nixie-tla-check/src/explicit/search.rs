@@ -16,11 +16,23 @@
 //! at once; one it does not hold is a **candidate**, its values in the
 //! thread's own tables until the merge.
 //!
+//! A state that more than one thread of the layer reaches is offered once.
+//! The layer keeps what its threads have offered, by the state's values,
+//! and a thread that finds a successor among them takes its edge to the
+//! offer ([`Offers`]) rather than read the state's constraints and
+//! invariants a second time and offer a candidate the merge would drop:
+//! on a state space where the states of a layer are reached from many
+//! parents, that was two candidates in five, and half as many readings of
+//! the invariants again. The generation the thread found the state at is
+//! kept, and the merge gives the state the earliest of them in the layer.
+//!
 //! # The merge is the search
 //!
 //! The merge takes every thread's candidates in order of *(frontier
-//! position, successor position)*, which is the order the one-threaded
-//! search would have reached them in, and gives each its index, its parent
+//! position, successor position)* – of a state offered by one thread and
+//! found again by another, the earliest of its generations – which is the
+//! order the one-threaded search would have reached them in, and gives
+//! each its index, its parent
 //! and its place in the next frontier as that search would have. The
 //! states, the depth, the generated count, the edges and the trace a
 //! violation prints are therefore those of the one-threaded search, on
@@ -77,21 +89,31 @@ struct Candidate {
     k: u32,
 }
 
-/// Where an edge leads: a state the search holds, or a candidate of the
-/// thread that found it.
+/// Where an edge leads: a state the search holds, or a candidate offered
+/// in the layer – the one thread `w` offered as its `c`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Target {
     Known(u32),
-    Pending(u32),
+    Pending { w: u32, c: u32 },
 }
 
 /// Why a thread stopped expanding a state: what the one-threaded search
 /// would have returned there.
 enum Event {
     /// A state invariant fails in the candidate at this key.
-    Invariant { f: u32, k: u32, invariant: usize },
+    Invariant {
+        f: u32,
+        k: u32,
+        invariant: usize,
+        c: u32,
+    },
     /// A property's `[]P` fails in the candidate, under no fairness.
-    Stutter { f: u32, k: u32, property: usize },
+    Stutter {
+        f: u32,
+        k: u32,
+        property: usize,
+        c: u32,
+    },
     /// A property's `[A]_v` fails on the step to `target`, under no fairness.
     StepProperty {
         f: u32,
@@ -135,6 +157,35 @@ impl Event {
     }
 }
 
+/// The states the threads of a layer offered, by their values. A thread
+/// that finds one of them again takes its edge to the offer rather than
+/// offer it a second time – its constraints, its invariants and a candidate
+/// of its own, which the merge would drop.
+///
+/// Keyed by the values, not by the row: a row is over the search's tables
+/// and the offering thread's own, so another thread's row of the state
+/// spells other values at the local indices.
+#[derive(Default)]
+struct Offers {
+    by_values: nixie_tla::Map<Box<[Value]>, (u32, u32)>,
+    /// The other way, for a reading of a fairness clause's step on an edge
+    /// to one – the row the edge's thread would spell it by is not here –
+    /// in the layers that read the facts (`Layer::facts`).
+    by_ref: nixie_tla::Map<(u32, u32), Box<[Value]>>,
+}
+
+/// A complete assignment's values, each variable's in turn: what the
+/// layer's offers are keyed by.
+fn values_key(vars: &[Name], a: &State) -> Result<Box<[Value]>, String> {
+    vars.iter()
+        .map(|v| {
+            a.get(v)
+                .cloned()
+                .ok_or_else(|| format!("internal: `{v}` missing from a complete assignment"))
+        })
+        .collect()
+}
+
 /// What one thread hands back from a layer.
 struct Handback {
     local: Vec<LocalTable>,
@@ -144,6 +195,10 @@ struct Handback {
     /// The rows offered this layer, each by its candidate.
     offered: nixie_tla::Map<Box<[u32]>, u32>,
     cands: Vec<Candidate>,
+    /// The layer's states this thread found offered by another thread –
+    /// thread `w`'s candidate `c` – and the generation it found each at:
+    /// the one-threaded search reached the state at the earliest of them.
+    again: Vec<(u32, u32, u32, u32)>,
     /// Per candidate: the index the merge gave it.
     final_id: Vec<u32>,
     /// Per expanded state: how many successors it generated, as far as the
@@ -184,6 +239,7 @@ impl Handback {
             memo: (0..invariants).map(|_| nixie_tla::Map::default()).collect(),
             offered: nixie_tla::Map::default(),
             cands: Vec::new(),
+            again: Vec::new(),
             final_id: Vec::new(),
             gens: Vec::new(),
             edges: Vec::new(),
@@ -231,6 +287,11 @@ struct Layer<'a> {
     /// expands, for the graph: the graph is wanted, under fairness, of a
     /// handful of instances.
     facts: bool,
+    /// Whether threads other than the calling one take the layer; when
+    /// none does, nothing is offered to them.
+    shared: bool,
+    /// The states the threads offered in the layer ([`Offers`]).
+    offers: Mutex<Offers>,
     /// Per property: its safety conjuncts failed, so the graph decides it.
     failed: Vec<AtomicBool>,
     /// Per state invariant: the solver proved it 1-inductive once the
@@ -307,6 +368,9 @@ struct Read<'a> {
 /// One thread of the search: its terms, its enumerator and its two
 /// evaluators, kept from layer to layer.
 struct Thread<'s> {
+    /// Which thread: the calling thread 0, the pool's `i`th `i + 1`, as
+    /// the merge numbers their handbacks.
+    w: u32,
     spec: &'s Spec<'s>,
     succ: Gen,
     ev: Evaluator,
@@ -318,7 +382,7 @@ struct Thread<'s> {
 }
 
 impl<'s> Thread<'s> {
-    fn new(spec: &'s Spec) -> Self {
+    fn new(spec: &'s Spec, w: u32) -> Self {
         // Two evaluators, each keeping recursive calls' values for one
         // state: `ev` for a new state's invariants, `ev_step` for the steps
         // out of the state being expanded. One would mix the two states'
@@ -328,6 +392,7 @@ impl<'s> Thread<'s> {
         let mut ev_step = Evaluator::new().with_max_depth(100_000);
         ev_step.set_call_memo(true);
         Self {
+            w,
             spec,
             succ: Gen::new(Rc::clone(&spec.var_set)),
             ev,
@@ -413,7 +478,7 @@ impl<'s> Thread<'s> {
             return true;
         }
         let mut edges = layer.want_out.then(Vec::new);
-        let mut seen: nixie_tla::Set<(bool, u32)> = nixie_tla::Set::default();
+        let mut seen: nixie_tla::Set<(bool, u32, u32)> = nixie_tla::Set::default();
         let mut generated = 0u32;
         let mut stopped = false;
         self.ev_step.forget_calls();
@@ -504,9 +569,13 @@ impl<'s> Thread<'s> {
                     failed,
                     ..
                 } = hb;
-                let t_row: &[u32] = match target {
-                    Target::Known(t) => &read.ex.rows[t as usize],
-                    Target::Pending(c) => &cands[c as usize].row,
+                // A state another thread offered has no row here: its own
+                // is over that thread's table, and the step conjunct is
+                // read without the memo.
+                let t_row: Option<&[u32]> = match target {
+                    Target::Known(t) => Some(&read.ex.rows[t as usize]),
+                    Target::Pending { w, c } if w == self.w => Some(&cands[c as usize].row),
+                    Target::Pending { .. } => None,
                 };
                 for (kk, sp) in spec.split.iter().enumerate() {
                     if failed[kk] || layer.failed[kk].load(Ordering::Relaxed) {
@@ -547,12 +616,10 @@ impl<'s> Thread<'s> {
                 break;
             }
             if let Some(edges) = edges.as_mut()
-                && seen.insert((
-                    matches!(target, Target::Known(_)),
-                    match target {
-                        Target::Known(t) | Target::Pending(t) => t,
-                    },
-                ))
+                && seen.insert(match target {
+                    Target::Known(t) => (true, 0, t),
+                    Target::Pending { w, c } => (false, w, c),
+                })
             {
                 edges.push(target);
             }
@@ -564,7 +631,7 @@ impl<'s> Thread<'s> {
             // The edges are the state's own only when the expansion ran to
             // its end; a stop leaves them, and their facts, unread.
             if let Some(edges) = &edges {
-                self.fairness_on(s, &env, edges, &mut facts, read.ex, hb);
+                self.fairness_on(s, &env, edges, &mut facts, read.ex, &layer.offers, hb);
             }
             hb.facts.push((s, facts));
         }
@@ -579,7 +646,8 @@ impl<'s> Thread<'s> {
 
     /// A property's step conjunct on the step from the state of `s_row`
     /// to the state of `t_row`: kept, from an earlier step of the layer whose
-    /// states had the same values of what it reads.
+    /// states had the same values of what it reads. `t_row` is `None` for a
+    /// state another thread offered, which has no row here to keep it by.
     fn step_holds(
         &mut self,
         p: &KeraRef,
@@ -587,11 +655,11 @@ impl<'s> Thread<'s> {
         env: &mut State,
         next: &mut State,
         s_row: &[u32],
-        t_row: &[u32],
+        t_row: Option<&[u32]>,
         memo: &mut StepMemo,
     ) -> Result<bool, String> {
         let spec = self.spec;
-        let Some(pos) = spec.step_reads[slot].as_deref() else {
+        let (Some(pos), Some(t_row)) = (spec.step_reads[slot].as_deref(), t_row) else {
             return holds(
                 &mut self.ev_step,
                 p,
@@ -697,6 +765,7 @@ impl<'s> Thread<'s> {
     /// guard – a step choosing among branches costs a walk per successor
     /// to enumerate, and all of them to read.
     #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments)]
     fn fairness_on(
         &mut self,
         s: u32,
@@ -704,6 +773,7 @@ impl<'s> Thread<'s> {
         edges: &[Target],
         facts: &mut StateFacts,
         ex: &Explored,
+        offers: &Mutex<Offers>,
         hb: &mut Handback,
     ) {
         let spec = self.spec;
@@ -713,10 +783,16 @@ impl<'s> Thread<'s> {
             fair_errors,
             ..
         } = hb;
-        let target_row = |target: &Target| -> &[u32] {
+        // `None` for a state another thread offered: its row is over that
+        // thread's table, and one over this thread's would spell other
+        // values at the local indices, so the rows do not match it. It is
+        // read by evaluating the step on it.
+        let me = self.w;
+        let target_row = |target: &Target| -> Option<&[u32]> {
             match *target {
-                Target::Known(t) => &ex.rows[t as usize],
-                Target::Pending(c) => &cands[c as usize].row,
+                Target::Known(t) => Some(&ex.rows[t as usize]),
+                Target::Pending { w, c } if w == me => Some(&cands[c as usize].row),
+                Target::Pending { .. } => None,
             }
         };
         // Per instance: the rows of its step's successors from the state,
@@ -757,7 +833,7 @@ impl<'s> Thread<'s> {
                     rows.len() < want
                         && edges
                             .iter()
-                            .any(|t| !rows.iter().any(|r| r == target_row(t)))
+                            .any(|t| target_row(t).is_none_or(|r| !rows.iter().any(|x| x == r)))
                 });
             let complete = match (out, why) {
                 (Ok(true), None) => true,
@@ -795,17 +871,22 @@ impl<'s> Thread<'s> {
                     continue;
                 }
                 let (rows, complete) = &steps[i];
-                let by_rows = rows.iter().any(|r| r == row);
+                let by_rows = row.is_some_and(|r| rows.iter().any(|x| x == r));
+                // An edge the rows cannot hold – a state another thread
+                // offered – is read whether or not they are complete: they
+                // decide an edge by its row, and this one has none here.
                 let taken = by_rows
-                    || (!*complete
+                    || ((row.is_none() || !*complete)
                         && self.read_taken(
                             s,
                             j,
                             i,
                             inst,
                             row,
+                            target,
                             ex,
                             local,
+                            offers,
                             &mut scoped[i],
                             fair_errors,
                         ));
@@ -824,13 +905,32 @@ impl<'s> Thread<'s> {
         edge: usize,
         instance: usize,
         inst: &Instance,
-        row: &[u32],
+        row: Option<&[u32]>,
+        target: &Target,
         ex: &Explored,
         local: &[LocalTable],
+        offers: &Mutex<Offers>,
         scoped: &mut State,
         errors: &mut Vec<FairError>,
     ) -> bool {
-        let mut next = row_env(&self.spec.vars, &ex.tables, local, row);
+        let vars = &self.spec.vars;
+        let mut next = match (row, *target) {
+            (Some(row), _) => row_env(vars, &ex.tables, local, row),
+            // The values the layer's offers hold the state by.
+            (None, Target::Pending { w, c }) => {
+                let offers = offers.lock().unwrap_or_else(|e| e.into_inner());
+                offers
+                    .by_ref
+                    .get(&(w, c))
+                    .map_or_else(State::default, |key| {
+                        vars.iter()
+                            .zip(key.iter())
+                            .map(|(v, x)| (v.clone(), x.clone()))
+                            .collect()
+                    })
+            }
+            (None, Target::Known(_)) => State::default(),
+        };
         let r = self.taken(inst, scoped, &mut next);
         match r {
             Ok(b) => b,
@@ -892,8 +992,33 @@ impl<'s> Thread<'s> {
         let target = match known {
             Some(t) => t,
             None => match hb.offered.get(&row[..]) {
-                Some(&c) => Target::Pending(c),
-                None => return self.fresh(a, f, k, row, read, hb),
+                Some(&c) => Target::Pending { w: self.w, c },
+                None => {
+                    // Offered by another thread of the layer: the edge leads
+                    // to its candidate, and this generation is recorded –
+                    // the one-threaded search may have reached the state
+                    // here first. With one thread there is no other to have
+                    // offered it, and the key is not built.
+                    if !read.layer.shared {
+                        return self.fresh(a, f, k, row, None, read, hb);
+                    }
+                    let key = values_key(&self.spec.vars, a)?;
+                    let offered = read
+                        .layer
+                        .offers
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .by_values
+                        .get(&key[..])
+                        .copied();
+                    match offered {
+                        Some((w, c)) => {
+                            hb.again.push((f, k, w, c));
+                            Target::Pending { w, c }
+                        }
+                        None => return self.fresh(a, f, k, row, Some(key), read, hb),
+                    }
+                }
             },
         };
         Ok(Admission::Edge(target))
@@ -974,6 +1099,7 @@ impl<'s> Thread<'s> {
         f: u32,
         k: u32,
         row: Vec<u32>,
+        key: Option<Box<[Value]>>,
         read: &Read<'_>,
         hb: &mut Handback,
     ) -> Result<Admission, String> {
@@ -997,10 +1123,21 @@ impl<'s> Thread<'s> {
             }
         }
         // Offered before its invariants are read: a step property that
-        // fails on the edge to it names it.
+        // fails on the edge to it names it. To the layer as well as to this
+        // thread: a thread that finds the state from here on takes its edge
+        // here.
         let c = u32::try_from(hb.cands.len())
             .map_err(|_| "more than 2^32 states were offered in one layer".to_string())?;
         hb.offered.insert(row.clone().into_boxed_slice(), c);
+        if let Some(key) = key {
+            let mut offers = read.layer.offers.lock().unwrap_or_else(|e| e.into_inner());
+            offers.by_values.insert(key.clone(), (self.w, c));
+            // Kept the other way only where a fairness clause's step will
+            // be read on an edge to the state.
+            if read.layer.facts {
+                offers.by_ref.insert((self.w, c), key);
+            }
+        }
         hb.cands.push(Candidate {
             row: row.clone(),
             f,
@@ -1044,6 +1181,7 @@ impl<'s> Thread<'s> {
                     f,
                     k,
                     invariant: kk,
+                    c,
                 });
                 return Ok(Admission::Stopped);
             }
@@ -1066,12 +1204,17 @@ impl<'s> Thread<'s> {
                         read.layer.failed[kk].store(true, Ordering::Relaxed);
                         break;
                     }
-                    hb.events.push(Event::Stutter { f, k, property: kk });
+                    hb.events.push(Event::Stutter {
+                        f,
+                        k,
+                        property: kk,
+                        c,
+                    });
                     return Ok(Admission::Stopped);
                 }
             }
         }
-        Ok(Admission::Edge(Target::Pending(c)))
+        Ok(Admission::Edge(Target::Pending { w: self.w, c }))
     }
 }
 
@@ -1104,6 +1247,40 @@ fn merge(
 ) -> Result<Merged, String> {
     let spec = main.spec;
     let vars = &spec.vars;
+    // ======== the first generation of each offered state ========
+    // A thread that found a state another had offered took its edge to the
+    // offer and recorded its generation. The one-threaded search reached
+    // the state at the earliest generation of it in the layer, so the
+    // candidate – and an event in it – take that one's key: its place in
+    // the order, its parent.
+    let mut first: nixie_tla::Map<(u32, u32), (u32, u32)> = nixie_tla::Map::default();
+    for hb in &hands {
+        for &(f, k, w, c) in &hb.again {
+            let at = first.entry((w, c)).or_insert((f, k));
+            *at = (*at).min((f, k));
+        }
+    }
+    for (w, hb) in hands.iter_mut().enumerate() {
+        let w = u32::try_from(w).unwrap_or(u32::MAX);
+        for (i, cand) in hb.cands.iter_mut().enumerate() {
+            let i = u32::try_from(i).unwrap_or(u32::MAX);
+            if let Some(&at) = first.get(&(w, i))
+                && at < (cand.f, cand.k)
+            {
+                cand.f = at.0;
+                cand.k = at.1;
+            }
+        }
+        for e in &mut hb.events {
+            if let Event::Invariant { f, k, c, .. } | Event::Stutter { f, k, c, .. } = e
+                && let Some(&at) = first.get(&(w, *c))
+                && at < (*f, *k)
+            {
+                *f = at.0;
+                *k = at.1;
+            }
+        }
+    }
     // ======== the event, and what it lets the layer keep ========
     let stop: Option<Found> = hands
         .iter()
@@ -1238,7 +1415,7 @@ fn merge(
                     .iter()
                     .map(|t| match *t {
                         Target::Known(t) => t,
-                        Target::Pending(c) => hb.final_id[c as usize],
+                        Target::Pending { w, c } => hands[w as usize].final_id[c as usize],
                     })
                     .collect();
             }
@@ -1302,7 +1479,7 @@ fn merge(
                 let (name, prop) = &spec.properties[*property];
                 let t = match *target {
                     Target::Known(t) => t,
-                    Target::Pending(c) => hands[w].final_id[c as usize],
+                    Target::Pending { w: ow, c } => hands[ow as usize].final_id[c as usize],
                 };
                 let mut states = ex.path(vars, s);
                 states.push(ex.env(vars, t));
@@ -1452,7 +1629,9 @@ fn pool_thread<'a>(
     let _enabled = spec
         .as_ref()
         .map(|s| nixie_tla::EnabledScope::enter(enabled_oracle(s)));
-    let mut thread = spec.as_ref().map(Thread::new);
+    let mut thread = spec
+        .as_ref()
+        .map(|s| Thread::new(s, u32::try_from(w).unwrap_or(u32::MAX) + 1));
     // The last layer this thread took. A layer it has already taken is
     // still published until the calling thread has collected it: left alone.
     let mut taken = 0u64;
@@ -1631,7 +1810,7 @@ pub(super) fn run(
     let mut failed = vec![false; spec.properties.len()];
     let mut facts: Vec<StateFacts> = Vec::new();
     let mut fair_errors: Vec<FairError> = Vec::new();
-    let mut main = Thread::new(spec);
+    let mut main = Thread::new(spec, 0);
     // The threads, woken per layer. Their state outlives the scope they run
     // in, as what they borrow must.
     let pool = Pool {
@@ -1811,6 +1990,8 @@ fn layers<'a>(
                 .iter()
                 .map(|_| AtomicBool::new(false))
                 .collect(),
+            shared: opts.workers > 1,
+            offers: Mutex::new(Offers::default()),
         });
         match layer_of(
             main,

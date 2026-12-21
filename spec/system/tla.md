@@ -484,7 +484,13 @@ rather than slipping through a catch-all.
     keeps its own enumerator and evaluators, and reads the search's tables
     without a lock, nothing writing them meanwhile: a successor whose row
     the index holds is known at once, and any other is a candidate, its
-    values in the thread's own tables until the merge. The merge takes the
+    values in the thread's own tables until the merge. A state that
+    several threads of the layer reach is offered once: the layer keeps
+    what its threads have offered, by the state's values, and a thread
+    that finds a successor among them takes its edge to the offer rather
+    than read its constraints and invariants again and offer a second
+    candidate; the generation it found the state at is kept, and the state
+    takes the earliest of its generations in the layer. The merge takes the
     candidates in order of frontier position, then successor position –
     the order the one-threaded search would have reached them in – and
     gives each its index, its parent and its place in the next frontier as
