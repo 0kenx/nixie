@@ -746,6 +746,144 @@ fn what_a_true_guard_leaves_is_classified_like_any_conjunct() {
     assert_eq!(named(&f), ("Init", "Next"));
 }
 
+/// The modules of the guarded-fairness shapes below: a guard that is a
+/// constant, one a definition stands for, and one the configuration may
+/// replace (`RestartIsOwed`).
+const OWED: &str = r#"
+------------------------------ MODULE Owed ------------------------------------------------
+VARIABLE x
+CONSTANTS Returns, Crashes, Restarts
+Init == x = 0
+Next == x' = x + 1
+RestartIsOwed == Returns
+Mut_NotOwed == FALSE
+Guarded == RestartIsOwed /\ Crashes => Restarts
+Spec   == Init /\ [][Next]_x /\ (RestartIsOwed => WF_vars(Next))
+SpecG  == Init /\ [][Next]_x /\ (Guarded => SF_vars(Next))
+SpecC  == Init /\ [][Next]_x /\ (~RestartIsOwed => WF_vars(Next))
+SpecP  == Init /\ [][Next]_x /\ (P(q) => WF_vars(Next))
+P(q) == q
+========================================================================================
+"#;
+
+#[test]
+fn a_guard_that_a_definition_stands_for_is_folded_through_it() {
+    // `RestartIsOwed => WF_vars(Restart)` with `RestartIsOwed == Returns`
+    // (BuiltServices): the guard is the constant it stands for, read where
+    // the definition was written, through as many definitions as it takes.
+    let spec = single(OWED);
+    let f = form_under(&spec, "Spec", &[("Returns", true)]).expect("owed");
+    assert_eq!(named(&f), ("Init", "Next"));
+    assert_eq!(f.fairness.len(), 1, "the guarded WF, kept");
+    assert_eq!(f.settled.len(), 1);
+    assert!(f.settled[0].holds);
+    let f = form_under(&spec, "Spec", &[("Returns", false)]).expect("not owed");
+    assert!(f.fairness.is_empty(), "`FALSE => F` is `TRUE`");
+    assert!(!f.settled[0].holds);
+    // Through two definitions and a conjunction of the constants.
+    let f = form_under(
+        &spec,
+        "SpecG",
+        &[("Returns", true), ("Crashes", true), ("Restarts", true)],
+    )
+    .expect("guarded");
+    assert_eq!(f.fairness.len(), 1);
+    assert_eq!(
+        form_under(
+            &spec,
+            "SpecG",
+            &[("Returns", true), ("Crashes", true), ("Restarts", false)]
+        )
+        .expect("guarded off")
+        .fairness
+        .len(),
+        0
+    );
+    // A constant the configuration leaves open is still a refusal, through
+    // the definition as directly: the guard names `Returns`, unset.
+    assert!(matches!(
+        form_under(&spec, "Spec", &[]),
+        Err(BehaviorFormError::Unsupported(
+            UnsupportedClause::Other { .. }
+        ))
+    ));
+    // A negated one folds to its opposite.
+    let f = form_under(&spec, "SpecC", &[("Returns", false)]).expect("owed, negated");
+    assert_eq!(f.fairness.len(), 1);
+    // A definition with a parameter stands for no value.
+    assert!(matches!(
+        form_under(&spec, "SpecP", &[]),
+        Err(BehaviorFormError::Unsupported(
+            UnsupportedClause::Other { .. }
+        ))
+    ));
+}
+
+/// A guard the configuration **replaces** is read as replaced: `CONSTANT
+/// RestartIsOwed <- Mut_NoRestart` makes `BuiltServices`' guard `FALSE`, and
+/// the fairness it guarded is none. Read as the module's own definition, the
+/// guard held and the fairness was kept – assumed by a check that then
+/// proved a property the mutant breaks.
+#[test]
+fn a_guard_the_configuration_replaces_is_read_as_replaced() {
+    let spec = single(OWED);
+    let module = spec.root_module().expect("a root module");
+    let reports = check_spec(&spec);
+    // `RestartIsOwed <- Mut_NotOwed`, `Mut_NotOwed == FALSE`.
+    let replaced = |n: &str| {
+        (n == "RestartIsOwed")
+            .then(|| visible_definition(&spec, module, "Mut_NotOwed"))
+            .flatten()
+            .map(|d| (d.module, d.body))
+    };
+    let f = nixie_tla_syntax::safety_form_configured(
+        &spec,
+        module,
+        &reports,
+        "SpecC",
+        &|_| Some(true),
+        &replaced,
+    )
+    .expect("decomposes");
+    // `SpecC == … /\ (~RestartIsOwed => WF_vars(Next))`: the guard is
+    // `~FALSE`, so the fairness is kept.
+    assert_eq!(f.fairness.len(), 1);
+    assert!(f.settled[0].holds);
+    // And the un-negated guard lets it go.
+    let f = nixie_tla_syntax::safety_form_configured(
+        &spec,
+        module,
+        &reports,
+        "Spec",
+        &|_| Some(true),
+        &replaced,
+    )
+    .expect("decomposes");
+    assert!(f.fairness.is_empty(), "`FALSE => WF` is `TRUE`");
+    assert!(!f.settled[0].holds);
+    // A replacement with parameters stands for no value: refused, as a
+    // parameterised definition is.
+    let parametrised = |n: &str| {
+        (n == "RestartIsOwed")
+            .then(|| visible_definition(&spec, module, "P"))
+            .flatten()
+            .map(|d| (d.module, d.body))
+    };
+    assert!(matches!(
+        nixie_tla_syntax::safety_form_configured(
+            &spec,
+            module,
+            &reports,
+            "Spec",
+            &|_| Some(true),
+            &parametrised,
+        ),
+        Err(BehaviorFormError::Unsupported(
+            UnsupportedClause::Other { .. }
+        ))
+    ));
+}
+
 #[test]
 fn fairness_behind_a_constant_written_as_a_disjunction_is_reported() {
     // `~Flaky \/ (WF … /\ SF …)` and `Flaky \/ WF …` are `Flaky => …` and

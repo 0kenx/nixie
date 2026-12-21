@@ -236,6 +236,58 @@ fn an_unsubstituted_declaration_takes_the_same_name_here() {
 }
 
 #[test]
+fn a_member_with_arguments_through_a_substituting_instance_binds_each_to_its_own() {
+    // The member's arguments bind its parameters, and the substitutions the
+    // instantiated module's declared names, each to its own. The two came
+    // off the lowering machine's value stack in the wrong order: `I!F(1)`
+    // through `WITH c <- 5` bound `F`'s parameter to `5` and read `c` as
+    // `1`, and every implicit substitution shifted by as many places as the
+    // member took arguments: `Hosted`'s `I!Live(0)` read the kernel's record
+    // `k` as the integer pinned for `Faults`. Here one substitution and one
+    // argument (`C`: `1 - 5`, not `5 - 1`), an explicit and an implicit one
+    // beside one argument (`A`: `4 * 5 + 1`), and two of each (`B`).
+    let s = Scratch::new(
+        "args-shift",
+        &[
+            (
+                "Inner.tla",
+                "---- MODULE Inner ----\nVARIABLE v, w\nCONSTANT c\n\
+                 F(t) == v * c + t\nG(t, u) == (v * c + t) * 10 + (w * 2 + u)\n\
+                 H(t) == t - c\n====\n",
+            ),
+            (
+                "Outer.tla",
+                "---- MODULE Outer ----\nVARIABLE v, w\nCONSTANT c\n\
+                 I == INSTANCE Inner WITH c <- 5\n\
+                 A == I!F(1)\nB == I!G(1, 2)\nC == I!H(1)\n====\n",
+            ),
+        ],
+    );
+    let spec = Loader::new().load(&s.path("Outer.tla")).expect("loads");
+    let root = spec.root_module().expect("root module");
+    let mut low = Lowerer::new();
+    low.add_spec(&spec);
+    let mut env = nixie_tla::Env::default();
+    env.insert("v".into(), nixie_tla::Value::Int(4));
+    env.insert("w".into(), nixie_tla::Value::Int(3));
+    let vars = std::rc::Rc::new(
+        ["v", "w"]
+            .into_iter()
+            .map(nixie_tla::Name::from)
+            .collect::<nixie_tla::Set<_>>(),
+    );
+    for (name, want) in [("A", 21), ("B", 218), ("C", -4)] {
+        let k = low
+            .lower_named(root, name)
+            .unwrap_or_else(|e| panic!("{name} lowers: {e}"));
+        let got = nixie_tla::Evaluator::new()
+            .eval_in(&k, &mut env, None, &vars)
+            .unwrap_or_else(|e| panic!("{name} evaluates: {e}"));
+        assert_eq!(got, nixie_tla::Value::Int(want), "{name}: {k:?}");
+    }
+}
+
+#[test]
 fn instance_members_may_take_arguments() {
     let s = Scratch::new(
         "args",
@@ -458,5 +510,214 @@ fn a_let_instance_with_a_sibling_definition_test59_shape() {
     assert!(
         out.contains("Arith(Add, Arith(Add, Var(Name(\"y\")), Int(\"1\")), Int(\"1\"))"),
         "M!xplus1 is (y+1)+1: {out}"
+    );
+}
+
+/// The temporal structure of a lowered property, drawn as a line: `[]`,
+/// `<>`, the connectives, and each state leaf as the free names it reads.
+fn shape(t: &nixie_tla::Temporal, out: &mut String) {
+    use nixie_tla::Temporal as T;
+    match t {
+        T::Node(k) => {
+            let mut names: Vec<String> = Vec::new();
+            let mut stack = vec![k];
+            let mut seen = std::collections::HashSet::new();
+            while let Some(x) = stack.pop() {
+                if !seen.insert(std::rc::Rc::as_ptr(x)) {
+                    continue;
+                }
+                if let nixie_tla::Kera::Var(n) = x.as_ref()
+                    && !names.iter().any(|m| m == n.as_str())
+                {
+                    names.push(n.as_str().to_string());
+                }
+                stack.extend(x.as_ref().children());
+            }
+            names.sort();
+            out.push_str(&format!("({})", names.join(",")));
+        }
+        T::Always(x) => {
+            out.push_str("[]");
+            shape(x, out);
+        }
+        T::Eventually(x) => {
+            out.push_str("<>");
+            shape(x, out);
+        }
+        T::Not(x) => {
+            out.push('~');
+            shape(x, out);
+        }
+        T::And(a, b) => connective("/\\", a, b, out),
+        T::Or(a, b) => connective("\\/", a, b, out),
+        T::Implies(a, b) => connective("=>", a, b, out),
+        T::Equiv(a, b) => connective("<=>", a, b, out),
+        T::Ite(c, a, b) => {
+            out.push('(');
+            shape(c, out);
+            out.push_str(" ? ");
+            shape(a, out);
+            out.push_str(" : ");
+            shape(b, out);
+            out.push(')');
+        }
+    }
+}
+
+fn connective(op: &str, a: &nixie_tla::Temporal, b: &nixie_tla::Temporal, out: &mut String) {
+    out.push('(');
+    shape(a, out);
+    out.push_str(&format!(" {op} "));
+    shape(b, out);
+    out.push(')');
+}
+
+/// The modules of the instance shapes below: `Inner` declares a variable
+/// and a constant, and its temporal property names both.
+const TEMPORAL_MODULES: &[(&str, &str)] = &[
+    (
+        "Inner.tla",
+        "---- MODULE Inner ----\nVARIABLE x\nCONSTANT N\nInit == x = 0\n\
+         Next == x' = IF x = N THEN 0 ELSE x + 1\n\
+         Runs == [](x < N => <>(x = N))\nSafe == Init /\\ [][Next]_x\n\
+         ViaRuns == Runs /\\ []TRUE\n====\n",
+    ),
+    (
+        "Outer.tla",
+        "---- MODULE Outer ----\nVARIABLE y\nCONSTANT M\n\
+         I == INSTANCE Inner WITH x <- y, N <- M\n\
+         Runs == I!Runs\nHub == /\\ I!Runs /\\ I!ViaRuns /\\ []TRUE\n\
+         Refines == I!Safe\n====\n",
+    ),
+];
+
+/// Lower `name` of `Outer` to its temporal structure, with the spec's level
+/// reports given (`given`) or without them.
+fn temporal_of(name: &str, given: bool) -> nixie_tla::Temporal {
+    let s = Scratch::new("temporal-member", TEMPORAL_MODULES);
+    let spec = Loader::new().load(&s.path("Outer.tla")).expect("loads");
+    let root = spec.root_module().expect("root module");
+    let reports = nixie_tla_syntax::check_spec(&spec);
+    let mut low = Lowerer::new();
+    if given {
+        low = low.with_levels(&reports);
+    }
+    low.add_spec(&spec);
+    let home = reports
+        .iter()
+        .find(|(n, _)| n == "Outer")
+        .map(|(_, r)| r)
+        .expect("Outer's report");
+    let body = root
+        .units
+        .iter()
+        .find_map(|u| match &u.kind {
+            nixie_tla_syntax::UnitKind::OpDef { name: n, body, .. } if n.name == name => Some(body),
+            _ => None,
+        })
+        .expect("defined");
+    low.lower_temporal(root, body, home)
+        .unwrap_or_else(|e| panic!("`{name}` lowers: {e}"))
+}
+
+/// A temporal-level member of a named instance is walked **through** the
+/// instance: `Runs == I!Runs` is `[]`/`<>` over `Inner`'s body under the
+/// substitution, read in `Inner`'s own names. The level report of the
+/// instantiating module cannot resolve `I!Runs` and reads `Runs` as
+/// constant-level, so the ordinary lowering met `Inner`'s `<>` and refused
+/// it ("the temporal operator `<>` has no kernel form": `Hosted`'s seven
+/// configurations); a conjunction of such members, as `Product`'s
+/// `HubSteps`, met the `[A]_v`. Inside the body, a bare name that is
+/// temporal-level there is the instantiated module's own definition: the
+/// walk's module's same-named one, if any, is not looked at.
+#[test]
+fn a_temporal_member_of_a_named_instance_is_walked_through_the_instance() {
+    for given in [true, false] {
+        let mut out = String::new();
+        shape(&temporal_of("Runs", given), &mut out);
+        assert_eq!(
+            out, "[]((M,y) => <>(M,y))",
+            "reports given: {given}: `[](y < M => <>(y = M))`, never `Inner`'s `x` and `N`"
+        );
+        let mut out = String::new();
+        shape(&temporal_of("Hub", given), &mut out);
+        assert_eq!(
+            out, "(([]((M,y) => <>(M,y)) /\\ ([]((M,y) => <>(M,y)) /\\ []())) /\\ []())",
+            "reports given: {given}: three conjuncts, the member's own conjunction flattened into the tableau's"
+        );
+    }
+}
+
+/// A member through the instance that is an action-level property is a
+/// leaf the tableau reads on each step, under the substitution: `I!Safe`
+/// is `Inner`'s `Init` and its `[][Next]_x` with `x` as `y`.
+#[test]
+fn a_members_action_property_through_an_instance_is_its_step_under_the_substitution() {
+    let mut out = String::new();
+    shape(&temporal_of("Refines", true), &mut out);
+    // The step is `Next \\/ y' = y`, one leaf: its free names are `M` and
+    // `y`, the prime read on the step.
+    assert_eq!(
+        out, "((y) /\\ [](M,y))",
+        "Init /\\ [][Next]_y, `Next \\/ y' = y`"
+    );
+}
+
+/// A call of **another module's** operator of the same name, through an
+/// instance, is not a recursion: `Step(l) == x = 0 /\ P!Step(l)` calls
+/// `Inner`'s `Step` under the substitution. Counted as the definition's own,
+/// it marked `Step` recursive, and under `with_recursive_calls` the call
+/// was kept as a `RecCall` whose action-level body the explicit engine read
+/// as a guard (`Hosted`'s `HoldReq(l) == Drives(l) /\ ExOnly(P!HoldReq(l))`
+/// read `flight'` before the action assigned it). The definition is inlined,
+/// its body a step; a definition that names itself bare is recursive still.
+#[test]
+fn a_call_of_another_modules_operator_of_the_same_name_is_not_a_recursion() {
+    let s = Scratch::new(
+        "not-recursive",
+        &[
+            (
+                "Inner.tla",
+                "---- MODULE Inner ----\nVARIABLE x\nCONSTANT N\n\
+                 Step(l) == x' = l /\\ x >= 0\n\
+                 Again(l) == x' = l /\\ x >= 0 /\\ (l = 0 \\/ Again(l - 1))\n====\n",
+            ),
+            (
+                "Outer.tla",
+                "---- MODULE Outer ----\nVARIABLE x\nCONSTANT N\n\
+                 P == INSTANCE Inner WITH x <- x, N <- N\n\
+                 Step(l) == x = 0 /\\ P!Step(l)\n\
+                 Next == \\E l \\in {1} : Step(l)\n====\n",
+            ),
+        ],
+    );
+    let spec = Loader::new().load(&s.path("Outer.tla")).expect("loads");
+    let root = spec.root_module().expect("root module");
+    let mut low = Lowerer::new().with_recursive_calls();
+    low.add_spec(&spec);
+    let next = low.lower_named(root, "Next").expect("lowers");
+    let mut calls: Vec<String> = Vec::new();
+    let mut stack = vec![&next];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(x) = stack.pop() {
+        if !seen.insert(std::rc::Rc::as_ptr(x)) {
+            continue;
+        }
+        if let nixie_tla::Kera::RecCall { name, .. } = x.as_ref()
+            && !calls.iter().any(|c| c == name.as_str())
+        {
+            calls.push(name.as_str().to_string());
+        }
+        stack.extend(x.as_ref().children());
+    }
+    assert!(
+        calls.is_empty(),
+        "`Step` is inlined, not called: the only call the lowering could keep is {calls:?}"
+    );
+    let defs = low.recursive_definitions().expect("defs");
+    assert!(
+        !defs.contains_key("Step"),
+        "`Step` is no recursive definition: {:?}",
+        defs.keys().collect::<Vec<_>>()
     );
 }

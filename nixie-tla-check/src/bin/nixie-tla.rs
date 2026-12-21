@@ -1022,17 +1022,31 @@ fn run(args: &Args) -> u8 {
                 // specification.
                 nixie_tla_syntax::BehaviorSpec::Temporal(name) => {
                     // The configuration's boolean constants settle a guarded
-                    // conjunct (`Fair => WF_vars(A)`), as TLC reads it.
+                    // conjunct (`Fair => WF_vars(A)`), as TLC reads it, and
+                    // its `x <- Def` replacements are what a guard's names
+                    // stand for when it is read.
                     let constant = |n: &str| match config.assignments.get(n) {
                         Some(nixie_tla_syntax::ConfigValue::Bool(b)) => Some(*b),
                         _ => None,
                     };
-                    match nixie_tla_syntax::safety_form_under(
+                    let replaced = |n: &str| {
+                        config
+                            .replacements
+                            .get(n)
+                            .filter(|r| r.module.is_none())
+                            .and_then(|r| {
+                                nixie_tla_syntax::visible_definition(&spec, module, &r.to)
+                            })
+                            .filter(|d| d.params.is_empty())
+                            .map(|d| (d.module, d.body))
+                    };
+                    match nixie_tla_syntax::safety_form_configured(
                         &spec,
                         module,
                         &nixie_tla_syntax::check_spec(&spec),
                         &name,
                         &constant,
+                        &replaced,
                     ) {
                         Ok(form) => {
                             // Apalache's own three lines, in its own words.

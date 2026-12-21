@@ -63,6 +63,11 @@ pub(crate) struct Gen {
     /// Whether the walk stops at the first branch instead of taking it:
     /// enabledness only, no successor built. Set by [`Gen::enabled`].
     probe: bool,
+    /// Whether a successor must assign every variable, as `Next` must. An
+    /// `ENABLED` oracle asks only whether a successor exists, and one the
+    /// action leaves free exists: `ENABLED (x' = 1)` is true whatever the
+    /// other variables are ([`Gen::for_enabled`]).
+    complete: bool,
     /// TLC's split of `Next` into actions, when the search names its steps
     /// ([`Gen::with_actions`]); `None` when it does not.
     actions: Option<Rc<Actions>>,
@@ -78,6 +83,9 @@ pub(crate) struct Gen {
     /// Per nested quantifier, for the member being walked: how many of the
     /// conjunction's leading conjuncts the quantifier around it decided.
     decided_above: HashMap<*const Kera, usize>,
+    /// The variable the last evaluation found unassigned, by name: the one
+    /// a guard's refusal names, rather than the first the action leaves.
+    unassigned: Option<String>,
 }
 
 /// One pending piece of the conjunction: the term; the action in force where
@@ -111,11 +119,28 @@ impl Gen {
             trail: Vec::new(),
             primes: HashMap::default(),
             probe: false,
+            complete: true,
             actions: None,
             action: None,
             mentions: HashMap::default(),
             rest: HashMap::default(),
             decided_above: HashMap::default(),
+            unassigned: None,
+        }
+    }
+
+    /// The enumerator of an `ENABLED` oracle: as [`Self::new`], but a
+    /// successor need not assign every variable. `ENABLED A` asks whether a
+    /// state `t` has `A(s, t)`, and a variable `A` leaves free takes any
+    /// value in one – `K!Spawn` alone leaves the box's `b_got` to itself,
+    /// and `HubIsNeverRefused` asks `ENABLED K!Spawn => ENABLED Plain(K!Spawn)`
+    /// of the hub's action on its own, as TLC reads it. A guard that reads
+    /// a variable before the action assigns it is still refused: that is
+    /// the order of the action, not a free variable.
+    pub(crate) fn for_enabled(vars: Rc<HashSet<Name>>) -> Self {
+        Self {
+            complete: false,
+            ..Self::new(vars)
         }
     }
 
@@ -269,8 +294,9 @@ impl Gen {
         loop {
             let Some(p) = todo.pop() else {
                 // Every conjunct held. A probe reports the action enabled
-                // and asks nothing of the assignment.
-                if self.probe {
+                // and asks nothing of the assignment; an `ENABLED` oracle
+                // asks whether one exists, complete or not.
+                if self.probe || !self.complete {
                     return Ok(emit(next, self.action.as_ref()));
                 }
                 // A successor, if it is complete.
@@ -295,6 +321,9 @@ impl Gen {
             // the root of one action: the role of the term under TLC's split
             // of `Next` says, unless the conjunct is already inside one.
             let Pending { t, action, inside } = p;
+            // What this conjunct reads unassigned, if it does: forgotten
+            // at the next conjunct.
+            self.unassigned = None;
             let mut inside = inside;
             if !inside && let Some(roles) = &self.actions {
                 self.action = match roles.role(&t) {
@@ -886,11 +915,17 @@ impl Gen {
         };
         match out {
             Ok(v) => Ok(Some(v)),
-            Err(EvalErrorKind::Unassigned(_)) => Ok(None),
+            // The first the conjunct read stays: the one a later evaluation
+            // of the same conjunct reads is not more informative.
+            Err(EvalErrorKind::Unassigned(n)) => {
+                self.unassigned.get_or_insert(n);
+                Ok(None)
+            }
             // In `Init`, an unassigned variable is a free name.
             Err(EvalErrorKind::FreeName(n))
                 if mode == Mode::Init && self.vars.contains(&Name::from(&n)) =>
             {
+                self.unassigned.get_or_insert(n);
                 Ok(None)
             }
             Err(e) => Err(e.into()),
@@ -931,10 +966,18 @@ impl Gen {
                 other.kind()
             ))),
             None => {
-                let which = self.unassigned(mode, env, next).unwrap_or_default();
+                // The variable the term read, where the evaluator named it;
+                // else the first the action still leaves.
+                let which = self
+                    .unassigned
+                    .clone()
+                    .or_else(|| self.unassigned(mode, env, next))
+                    .unwrap_or_default();
                 Err(Stuck(format!(
-                    "a conjunct reads `{which}{}` before the action assigns it; TLC requires \
-                     each variable to be assigned (`x' = e`, `x' \\in S`) before it is read",
+                    "the conjunct `{}` reads `{which}{}` before the action assigns it; TLC \
+                     requires each variable to be assigned (`x' = e`, `x' \\in S`) before \
+                     it is read",
+                    nixie_tla::describe(t),
                     if mode == Mode::Action { "'" } else { "" }
                 )))
             }

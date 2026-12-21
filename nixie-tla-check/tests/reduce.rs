@@ -450,6 +450,83 @@ fn an_invariant_reading_every_variable_keeps_nothing() {
     });
 }
 
+/// A set that loses its member, and a step that moves nothing else: the
+/// states after it differ from the one before in `sent` alone.
+const SUBSET: &str = r#"
+---- MODULE Subset ----
+VARIABLE sent, step
+Init == sent = {1} /\ step = 0
+Next == \/ step = 0 /\ sent' = {} /\ step' = 1
+        \/ step = 1 /\ sent' = sent /\ step' = 2
+Spec == Init /\ [][Next]_<<sent, step>>
+OwedForm == \A t \in {1} : t \in sent
+SubsetForm == {1} \subseteq sent
+====
+"#;
+
+#[test]
+fn a_subset_invariant_is_kept_by_the_set_it_is_a_subset_of() {
+    // `\A t \in {1} : t \\in sent` and its subset spelling read `sent`, a
+    // monotone read to an action's footprint: true of a set and of every
+    // addition to it, false after a removal. The three states differ in
+    // `step` alone besides `sent`, and a verdict kept without `sent` saw
+    // the initial state's truth stand for the empty set's – `NoError` where
+    // TLC reports the violation (the corpus's `\A t \\in died : t \\in told`).
+    // With `sent` read: the initial state and the empty set are two
+    // evaluations, and nothing is kept.
+    for inv in ["OwedForm", "SubsetForm"] {
+        with_spec(
+            SUBSET,
+            &format!("SPECIFICATION Spec\nINVARIANT {inv}\n"),
+            |spec| {
+                let (v, stats) = check(spec, &options("", false, false));
+                let Verdict::Invariant { name, trace } = &v else {
+                    panic!("{inv}: expected a violation, got {v:?}");
+                };
+                assert_eq!(name, inv);
+                let last = trace.states.last().expect("a last state");
+                assert_eq!(
+                    last[&nixie_tla::Name::from("sent")],
+                    nixie_tla::Value::Set(Default::default()),
+                    "{trace}"
+                );
+                assert_eq!(stats.states, 2, "{inv}: {stats:?}");
+                assert_eq!(stats.invariant_evaluations, 2, "{inv}: {stats:?}");
+                assert_eq!(stats.invariant_memo_hits, 0, "{inv}: {stats:?}");
+            },
+        );
+    }
+}
+
+#[test]
+fn an_addition_to_the_set_an_invariant_is_a_subset_of_is_visible_to_the_reduction() {
+    // `m \\subseteq sent`: the step that adds to `sent` reads as independent
+    // of the step that fills `m`, and a monotone read conflicts with no
+    // addition – but it turns the invariant's false into a true. Expanded
+    // through the addition alone, the search reached `(m = {1}, sent =
+    // {1})` and never `(m = {1}, sent = {})`, which violates it: the step
+    // that writes what the invariant reads is visible, and never in a
+    // proper ample set.
+    let src = r#"
+---- MODULE SubsetAdd ----
+VARIABLE m, sent
+Init == m = {} /\ sent = {}
+Next == \/ sent' = sent \cup {1} /\ m' = m
+        \/ m' = {1} /\ sent' = sent
+Spec == Init /\ [][Next]_<<m, sent>>
+Inv == m \subseteq sent
+====
+"#;
+    let r = agree(src, "SPECIFICATION Spec\nINVARIANT Inv\n");
+    assert!(
+        matches!(r.whole.0, Verdict::Invariant { .. }),
+        "{:?}",
+        r.whole.0
+    );
+    assert_eq!(r.reduced.1.states, r.whole.1.states, "{:?}", r.reduced.1);
+    assert!(r.reduced.1.not_reduced.is_some(), "{:?}", r.reduced.1);
+}
+
 #[test]
 fn a_violation_is_found_at_the_first_state_of_its_projection() {
     with_spec(GRID, "SPECIFICATION Spec\nINVARIANT ABad\n", |spec| {

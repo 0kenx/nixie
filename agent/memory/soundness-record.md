@@ -37,6 +37,9 @@
 | R8 | 2026-12-11 | false refutation | an arrangement atom refuted by two bounds was learned with one (`FunExcept1.tla`, under the relevancy arm) | theory combination: arrangement pins | the TLA+ model checker | found and fixed the same day | `nixie-solver solver::theory_manager::pin_propagation_tests::an_arrangement_atom_refuted_by_a_bound_cites_the_other_witnesss_bound` |
 | R9 | 2026-12-13 | wrong `unsat` | the LIA solver refuted a satisfiable conjunction of `div` and `mod` definitions, behind Spacer's "no progress" exits | arithmetic: `div`/`mod` semantics in the LIA solver | the CHC corpus (`s_split_18`, `fib_bench_safe_v1`) | found and fixed the same day | `nixie-solver::integration false_unsat_lia_divmod::two_divmod_definitions_with_model_four_are_sat` |
 | R10 | 2026-12-18 | wrong `sat`, and proofs no checker accepted | under the DRAT tracer the elimination dropped every resolvent with a level-0 literal (12,743 on one instance) and retired both parents; nothing checked the reconstruction; derived clauses, rewrites and level-0 facts went unlogged | SAT core: elimination, and the proof | by hand, `drat-trim` on a proof of #172 | 2026-12-18 to 2026-12-20 (#265) | `nixie-sat::integration drat_tracer_soundness::bench_4683_elimination_does_not_answer_sat_on_an_unsatisfiable_formula`; `…::c7552_traced_proof_is_rup_checkable`; `nixie-sat solver::retired_clause_tests::solve_never_publishes_a_model_that_leaves_a_retired_clause_false` |
+| R11 | 2026-12-21 | wrong `NoError` (a proof of nothing) | the explicit search kept an invariant's verdict by the values of what it reads, and its read set left out a monotone read (`\A t \in died : t \in told`): a removal from the set turned the predicate false under a kept `true`; under `--reduce` the same read made an addition to the set invisible, and the reduction skipped the violating state | explicit-state search: `actions::reads_of` and the ample-set visibility | a front end's corpus (`mitos` #1885: `BuiltWatches`' mutant that TLC fails) | 2026-12-19 to 2026-12-21 (the memo and the monotone reading, #268 and #272) | `nixie-tla-check::integration reduce::a_subset_invariant_is_kept_by_the_set_it_is_a_subset_of`; `…::an_addition_to_the_set_an_invariant_is_a_subset_of_is_visible_to_the_reduction`; `nixie-tla-check actions::tests::a_checked_predicate_reads_a_set_it_ranges_over_and_a_set_it_is_a_subset_of` |
+| R12 | 2026-12-21 | wrong `NoError`, or a wrong violation, by specification | a member with arguments through a substituting instance bound each substitution to the value pushed before its own and the first names to the arguments: `I!F(1)` through `WITH c <- 5` read `c` as `1` and the parameter as `5`, so every such call checked another action (`Hosted`'s `I!Live(0)` read the kernel's record as an integer) | the TLA+ front end's lowering: `Frame::PushInstanceCtx` | a front end's corpus (`mitos` #1885: `Hosted` after its properties lowered) | 2026-11-28 to 2026-12-21 (since the lowering was split into frames); the one test of the shape, `a + c`, could not tell | `nixie-tla::integration instance::a_member_with_arguments_through_a_substituting_instance_binds_each_to_its_own` |
+| R13 | 2026-12-21 | wrong `NoError` (a property proved that a mutant breaks) | the behaviour form folded a guarded fairness's guard through a definition but not through the configuration's `x <- Def` replacement: `RestartIsOwed` was read as the module's `Returns` while the lowering had `Mut_NoRestart`, and the fairness it guarded was assumed where the specification had none | the behaviour form: `Walk::fold` in `behavior.rs` | a front end's corpus (`mitos` #1885: the `tla-sanity` of `BuiltServices`, `NoRestart`) | never: introduced by the fix that lets a guard fold through a definition, and caught by that sanity run in the same session, before any commit | `nixie-tla-check::integration explicit::a_guard_the_configuration_replaces_is_read_as_replaced`; `nixie-tla-syntax::integration behavior::a_guard_the_configuration_replaces_is_read_as_replaced` |
 
 ### The studies
 
@@ -49,22 +52,28 @@ R1 `studies/2026-08-arithmetic-negated-atoms-false-sat.md` · R2
 `studies/2026-09-23-equality-only-array-false-sat.md` · R8
 `studies/2026-12-11-false-refutation-funexcept1.md` · R9
 `studies/2026-12-13-false-unsat-lia-divmod.md` · R10
-`studies/2026-12-20-drat-tracer-elimination-false-sat.md`, all under
+`studies/2026-12-20-drat-tracer-elimination-false-sat.md` · R11, R12 and
+R13 `studies/2026-12-21-explicit-reads-and-instances.md`, all under
 `agent/memory/`.
 
 ## 3. Counted
 
-- **Ten wrong answers in four months** (2026-08 to 2026-12): seven wrong
-  `sat`, three wrong `unsat`, one of the three a false refutation a front
-  end reported.
+- **Thirteen wrong answers in four months** (2026-08 to 2026-12): seven
+  wrong `sat`, three wrong `unsat`, one of the three a false refutation a
+  front end reported, and three wrong answers of the model checker's own
+  (R11 to R13): a proof of nothing, twice, and a lowering that checked
+  another action.
 - **By layer.**  SAT core 3 (R4, R6, R10); theory combination 2 (R1, R8);
   arithmetic 1 (R9); arrays 1 (R7); strings and finite sets 1 (R5);
-  quantifiers 1 (R3); the eager bit-vector dispatch 1 (R2).
+  quantifiers 1 (R3); the eager bit-vector dispatch 1 (R2); the TLA+ front
+  end 3 (R11, the explicit search; R12, the lowering; R13, the behaviour
+  form).
 - **Found by.**  a corpus or a differential 4 (R1, R3, R6, R9); a front
-  end 3 (R5, R7, R8); measurement 1 (R4); a proof checker, by hand 1
-  (R10); a study's own stage 1 (R2).
-- **Never on `main`.**  1 (R4, reverted before any commit).
-- **Fixed the day it was found.**  5 (R3, R5, R7, R8, R9).
+  end 3 (R5, R7, R8); a front end's corpus 3 (R11, R12, R13); measurement
+  1 (R4); a proof checker, by hand 1 (R10); a study's own stage 1 (R2).
+- **Never on `main`.**  2 (R4, reverted before any commit; R13, introduced
+  and caught by the sanity run of the session that fixed it).
+- **Fixed the day it was found.**  8 (R3, R5, R7, R8, R9, R11, R12, R13).
 - **Pins restored or added by this census.**  2 (R4, R7): the first had
   none, the second's module had left the tree.
 

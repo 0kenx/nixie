@@ -228,52 +228,40 @@ impl<'a> Lowerer<'a> {
                     Box::new(self.temporal_walk(else_branch, levels, span)?),
                 ))
             }
+            ExprKind::Name(q) if q.is_qualified() => {
+                // A member of a named instance, `I!Runs`: a temporal-level
+                // definition of the instantiated module, walked there under
+                // the instance's substitution. Anything else is a leaf, as
+                // before.
+                match self.temporal_member(q, span)? {
+                    Some(t) => Ok(t),
+                    None => self.temporal_leaf(expr, span),
+                }
+            }
             ExprKind::Name(_) if self.is_temporal(expr, levels) => {
                 // A temporal-level definition: expand its body right here,
-                // so the tableau sees the `[]`/`<>` it hides.
+                // so the tableau sees the `[]`/`<>` it hides. Inside an
+                // instance the name is the instantiated module's own
+                // definition; a `LET`-bound definition of the name is in
+                // scope at the root first (`LET T == [](…) IN T /\ P`), as
+                // it is for an ordinary lowering; then the module's own.
                 let nixie_tla_syntax::ExprKind::Name(q) = &expr.kind else {
                     unreachable!("matched Name above");
                 };
                 let name = q.path.last().map_or(String::new(), |i| i.name.clone());
-                // A `LET`-bound definition of that name is in scope first
-                // (`LET T == [](…) IN T /\ P`), as it is for an ordinary
-                // lowering; then the module's own.
-                let scoped = self
-                    .defs
-                    .get(&name)
-                    .filter(|d| d.params.is_empty())
-                    .map(|d| d.body);
-                let body = match scoped {
-                    Some(body) => body,
-                    None => {
-                        self.lower_module
-                            .ok_or_else(|| {
-                                LowerError::unsupported(
-                                    &format!("`{name}`"),
-                                    "a temporal-level name with no module to resolve against",
-                                    span,
-                                )
-                            })?
-                            .units
-                            .iter()
-                            .find_map(|u| match &u.kind {
-                                nixie_tla_syntax::UnitKind::OpDef { name: n, body, .. }
-                                    if n.name == name =>
-                                {
-                                    Some(body)
-                                }
-                                _ => None,
-                            })
-                            .ok_or_else(|| {
-                                LowerError::unsupported(
-                                    &format!("`{name}`"),
-                                    "a temporal-level name with no operator definition in this                                      module",
-                                    span,
-                                )
-                            })?
-                    }
+                let Some((body, home)) = self.temporal_body(&name) else {
+                    return refuse(
+                        &format!("`{name}`"),
+                        "a temporal-level name with no operator definition in scope",
+                    );
                 };
-                self.temporal_walk(body, levels, span)
+                match home {
+                    Some(home) => {
+                        let report = self.module_levels(home);
+                        self.temporal_walk(body, &report, span)
+                    }
+                    None => self.temporal_walk(body, levels, span),
+                }
             }
             ExprKind::Fairness { .. } => refuse(
                 "a fairness condition (`WF_` / `SF_`)",
@@ -295,20 +283,137 @@ impl<'a> Lowerer<'a> {
                 "temporal properties here take state predicates as leaves; an action-level \
                  leaf has no tableau rule",
             ),
-            _ => {
-                // A state-level leaf: it must not contain a prime anywhere
-                // below (an action-level leaf has no tableau rule). The
-                // check is explicit-stack over the leaf's own syntax.
-                if Self::has_prime_or_action(expr) {
-                    return refuse(
-                        "a primed or action-level expression",
-                        "temporal properties here take state predicates as leaves; an \
-                         action-level leaf has no tableau rule",
-                    );
-                }
-                Ok(Temporal::Node(self.lower(expr)?))
-            }
+            _ => self.temporal_leaf(expr, span),
         }
+    }
+
+    /// A state-level leaf ([`Self::temporal_walk`]'s last arm): it must not
+    /// contain a prime anywhere below – an action-level leaf has no tableau
+    /// rule. The check is explicit-stack over the leaf's own syntax.
+    fn temporal_leaf(&mut self, expr: &'a Expr, span: Span) -> Result<Temporal> {
+        if Self::has_prime_or_action(expr) {
+            return Err(LowerError::unsupported(
+                "a primed or action-level expression",
+                "temporal properties here take state predicates as leaves; an \
+                 action-level leaf has no tableau rule",
+                span,
+            ));
+        }
+        Ok(Temporal::Node(self.lower(expr)?))
+    }
+
+    /// `I!X`, a member of a named instance that is a temporal-level
+    /// definition of the instantiated module: `X`'s body walked **there**,
+    /// under the instance's substitution, with the module's own level
+    /// report. `None` where it is anything else – not through an instance, a
+    /// built-in or a parameterised one, a member that is no definition or
+    /// takes arguments, or one that is not temporal-level – and the name is
+    /// a leaf, lowered by the ordinary path.
+    ///
+    /// `Runs == I!Runs` with `I == INSTANCE Inputs` is the corpus's shape:
+    /// the level report of the instantiating module cannot resolve `I!Runs`
+    /// and reads `Runs` as constant-level, so the ordinary lowering met the
+    /// `<>` of `Inputs` and refused it. Through the instance, the `<>` is
+    /// the tableau's.
+    ///
+    /// # Errors
+    ///
+    /// The instance's substitutions, where one does not lower; and the
+    /// member's body, as [`Self::temporal_walk`] does.
+    fn temporal_member(
+        &mut self,
+        q: &nixie_tla_syntax::ast::QualName,
+        span: Span,
+    ) -> Result<Option<Temporal>> {
+        let Some((inst, member_name, member, inst_name)) = self.temporal_member_def(q) else {
+            return Ok(None);
+        };
+        let report = self.module_levels(inst.module);
+        if report.level_of(member_name) != Some(nixie_tla_syntax::Level::Temporal) {
+            return Ok(None);
+        }
+        let inst = inst.clone();
+        self.enter_instance(&inst, member_name, Some(inst_name), span)?;
+        let out = self.temporal_walk(member.body, &report, span);
+        self.leave_instance();
+        out.map(Some)
+    }
+
+    /// The named instance `q`'s path opens (`I`), its nullary member `X`
+    /// with the body the walk expands, and the instance's name – when the
+    /// path is `I!X` through a real instance of no parameters whose target
+    /// defines `X` as a zero-argument operator. `None` otherwise.
+    fn temporal_member_def<'q>(
+        &self,
+        q: &'q nixie_tla_syntax::ast::QualName,
+    ) -> Option<(Instantiation<'a>, &'q str, Def<'a>, &'q str)> {
+        if q.path.len() != 2 {
+            return None;
+        }
+        let (inst_name, member_name) = (q.path[0].name.as_str(), q.path[1].name.as_str());
+        let inst = self.instances.get(inst_name)?;
+        if inst.builtin || !inst.params.is_empty() {
+            return None;
+        }
+        let def = self
+            .module_defs
+            .get(&inst.module.name.name)
+            .and_then(|m| m.get(member_name))?;
+        (def.params.is_empty()).then(|| (inst.clone(), member_name, def.clone(), inst_name))
+    }
+
+    /// Whether `q` names a temporal-level member of a named instance
+    /// ([`Self::temporal_member`]'s case): the module defining it says so,
+    /// by the report it was given or by its own alone.
+    fn member_is_temporal(&self, q: &nixie_tla_syntax::ast::QualName) -> bool {
+        let Some((inst, member_name, _, _)) = self.temporal_member_def(q) else {
+            return false;
+        };
+        let level = match self.module_levels.get(&inst.module.name.name) {
+            Some(r) => r.level_of(member_name),
+            None => nixie_tla_syntax::level::check_module(inst.module).level_of(member_name),
+        };
+        level == Some(nixie_tla_syntax::Level::Temporal)
+    }
+
+    /// The body of the temporal-level definition `name` stands for, and the
+    /// module it was written in where that is not the one in force. Inside
+    /// an instance, a bare name is the instantiated module's own definition
+    /// under its substitution, before anything at the root – the order the
+    /// ordinary lowering resolves it in. At the root, a `LET`-bound
+    /// definition of the name is in scope first, then the module's own.
+    fn temporal_body(&self, name: &str) -> Option<(&'a Expr, Option<&'a Module>)> {
+        if let Some(ctx) = self.ctx.last()
+            && let Some(def) = self
+                .module_defs
+                .get(&ctx.module.name.name)
+                .and_then(|m| m.get(name))
+            && def.params.is_empty()
+        {
+            return Some((def.body, Some(ctx.module)));
+        }
+        if let Some(d) = self.defs.get(name).filter(|d| d.params.is_empty()) {
+            return Some((d.body, None));
+        }
+        self.lower_module?.units.iter().find_map(|u| match &u.kind {
+            nixie_tla_syntax::UnitKind::OpDef { name: n, body, .. } if n.name == name => {
+                Some((body, None))
+            }
+            _ => None,
+        })
+    }
+
+    /// The level report of `module`: the one the caller gave
+    /// ([`Lowerer::with_levels`]), else the module checked on its own, kept
+    /// for the next member reached through the same instance.
+    fn module_levels(&mut self, module: &'a Module) -> Rc<nixie_tla_syntax::LevelReport> {
+        if let Some(r) = self.module_levels.get(&module.name.name) {
+            return Rc::clone(r);
+        }
+        let r = Rc::new(nixie_tla_syntax::level::check_module(module));
+        self.module_levels
+            .insert(module.name.name.clone(), Rc::clone(&r));
+        r
     }
 
     /// A bounded quantifier around a temporal formula, expanded over the
@@ -517,6 +622,12 @@ impl<'a> Lowerer<'a> {
                     if levels.level_of(&name) == Some(Level::Temporal)
                         || self.let_temporal.contains(&name)
                     {
+                        return true;
+                    }
+                    // A member of a named instance is temporal where the
+                    // module defining it says so, which the report in
+                    // force cannot: it lists the walk's own module.
+                    if self.member_is_temporal(q) {
                         return true;
                     }
                 }

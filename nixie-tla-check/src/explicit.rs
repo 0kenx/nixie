@@ -433,13 +433,16 @@ impl<'a> Spec<'a> {
                 why: format!("the instantiated module `{name}` {why}"),
             });
         }
-        // The level check once: the reports the roles are read through, and
-        // the checker kept for the arguments of the action names below.
+        // The level check once: the reports the roles are read through, the
+        // temporal walk's reading of a property's members through an
+        // instance, and the checker kept for the arguments of the action
+        // names below.
         let mut levels = nixie_tla_syntax::levels_of_spec(spec);
         let reports: Vec<(String, nixie_tla_syntax::LevelReport)> = levels
             .iter()
             .map(|(name, l)| (name.clone(), l.report()))
             .collect();
+        low = low.with_levels(&reports);
 
         // `Init`: every conjunct, a prime in it read in the initial state.
         let mut init_parts = Vec::with_capacity(roles.init.len());

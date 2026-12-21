@@ -2096,6 +2096,11 @@ impl Inference {
 ///
 /// Deliberately shallow: a diagnostic that printed a lowered term in full
 /// would print an inlined definition, which is not what the user wrote.
+pub fn describe(node: &KeraRef) -> String {
+    render_kera(node.as_ref())
+}
+
+/// [`describe`], on the node itself.
 fn render_kera(node: &Kera) -> String {
     match node {
         Kera::FunApp(f, i) => format!("{}[{}]", head_of(f), head_of(i)),

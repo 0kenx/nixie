@@ -319,21 +319,16 @@ impl<'a> Lowerer<'a> {
                     action,
                     identity,
                 } => {
-                    // Arguments were pushed last, so they come off first.
-                    let mut scope = HashMap::default();
-                    for (p, arity) in member_params.iter().rev() {
-                        if *arity > 0 {
-                            continue;
-                        }
-                        let Some(v) = values.pop() else {
-                            return Err(LowerError::unsupported(
-                                "an instance member application",
-                                "internal: missing argument",
-                                root_span,
-                            ));
-                        };
-                        scope.insert(p.clone(), Binding::Value(v));
-                    }
+                    // The lowered substitutions come off first: the frames
+                    // expanded them after the arguments, so their values are
+                    // on top of them, the first name's value pushed last.
+                    // The last name takes the first value off. Taken after
+                    // the arguments instead, as they were, each name took
+                    // the value pushed before its own and the first names
+                    // the arguments themselves: `I!F(1)` through `I ==
+                    // INSTANCE M WITH c <- 5` read `c` as `1` and `F`'s
+                    // parameter as `5`, wherever both were in the frame
+                    // (`Add(a) == a + c` hid it: the sum was the same).
                     let mut subst = HashMap::default();
                     for n in subst_names.iter().rev() {
                         let Some(v) = values.pop() else {
@@ -344,6 +339,25 @@ impl<'a> Lowerer<'a> {
                             ));
                         };
                         subst.insert(n.clone(), v);
+                    }
+                    // Then the arguments, the last parameter's first, as
+                    // `Frame::Inline` binds them. An operator parameter's
+                    // argument is an opaque reference the body cannot
+                    // apply: it comes off to keep the stack, and binds
+                    // nothing, as before.
+                    let mut scope = HashMap::default();
+                    for (p, arity) in member_params.iter().rev() {
+                        let Some(v) = values.pop() else {
+                            return Err(LowerError::unsupported(
+                                "an instance member application",
+                                "internal: missing argument",
+                                root_span,
+                            ));
+                        };
+                        if *arity > 0 {
+                            continue;
+                        }
+                        scope.insert(p.clone(), Binding::Value(v));
                     }
                     // Every substituted name – `WITH` replacements and
                     // implicit same-named symbols alike – arrives as a value

@@ -397,7 +397,7 @@ nixie_tla::frames::<impl at nixie-tla/src/lower/frames.rs:7:1: 7:21>::try_expand
 nixie_tla::head_of = follow-up: no budget; tracked in #270
 nixie_tla::head_of_kera = follow-up: no budget; tracked in #270
 nixie_tla::intern = follow-up: no budget; tracked in #270
-nixie_tla::lower::<impl at nixie-tla/src/lower.rs:1895:1: 1895:21>::lower = follow-up: no budget; tracked in #270
+nixie_tla::lower::<impl at nixie-tla/src/lower.rs:1902:1: 1902:21>::lower = follow-up: no budget; tracked in #270
 nixie_tla::lower::nest_except = follow-up: no budget; tracked in #270
 nixie_tla::modules::<impl at nixie-tla/src/lower/modules.rs:7:1: 7:21>::collect_recursive = follow-up: no budget; tracked in #270
 nixie_tla::modules::<impl at nixie-tla/src/lower/modules.rs:7:1: 7:21>::index_module = follow-up: no budget; tracked in #270
@@ -410,6 +410,7 @@ nixie_tla::resolve_aliases = follow-up: no budget; tracked in #270
 nixie_tla::resolve_aliases::{closure#0} = follow-up: no budget; tracked in #270
 nixie_tla::skolemize_infinite_existentials_cached = follow-up: no budget; tracked in #270
 nixie_tla::skolemize_walk = follow-up: no budget; tracked in #270
+nixie_tla::temporal::<impl at nixie-tla/src/lower/temporal.rs:7:1: 7:21>::temporal_member = follow-up: no budget; tracked in #270
 nixie_tla::temporal::<impl at nixie-tla/src/lower/temporal.rs:7:1: 7:21>::temporal_quantifier = follow-up: no budget; tracked in #270
 nixie_tla::temporal::<impl at nixie-tla/src/lower/temporal.rs:7:1: 7:21>::temporal_walk = follow-up: no budget; tracked in #270
 nixie_tla::value::<impl at nixie-tla/src/value.rs:474:1: 474:12>::at = follow-up: no budget; tracked in #270
@@ -422,17 +423,17 @@ nixie_tla::value::<impl at nixie-tla/src/value.rs:474:1: 474:12>::len = follow-u
 nixie_tla::value_in_set = follow-up: no budget; tracked in #270
 nixie_tla::value_in_set::{closure#2} = follow-up: no budget; tracked in #270
 nixie_tla::value_literal = follow-up: no budget; tracked in #270
-nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step = capped: depth capped by MAX_DEPTH (actions.rs)
-nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#1} = capped: depth capped by MAX_DEPTH (actions.rs)
-nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#2} = capped: depth capped by MAX_DEPTH (actions.rs)
-nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#3} = capped: depth capped by MAX_DEPTH (actions.rs)
-nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#4} = capped: depth capped by MAX_DEPTH (actions.rs)
-nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#5} = capped: depth capped by MAX_DEPTH (actions.rs)
-nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#6} = capped: depth capped by MAX_DEPTH (actions.rs)
-nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::step::{closure#7} = capped: depth capped by MAX_DEPTH (actions.rs)
-nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::term = capped: depth capped by MAX_DEPTH (actions.rs)
-nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::update = capped: depth capped by MAX_DEPTH (actions.rs)
-nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:718:1: 718:22>::walk = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:727:1: 727:22>::step = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:727:1: 727:22>::step::{closure#1} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:727:1: 727:22>::step::{closure#2} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:727:1: 727:22>::step::{closure#3} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:727:1: 727:22>::step::{closure#4} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:727:1: 727:22>::step::{closure#5} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:727:1: 727:22>::step::{closure#6} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:727:1: 727:22>::step::{closure#7} = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:727:1: 727:22>::term = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:727:1: 727:22>::update = capped: depth capped by MAX_DEPTH (actions.rs)
+nixie_tla_check::actions::<impl at nixie-tla-check/src/explicit/actions.rs:727:1: 727:22>::walk = capped: depth capped by MAX_DEPTH (actions.rs)
 nixie_tla_check::alternatives = capped: depth capped by MAX_DEPTH (actions.rs)
 nixie_tla_check::arena::eq_values = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
 nixie_tla_check::arena::ite_values = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
@@ -515,16 +516,18 @@ nixie_tla_check::sets::<impl at nixie-tla-check/src/encode/sets.rs:7:1: 7:13>::e
 nixie_tla_check::sets::<impl at nixie-tla-check/src/encode/sets.rs:7:1: 7:13>::encode_set_construct::{closure#3} = follow-up: no budget; tracked in #270
 nixie_tla_check::sorts::sort_of = follow-up: no budget; tracked in #270
 nixie_tla_check::subset_of = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
-nixie_tla_check::successors::<impl at nixie-tla-check/src/explicit/successors.rs:105:1: 105:9>::bind_plain = capped: depth capped by MAX_NESTING (successors.rs)
-nixie_tla_check::successors::<impl at nixie-tla-check/src/explicit/successors.rs:105:1: 105:9>::try_assign = capped: depth capped by MAX_NESTING (successors.rs)
-nixie_tla_check::successors::<impl at nixie-tla-check/src/explicit/successors.rs:105:1: 105:9>::walk = capped: depth capped by MAX_NESTING (successors.rs)
-nixie_tla_check::successors::<impl at nixie-tla-check/src/explicit/successors.rs:105:1: 105:9>::walk_inner = capped: depth capped by MAX_NESTING (successors.rs)
+nixie_tla_check::successors::<impl at nixie-tla-check/src/explicit/successors.rs:113:1: 113:9>::bind_plain = capped: depth capped by MAX_NESTING (successors.rs)
+nixie_tla_check::successors::<impl at nixie-tla-check/src/explicit/successors.rs:113:1: 113:9>::try_assign = capped: depth capped by MAX_NESTING (successors.rs)
+nixie_tla_check::successors::<impl at nixie-tla-check/src/explicit/successors.rs:113:1: 113:9>::walk = capped: depth capped by MAX_NESTING (successors.rs)
+nixie_tla_check::successors::<impl at nixie-tla-check/src/explicit/successors.rs:113:1: 113:9>::walk_inner = capped: depth capped by MAX_NESTING (successors.rs)
 nixie_tla_check::temporal::<impl at nixie-tla-check/src/temporal.rs:339:1: 339:13>::build = follow-up: no budget; tracked in #270
 nixie_tla_check::value_to_itf = follow-up: no budget; tracked in #270
 nixie_tla_check::value_to_itf::{closure#0} = follow-up: no budget; tracked in #270
 nixie_tla_syntax::bare_name = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
-nixie_tla_syntax::behavior::<impl at nixie-tla-syntax/src/behavior.rs:769:1: 769:22>::fold = follow-up: no budget; tracked in #270
-nixie_tla_syntax::behavior::<impl at nixie-tla-syntax/src/behavior.rs:769:1: 769:22>::fold::{closure#2} = follow-up: no budget; tracked in #270
+nixie_tla_syntax::behavior::<impl at nixie-tla-syntax/src/behavior.rs:803:1: 803:22>::fold_at = follow-up: the chain of definitions a guard stands behind is capped by MAX_GUARD_DEFINITIONS, the syntax's own depth is the input's; tracked in #270
+nixie_tla_syntax::behavior::<impl at nixie-tla-syntax/src/behavior.rs:803:1: 803:22>::fold_at::{closure#0} = follow-up: the chain of definitions a guard stands behind is capped by MAX_GUARD_DEFINITIONS, the syntax's own depth is the input's; tracked in #270
+nixie_tla_syntax::behavior::<impl at nixie-tla-syntax/src/behavior.rs:803:1: 803:22>::fold_at::{closure#2} = follow-up: the chain of definitions a guard stands behind is capped by MAX_GUARD_DEFINITIONS, the syntax's own depth is the input's; tracked in #270
+nixie_tla_syntax::behavior::<impl at nixie-tla-syntax/src/behavior.rs:803:1: 803:22>::fold_at::{closure#4} = follow-up: the chain of definitions a guard stands behind is capped by MAX_GUARD_DEFINITIONS, the syntax's own depth is the input's; tracked in #270
 nixie_tla_syntax::brief = capped: depth is a parsed term's; the parser admits MAX_PARSE_DEPTH = 65536 levels (a 60 000-deep term answers at a 1 MiB stack)
 nixie_tla_syntax::config::<impl at nixie-tla-syntax/src/config.rs:620:1: 620:7>::value = follow-up: no budget; tracked in #270
 nixie_tla_syntax::copy_and_explode_last = follow-up: no budget; tracked in #270

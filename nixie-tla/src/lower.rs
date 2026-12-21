@@ -1527,6 +1527,13 @@ pub struct Lowerer<'a> {
     /// would read `T` as a state-level leaf and lower its body by the
     /// ordinary path, where `[]` has no kernel form.
     let_temporal: crate::eval::Set<String>,
+    /// The level report of each module of the specification, as the walk
+    /// reads a member reached through an instance (`I!Runs`,
+    /// [`Lowerer::temporal_member`]) in the module that defines it: the
+    /// walk's own report is the property's module's, which lists that
+    /// module's names only. A module missing here is checked on its own
+    /// ([`Lowerer::module_levels`]).
+    module_levels: HashMap<String, Rc<nixie_tla_syntax::LevelReport>>,
     /// Whether a subscripted action lowers to a **step term** – set only
     /// while the temporal walk lowers an action-level operand of `[]`/`<>`
     /// ([`Self::lower_action_leaf`]). Everywhere else `[A]_v` is refused:
@@ -1906,6 +1913,7 @@ impl<'a> Lowerer<'a> {
             funs: HashMap::default(),
             recursing: crate::eval::Set::default(),
             let_temporal: crate::eval::Set::default(),
+            module_levels: HashMap::default(),
             action_leaves: false,
             scopes: Vec::new(),
             scope_saves: Vec::new(),
@@ -1971,6 +1979,25 @@ impl<'a> Lowerer<'a> {
     #[must_use]
     pub fn with_recursive_calls(mut self) -> Self {
         self.recursive_calls = true;
+        self
+    }
+
+    /// Give the temporal walk ([`Self::lower_temporal`]) the level reports
+    /// of the specification's modules ([`nixie_tla_syntax::check_spec`]).
+    ///
+    /// A property's own report lists the names of the module it was
+    /// written in; a member it reaches through an instance (`Runs ==
+    /// I!Runs`, `HubSteps == K!ZombieKeepsItsMutex /\ …`) is temporal-level
+    /// where the module defining it says so, and that is read there. Without
+    /// the reports a module is checked on its own, which leaves a name it
+    /// extends unresolved and a member temporal only through that name
+    /// unseen.
+    #[must_use]
+    pub fn with_levels(mut self, reports: &[(String, nixie_tla_syntax::LevelReport)]) -> Self {
+        self.module_levels = reports
+            .iter()
+            .map(|(n, r)| (n.clone(), Rc::new(r.clone())))
+            .collect();
         self
     }
 
@@ -3114,6 +3141,14 @@ fn field_names_indexed_by(set: &KeraRef, body: &KeraRef, var: &Name) -> Option<V
     None
 }
 
+/// Whether `e` names `name`, as a bare name or the head of an application.
+///
+/// A **qualified** name does not count: `P!HoldReq(l)` in `HoldReq(l) ==
+/// Drives(l) /\ ExOnly(P!HoldReq(l))` is Provider's operator through an
+/// instance, not this definition's own call. Counted, it marked `HoldReq`
+/// recursive, and the explicit engine called it rather than inlined it: an
+/// action-level body read as a guard, which reads `flight'` before the
+/// action assigns it.
 fn mentions_name(e: &Expr, name: &str) -> bool {
     let mut stack = vec![e];
     let mut budget = 1_000_000usize;
@@ -3125,11 +3160,12 @@ fn mentions_name(e: &Expr, name: &str) -> bool {
             // the lowering budget and a far worse diagnostic.
             None => return true,
         }
+        let bare = |q: &nixie_tla_syntax::ast::QualName| {
+            !q.is_qualified() && q.base().is_some_and(|i| i.name == name)
+        };
         match &t.kind {
-            ExprKind::Name(q) if q.base().is_some_and(|i| i.name == name) => return true,
-            ExprKind::Apply { head, .. } if head.base().is_some_and(|i| i.name == name) => {
-                return true;
-            }
+            ExprKind::Name(q) if bare(q) => return true,
+            ExprKind::Apply { head, .. } if bare(head) => return true,
             _ => {}
         }
         stack.extend(surface_children(t));

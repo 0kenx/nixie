@@ -442,16 +442,9 @@ pub fn safety_form<'m>(
 
 /// [`safety_form`], with the configuration's constants: `constant(name)` is
 /// the boolean value the configuration gives the `CONSTANT` `name`, if it
-/// gives it one.
-///
-/// A conjunct guarded by a formula of those constants – `Fair =>
-/// WF_vars(A)`, `IF Fair THEN … ELSE …`, with `~`, `/\`, `\/`, `=>`, `<=>`,
-/// `TRUE` and `FALSE` around them – is settled before it is classified: the
-/// conjunct it stands for when the guard holds is classified in its place,
-/// and one whose guard fails is dropped (`FALSE => F` is `TRUE`). Each is
-/// recorded in [`SafetyForm::settled`]. A guard that does not fold, because
-/// it names a constant the configuration leaves open or anything else, is
-/// refused by name exactly as [`safety_form`] refuses it.
+/// gives it one. A `CONSTANT x <- Def` replacement is not seen here; a guard
+/// that names `x` is read as the module defines it, which is not what the
+/// checker will lower – [`safety_form_configured`] reads it as replaced.
 ///
 /// # Errors
 ///
@@ -462,6 +455,40 @@ pub fn safety_form_under<'m>(
     levels: &[(String, LevelReport)],
     name: &str,
     constant: &dyn Fn(&str) -> Option<bool>,
+) -> Result<SafetyForm<'m>, BehaviorFormError> {
+    safety_form_configured(spec, module, levels, name, constant, &|_| None)
+}
+
+/// [`safety_form_under`], with the configuration's replacements too:
+/// `replaced(name)` is the definition a `CONSTANT name <- Def` line of the
+/// configuration puts in `name`'s place, and the module it is written in.
+///
+/// A conjunct guarded by a formula of the configuration's constants – `Fair
+/// => WF_vars(A)`, `IF Fair THEN … ELSE …`, with `~`, `/\`, `\/`, `=>`,
+/// `<=>`, `TRUE` and `FALSE` around them, and a zero-argument definition
+/// standing for one (`Owed == Returns`, as `BuiltServices` writes its
+/// guarded fairness) – is settled before it is classified: the conjunct it
+/// stands for when the guard holds is classified in its place, and one
+/// whose guard fails is dropped (`FALSE => F` is `TRUE`). Each is recorded
+/// in [`SafetyForm::settled`]. A definition the guard names is read as the
+/// configuration has it: replaced first, as the lowering will have it
+/// (`RestartIsOwed <- Mut_NoRestart` makes `BuiltServices`' guard `FALSE`,
+/// and the fairness it guarded is none – read as the module's own `Returns`,
+/// it was assumed, and a property the mutant breaks was proved). A guard
+/// that does not fold, because it names a constant the configuration leaves
+/// open or anything else, is refused by name exactly as [`safety_form`]
+/// refuses it.
+///
+/// # Errors
+///
+/// As [`safety_form`].
+pub fn safety_form_configured<'m>(
+    spec: &'m LoadedSpec,
+    module: &'m Module,
+    levels: &[(String, LevelReport)],
+    name: &str,
+    constant: &dyn Fn(&str) -> Option<bool>,
+    replaced: &dyn Fn(&str) -> Option<(&'m Module, &'m Expr)>,
 ) -> Result<SafetyForm<'m>, BehaviorFormError> {
     let def = visible_definition(spec, module, name)
         .ok_or_else(|| BehaviorFormError::NoSuchDefinition(name.to_string()))?;
@@ -486,6 +513,7 @@ pub fn safety_form_under<'m>(
         spec,
         level_of: &level_of,
         constant,
+        replaced,
         descended: 0,
     };
     let mut parts = Parts::default();
@@ -554,12 +582,18 @@ struct Walk<'s, 'f> {
     level_of: &'f dyn Fn(&'s Module, &str) -> Option<Level>,
     /// The configuration's boolean constants ([`safety_form_under`]).
     constant: &'f dyn Fn(&str) -> Option<bool>,
+    /// The configuration's `<-` replacements ([`safety_form_configured`]).
+    replaced: &'f dyn Fn(&str) -> Option<(&'s Module, &'s Expr)>,
     descended: usize,
 }
 
 /// How many abbreviations one formula may pass through before the walk
 /// calls it a cycle and reports the name.
 const MAX_ABBREVIATIONS: usize = 32;
+
+/// How many definitions a guard may stand behind before the walk stops
+/// folding it (`Owed == Returns`, `Returns == Owed` is no formula).
+const MAX_GUARD_DEFINITIONS: usize = 32;
 
 impl<'s, 'f> Walk<'s, 'f> {
     /// Flatten `expr` – as written in `module` – into conjuncts, descending
@@ -798,37 +832,61 @@ impl<'s> Walk<'s, '_> {
     /// The value of a formula of the configuration's boolean constants and
     /// the literals, or `None` where it is anything else.
     fn fold(&self, module: &'s Module, e: &'s Expr) -> Option<bool> {
+        self.fold_at(module, e, 0)
+    }
+
+    /// [`Self::fold`], `depth` definitions in: a name that stands for such a
+    /// formula (`RestartIsOwed == Returns`) is its body, read where the
+    /// definition was written, up to [`MAX_GUARD_DEFINITIONS`] of them – a
+    /// cycle is no formula.
+    fn fold_at(&self, module: &'s Module, e: &'s Expr, depth: usize) -> Option<bool> {
         match &e.kind {
-            ExprKind::Paren(inner) => self.fold(module, inner),
+            ExprKind::Paren(inner) => self.fold_at(module, inner, depth),
             ExprKind::Name(q) if !q.is_qualified() => {
                 let id = q.base()?;
                 match id.name.as_str() {
                     "TRUE" => Some(true),
                     "FALSE" => Some(false),
-                    // A constant this module or one it extends declares, and
-                    // only that: a definition of the same name would be a
-                    // different thing (TLA+ forbids the clash, but a lookup
-                    // that guessed would be wrong where it is not caught).
-                    n if visible_definition(self.spec, module, n).is_none()
-                        && extends_closure(self.spec, module)
+                    n => {
+                        // A definition the configuration puts in the name's
+                        // place comes first, as the lowering will read it.
+                        if let Some((home, body)) = (self.replaced)(n) {
+                            return (depth < MAX_GUARD_DEFINITIONS)
+                                .then(|| self.fold_at(home, body, depth + 1))?;
+                        }
+                        // A constant this module or one it extends declares
+                        // comes next, as the lowering reads it (`CONSTANT`
+                        // before a definition of the same name, where TLA+
+                        // forbids the clash).
+                        if extends_closure(self.spec, module)
                             .iter()
                             .chain(core::iter::once(&module))
                             .any(|m| {
                                 m.constants()
                                     .iter()
                                     .any(|d| d.arity == 0 && d.name.name == n)
-                            }) =>
-                    {
-                        (self.constant)(n)
+                            })
+                        {
+                            return (self.constant)(n);
+                        }
+                        // A definition, and only a zero-argument one: what
+                        // it stands for, where it was written. An
+                        // undeclared, undefined name is a free one, not a
+                        // value the configuration could give.
+                        let d = visible_definition(self.spec, module, n)?;
+                        (d.params.is_empty() && depth < MAX_GUARD_DEFINITIONS)
+                            .then(|| self.fold_at(d.module, d.body, depth + 1))?
                     }
-                    _ => None,
                 }
             }
             ExprKind::Prefix { op, operand, .. } if op == "~" => {
-                self.fold(module, operand).map(|b| !b)
+                self.fold_at(module, operand, depth).map(|b| !b)
             }
             ExprKind::Infix { op, lhs, rhs, .. } => {
-                let (a, b) = (self.fold(module, lhs)?, self.fold(module, rhs)?);
+                let (a, b) = (
+                    self.fold_at(module, lhs, depth)?,
+                    self.fold_at(module, rhs, depth)?,
+                );
                 match op.as_str() {
                     "/\\" => Some(a && b),
                     "\\/" => Some(a || b),
@@ -839,7 +897,7 @@ impl<'s> Walk<'s, '_> {
                 }
             }
             ExprKind::Junction { kind, items } => {
-                let mut vals = items.iter().map(|i| self.fold(module, i));
+                let mut vals = items.iter().map(|i| self.fold_at(module, i, depth));
                 match kind {
                     Junct::And => vals.try_fold(true, |acc, v| Some(acc && v?)),
                     Junct::Or => vals.try_fold(false, |acc, v| Some(acc || v?)),
