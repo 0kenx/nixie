@@ -53,14 +53,14 @@
 //! `--reduce`) runs on one thread, as its replay reads the whole graph.
 
 use super::successors::{Gen, Mode};
-use super::{Explored, Options, Proved, Spec, Stats, Table, Verdict, holds, stuttered};
+use super::{Explored, Options, Proved, Spec, Stats, Table, Verdict, holds};
 use crate::bmc::prove::Facts;
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
 use nixie_tla::memo::Ident;
 use nixie_tla::{Evaluator, KeraRef, Name, Value};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 /// The fewest states a layer must hold for the search to wake its other
@@ -213,7 +213,6 @@ struct Handback {
     facts: Vec<(u32, StateFacts)>,
     fair_errors: Vec<FairError>,
     events: Vec<Event>,
-    failed: Vec<bool>,
     /// Per property's step conjunct: its verdicts on the layer's steps, by
     /// the two states' values of what it reads. The layer's own: the states
     /// of one share their values, and a table of every step would be the
@@ -233,7 +232,7 @@ fn project(row: &[u32], pos: &[usize]) -> Box<[u32]> {
 }
 
 impl Handback {
-    fn new(vars: usize, invariants: usize, properties: usize, steps: usize) -> Self {
+    fn new(vars: usize, invariants: usize, steps: usize) -> Self {
         Self {
             step_memo: (0..steps).map(|_| nixie_tla::Map::default()).collect(),
             local: (0..vars).map(|_| LocalTable::default()).collect(),
@@ -247,7 +246,6 @@ impl Handback {
             facts: Vec::new(),
             fair_errors: Vec::new(),
             events: Vec::new(),
-            failed: vec![false; properties],
         }
     }
 }
@@ -282,8 +280,6 @@ struct Layer<'a> {
     check_deadlock: bool,
     /// Whether the edges are kept, for the graph.
     want_out: bool,
-    /// Whether a fairness clause restricts the behaviours.
-    fair: bool,
     /// Whether each thread reads the fairness facts of the states it
     /// expands, for the graph: the graph is wanted, under fairness, of a
     /// handful of instances.
@@ -293,8 +289,6 @@ struct Layer<'a> {
     shared: bool,
     /// The states the threads offered in the layer ([`Offers`]).
     offers: Mutex<Offers>,
-    /// Per property: its safety conjuncts failed, so the graph decides it.
-    failed: Vec<AtomicBool>,
     /// Per state invariant: the solver proved it 1-inductive once the
     /// search showed itself long ([`super::check_inductively`]); from this
     /// layer on it is not checked.
@@ -567,7 +561,6 @@ impl<'s> Thread<'s> {
                     step_memo,
                     cands,
                     events,
-                    failed,
                     ..
                 } = hb;
                 // A state another thread offered has no row here: its own
@@ -579,19 +572,11 @@ impl<'s> Thread<'s> {
                     Target::Pending { .. } => None,
                 };
                 for (kk, sp) in spec.split.iter().enumerate() {
-                    if failed[kk] || layer.failed[kk].load(Ordering::Relaxed) {
-                        continue;
-                    }
                     for (jj, p) in sp.steps.iter().enumerate() {
                         let slot = spec.property_step_slots[kk] + jj;
                         match self.step_holds(p, slot, &mut env, a, s_row, t_row, step_memo) {
                             Ok(true) => {}
                             Ok(false) => {
-                                if layer.fair {
-                                    failed[kk] = true;
-                                    layer.failed[kk].store(true, Ordering::Relaxed);
-                                    break;
-                                }
                                 events.push(Event::StepProperty {
                                     f,
                                     k,
@@ -990,6 +975,20 @@ impl<'s> Thread<'s> {
             .all(|&x| x & LOCAL == 0)
             .then(|| read.ex.index.get(&*row).map(|&t| Target::Known(t)))
             .flatten();
+        // `NIXIE_TLA_DEBUG_ROWS=1`: a state taken for one the search, or
+        // the layer, already holds is one by its values, not only by its
+        // row: a row is spelled in value indices, and an index a value's
+        // identity found must be the value's own.
+        let debug_rows = std::env::var_os("NIXIE_TLA_DEBUG_ROWS").is_some();
+        if let Some(Target::Known(t)) = known
+            && debug_rows
+            && !same_values(&self.spec.vars, &read.ex.env(&self.spec.vars, t), a)
+        {
+            eprintln!(
+                "NIXIE_TLA_DEBUG_ROWS: state {t} is taken as known where the successor's \
+                 values differ from its"
+            );
+        }
         let target = match known {
             Some(t) => t,
             None => match hb.offered.get(&row[..]) {
@@ -1014,6 +1013,30 @@ impl<'s> Thread<'s> {
                         .copied();
                     match offered {
                         Some((w, c)) => {
+                            if debug_rows {
+                                let other = read
+                                    .layer
+                                    .offers
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .by_ref
+                                    .get(&(w, c))
+                                    .cloned();
+                                if other.is_some_and(|o| {
+                                    !self
+                                        .spec
+                                        .vars
+                                        .iter()
+                                        .zip(o.iter())
+                                        .all(|(v, x)| a.get(v) == Some(x))
+                                }) {
+                                    eprintln!(
+                                        "NIXIE_TLA_DEBUG_ROWS: an offer of the layer is taken \
+                                         for this successor's where the two differ in their \
+                                         values"
+                                    );
+                                }
+                            }
                             hb.again.push((f, k, w, c));
                             Target::Pending { w, c }
                         }
@@ -1031,6 +1054,11 @@ impl<'s> Thread<'s> {
     fn row(&mut self, ex: &Explored, hb: &mut Handback, a: &State) -> Result<Vec<u32>, String> {
         row_of(&self.spec.vars, &ex.tables, &mut hb.local, a)
     }
+}
+
+/// Whether two states hold the same value for every state variable.
+fn same_values(vars: &[Name], a: &State, b: &State) -> bool {
+    vars.iter().all(|v| a.get(v) == b.get(v))
 }
 
 /// The state a row spells: each variable's value from the search's tables
@@ -1074,6 +1102,16 @@ fn row_of(
         let id = if let Some(id) = ident
             && let Some(&i) = table.by_ident.get(&id)
         {
+            // `NIXIE_TLA_DEBUG_ROWS=1`: an index found by identity is the
+            // value's own (`Thread::admit`).
+            if std::env::var_os("NIXIE_TLA_DEBUG_ROWS").is_some()
+                && table.values.get(i as usize).is_none_or(|v| v.as_ref() != x)
+            {
+                eprintln!(
+                    "NIXIE_TLA_DEBUG_ROWS: a value's identity found index {i} of a table whose \
+                     value is another"
+                );
+            }
             i
         } else if let Some(&i) = table.index.get(x) {
             i
@@ -1188,9 +1226,6 @@ impl<'s> Thread<'s> {
             }
         }
         for (kk, ((name, _), sp)) in spec.properties.iter().zip(&spec.split).enumerate() {
-            if hb.failed[kk] || read.layer.failed[kk].load(Ordering::Relaxed) {
-                continue;
-            }
             for p in &sp.states {
                 if !holds(
                     &mut self.ev,
@@ -1200,11 +1235,6 @@ impl<'s> Thread<'s> {
                     &spec.var_set,
                     &format!("`{name}`"),
                 )? {
-                    if read.layer.fair {
-                        hb.failed[kk] = true;
-                        read.layer.failed[kk].store(true, Ordering::Relaxed);
-                        break;
-                    }
                     hb.events.push(Event::Stutter {
                         f,
                         k,
@@ -1240,7 +1270,6 @@ fn merge(
     stats: &mut Stats,
     ex: &mut Explored,
     memo: &mut Memo,
-    failed: &mut [bool],
     facts: &mut Vec<StateFacts>,
     fair_errors: &mut Vec<FairError>,
     layer: &Layer<'_>,
@@ -1412,12 +1441,19 @@ fn merge(
                 if s == u32::MAX {
                     continue;
                 }
+                // A target named twice is one edge of the record, as it is
+                // one of the graph (`graph_facts`).
+                let mut seen = nixie_tla::Set::default();
                 out[s as usize] = edges
                     .iter()
-                    .map(|t| match *t {
-                        Target::Known(t) => t,
-                        Target::Pending { w, c } => hands[w as usize].final_id[c as usize],
+                    .filter_map(|t| match *t {
+                        Target::Known(t) => Some(t),
+                        Target::Pending { w, c } => {
+                            let id = hands[w as usize].final_id[c as usize];
+                            (id != u32::MAX).then_some(id)
+                        }
                     })
+                    .filter(|t| seen.insert(*t))
                     .collect();
             }
         }
@@ -1449,9 +1485,6 @@ fn merge(
     for hb in &mut hands {
         fair_errors.append(&mut hb.fair_errors);
     }
-    for (k, seen) in failed.iter_mut().enumerate() {
-        *seen |= hands.iter().any(|hb| hb.failed[k]);
-    }
     // ======== the event ========
     if let Some((w, key, _)) = &stop {
         stats.states = ex.rows.len();
@@ -1472,7 +1505,7 @@ fn merge(
             Event::Stutter { property, .. } => {
                 let (name, prop) = &spec.properties[*property];
                 let states = ex.path(vars, event_state.unwrap_or(s));
-                stuttered(spec, name, prop, states, &mut main.succ)?
+                super::implied(spec, name, prop, states, false)?
             }
             Event::StepProperty {
                 property, target, ..
@@ -1484,7 +1517,7 @@ fn merge(
                 };
                 let mut states = ex.path(vars, s);
                 states.push(ex.env(vars, t));
-                stuttered(spec, name, prop, states, &mut main.succ)?
+                super::implied(spec, name, prop, states, true)?
             }
             Event::ActionInvariant { name, a, .. } => {
                 let mut states = ex.path(vars, s);
@@ -1636,7 +1669,6 @@ fn pool_thread<'a>(
             let mut hb = Handback::new(
                 thread.spec.vars.len(),
                 thread.spec.invariants.len(),
-                thread.spec.properties.len(),
                 thread.spec.step_reads.len(),
             );
             {
@@ -1662,7 +1694,6 @@ fn layer_of<'a>(
     stats: &mut Stats,
     ex: &RwLock<Explored>,
     memo: &RwLock<Memo>,
-    failed: &mut [bool],
     facts: &mut Vec<StateFacts>,
     fair_errors: &mut Vec<FairError>,
     layer: Arc<Layer<'a>>,
@@ -1672,7 +1703,6 @@ fn layer_of<'a>(
         Handback::new(
             main.spec.vars.len(),
             main.spec.invariants.len(),
-            main.spec.properties.len(),
             main.spec.step_reads.len(),
         )
     };
@@ -1733,7 +1763,6 @@ fn layer_of<'a>(
         stats,
         &mut ex,
         &mut memo,
-        failed,
         facts,
         fair_errors,
         &layer,
@@ -1743,10 +1772,10 @@ fn layer_of<'a>(
 
 /// How the search ended.
 pub(super) enum End {
-    /// Every state was found: the search's record, per property whether its
-    /// safety conjuncts failed, and the graph's fairness facts where the
-    /// threads read them (`None`: the pass over the graph reads them).
-    Done((Explored, Vec<bool>, Option<Vec<Facts>>)),
+    /// Every state was found: the search's record, and the graph's fairness
+    /// facts where the threads read them (`None`: the pass over the graph
+    /// reads them).
+    Done((Explored, Option<Vec<Facts>>)),
     /// A violation.
     Verdict(Verdict),
 }
@@ -1782,7 +1811,6 @@ pub(super) fn run(
             .map(|_| nixie_tla::Map::default())
             .collect::<Memo>(),
     );
-    let mut failed = vec![false; spec.properties.len()];
     let mut facts: Vec<StateFacts> = Vec::new();
     let mut fair_errors: Vec<FairError> = Vec::new();
     let mut main = Thread::new(spec, 0);
@@ -1822,7 +1850,6 @@ pub(super) fn run(
             stats,
             &ex,
             &memo,
-            &mut failed,
             &mut facts,
             &mut fair_errors,
             inits,
@@ -1856,25 +1883,35 @@ pub(super) fn run(
     } else if spec.fairness.len() > MAX_INSTANCES {
         None
     } else {
-        Some(graph_facts(spec, &ex, &facts))
+        Some(graph_facts(&spec.fairness, &ex, &facts))
     };
-    Ok(End::Done((ex, failed, facts)))
+    Ok(End::Done((ex, facts)))
 }
 
 /// The graph's fairness facts from what the threads read, each edge by the
 /// id `to_graph` gives it: a state's successors in the order recorded, then
 /// its stuttering step, where no successor is the state itself.
-fn graph_facts(spec: &Spec, ex: &Explored, facts: &[StateFacts]) -> Vec<Facts> {
+fn graph_facts(instances: &[Instance], ex: &Explored, facts: &[StateFacts]) -> Vec<Facts> {
     let n = ex.rows.len();
     let out = ex.out.as_deref().unwrap_or(&[]);
-    let instances = spec.fairness.len();
-    let edges: usize = out
+    let n_instances = instances.len();
+    // The graph's edges, as `to_graph` makes them of the record: a target a
+    // state's successors name twice is one edge (`Graph::edge`), and the
+    // state's stuttering step one more where no successor is the state.
+    // A successor is named twice when two threads offer one state – the
+    // lookup in `Thread::admit` and the insert in `Thread::fresh` are not
+    // one step, the constraints' check sits between them – and the merge
+    // maps both offers to one id. Indexed by the entries as they stand,
+    // every `taken` fact past the first of those was read one edge off, and
+    // the graph search took lassos for fair that were not: mitos's
+    // `CallerKeys`, `Unknown` at twenty threads where one thread proves it.
+    let distinct: Vec<Vec<usize>> = out.iter().map(|ts| first_occurrences(ts)).collect();
+    let edges: usize = distinct
         .iter()
         .enumerate()
-        .map(|(s, ts)| ts.len() + usize::from(!ts.contains(&(s as u32))))
+        .map(|(s, ds)| ds.len() + usize::from(!out[s].contains(&(s as u32))))
         .sum();
-    let mut per: Vec<Facts> = spec
-        .fairness
+    let mut per: Vec<Facts> = instances
         .iter()
         .map(|i| Facts {
             kind: i.kind,
@@ -1884,24 +1921,36 @@ fn graph_facts(spec: &Spec, ex: &Explored, facts: &[StateFacts]) -> Vec<Facts> {
         })
         .collect();
     let mut base = 0usize;
-    for (s, ts) in out.iter().enumerate() {
+    for ((s, ts), ds) in out.iter().enumerate().zip(&distinct) {
         let f = &facts[s];
         for (i, p) in per.iter_mut().enumerate() {
             p.assumed[s] = f.assumed >> i & 1 == 1;
             p.enabled[s] = f.enabled >> i & 1 == 1;
         }
         let itself = ts.contains(&(s as u32));
-        for (j, _t) in ts.iter().enumerate() {
+        for (jj, &at) in ds.iter().enumerate() {
+            // The thread read the fact at the successor's own place among
+            // the state's edges, the repeat included.
             for (i, p) in per.iter_mut().enumerate() {
                 if p.enabled[s] {
-                    p.taken[base + j] = f.taken[j * instances + i];
+                    p.taken[base + jj] = f.taken[at * n_instances + i];
                 }
             }
         }
         // The stuttering step's edge, where no successor is the state.
-        base += ts.len() + usize::from(!itself);
+        base += ds.len() + usize::from(!itself);
     }
     per
+}
+
+/// Where each distinct target of `ts` first stands, in order.
+fn first_occurrences(ts: &[u32]) -> Vec<usize> {
+    let mut seen = nixie_tla::Set::default();
+    ts.iter()
+        .enumerate()
+        .filter(|(_, t)| seen.insert(**t))
+        .map(|(j, _)| j)
+        .collect()
 }
 
 /// The layers, from the initial states on, until a layer ends the search
@@ -1913,7 +1962,6 @@ fn layers<'a>(
     stats: &mut Stats,
     ex: &RwLock<Explored>,
     memo: &RwLock<Memo>,
-    failed: &mut [bool],
     facts: &mut Vec<StateFacts>,
     fair_errors: &mut Vec<FairError>,
     inits: &'a [State],
@@ -1960,32 +2008,14 @@ fn layers<'a>(
             depth: stats.depth,
             check_deadlock: opts.check_deadlock,
             want_out: want_graph,
-            fair: !main.spec.fairness.is_empty(),
             facts: want_graph
                 && !main.spec.fairness.is_empty()
                 && main.spec.fairness.len() <= MAX_INSTANCES,
             skipped: skipped.clone(),
-            failed: main
-                .spec
-                .properties
-                .iter()
-                .map(|_| AtomicBool::new(false))
-                .collect(),
             shared: opts.workers > 1,
             offers: Mutex::new(Offers::default()),
         });
-        match layer_of(
-            main,
-            opts,
-            stats,
-            ex,
-            memo,
-            failed,
-            facts,
-            fair_errors,
-            layer,
-            pool,
-        )? {
+        match layer_of(main, opts, stats, ex, memo, facts, fair_errors, layer, pool)? {
             Merged::Layer(deeper) => {
                 *frontier = Arc::from(deeper);
                 if frontier.is_empty() {
@@ -1995,5 +2025,60 @@ fn layers<'a>(
             }
             Merged::Stop(v) => return Ok(Merged::Stop(v)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Explored, Facts, Instance, StateFacts, graph_facts};
+    use crate::fairness::Kind;
+    use nixie_tla::kera::Kera;
+
+    /// A successor a state's record names twice – two threads offered one
+    /// state, and the merge mapped both offers to one id – is one edge of the
+    /// graph, and the facts of the edges after it stay where they belong.
+    /// Indexed by the entries as they stood, every `taken` past the repeat
+    /// was read one edge off, and the graph search took lassos for fair that
+    /// were not: mitos's `CallerKeys`, `Unknown` at twenty threads where one
+    /// thread proves it.
+    #[test]
+    fn a_successor_named_twice_is_one_edge_of_the_facts() {
+        let inst = Instance {
+            kind: Kind::Weak,
+            rendered: String::new(),
+            bindings: Vec::new(),
+            guards: Vec::new(),
+            action: Kera::Bool(true).rc(),
+            subscript: Kera::Bool(true).rc(),
+            step: Kera::Bool(true).rc(),
+        };
+        // State 0 names 1 twice; state 2 names itself, so no stuttering
+        // edge is added beside it.
+        let ex = Explored {
+            tables: Vec::new(),
+            rows: vec![std::sync::Arc::from(Vec::<u32>::new()); 3],
+            index: nixie_tla::Map::default(),
+            parent: Vec::new(),
+            whole: Vec::new(),
+            initial: vec![0],
+            out: Some(vec![vec![1, 2, 1], vec![0], vec![2]]),
+        };
+        let facts = vec![
+            StateFacts {
+                assumed: 1,
+                enabled: 1,
+                taken: vec![false, true, false],
+            },
+            StateFacts {
+                assumed: 1,
+                enabled: 1,
+                taken: vec![true],
+            },
+            StateFacts::default(),
+        ];
+        let per: Vec<Facts> = graph_facts(&[inst], &ex, &facts);
+        // 0 -> 1, 0 -> 2, 0 -> 0; 1 -> 0, 1 -> 1; 2 -> 2.
+        assert_eq!(per.len(), 1);
+        assert_eq!(per[0].taken, vec![false, true, false, true, false, false]);
     }
 }

@@ -71,8 +71,14 @@ rather than slipping through a catch-all.
    scope (`Lowerer::lower_extended`), an instance with no substitution,
    and there a recursive operator is called as at the root, its body
    lowered once under the scope of the module that defines it. Under an
-   instance's substitution (`WITH`) it is inlined, as the body would have
-   to mean something else.
+   instance's substitution (`WITH`) it is called too: the body is lowered
+   once under the instance contexts the call was made in, as the call found
+   them (`Lowerer::recursive_definitions`), under a key of its own per
+   context (`Lowerer::rec_key`) – the call inside the body, met through the
+   same contexts, is that definition's own. Inlined there, the operator
+   expanded into itself until the inlining limit refused it: mitos's `Rows`
+   instances `Capabilities`, whose `RECURSIVE Under` its `Revoke` reads, and
+   its `Next` could not be lowered at all.
 5. A temporal property's structure (`Temporal`) is read as TLC reads it:
    `F ~> G` is `[](F => <>G)`, and a bounded quantifier around a temporal
    formula, over a set the constants decide, is the conjunction
@@ -91,7 +97,21 @@ rather than slipping through a catch-all.
    disjunction with a formula of the constants – `~On \/ (WF … /\ SF …)`,
    `Flaky \/ WF_v(A)` – is the same clause (`c \/ F` is `~c => F`), its
    condition decided per instance; a left side with a fairness operator in
-   it, or one that reads the state, is refused by name.
+   it, or one that reads the state, is refused by name. Fairness reached
+   through a named instance of no parameters – `K!Fairness`, where `K ==
+   INSTANCE Kernel WITH th <- k_th, …` and `Kernel`'s `Fairness` is
+   nothing but `WF`/`SF` – is a fairness conjunct of the formula, reported
+   as the node `K!Fairness` itself: the checker that assumes it lowers each
+   of its nodes through the instance, under the substitution
+   (`nixie_tla_check::fairness`). A temporal member that is anything else is
+   declined as a role through an instance is. A property may assume
+   fairness in its antecedent – mitos's `RemoteSends` claims
+   `(~Cut /\ ~Mortal /\ Delivers) => …` of a transport that delivers in
+   the end – and that fairness is assumed of the property's own search on
+   the graph, beside the specification's: a behaviour that violates the
+   property is one that satisfies the antecedent and not the claim, and
+   satisfying the antecedent is satisfying its fairness conditions
+   (`explicit::property_parts`).
 7. A configuration's `CONSTANT name <- with` replaces a definition
    wherever it is read, as TLC's does: at the root, and in the table of
    the module that defines the name as the root resolves it, so that the
@@ -332,11 +352,16 @@ rather than slipping through a catch-all.
     `ACTION_CONSTRAINT` bound the model. A guard that reads a successor
     variable before the action assigns it is refused by name, as TLC
     refuses it. A temporal property's safety conjuncts – `[]P`, `[][A]_v`
-    – are read on every state and step as the search goes: one that never
-    fails is proved; one that fails, with no fairness in force, is reported
-    as the path to the failure followed by stuttering; one that fails under
-    fairness is decided with the rest of its property, since the failing
-    step may lie on no fair behaviour. The rest is decided on the full
+    – are implied invariants and implied actions, as TLC reads them
+    (`SpecProcessor.processConfigProps`), and are checked on every state
+    and step as the search goes, whatever fairness the specification
+    states, a failure reported as the path to it (`Verdict::Safety`) as
+    TLC's `doNextCheckImplied` reports it. Decided with the rest of the
+    property under fairness – exact, as the failing step may lie on no fair
+    behaviour – they were never decided on a graph without end: a mutant of
+    mitos's `Boxes` was `Unknown` after fifty million states where TLC
+    reports the violation at depth 4. One that never fails is proved. The
+    rest is decided on the full
     state graph by the search of (11), its fairness facts exact – a step
     enabled in a state by enumerating its successors from the state, taken
     on an edge when the edge's target is one of them, and on an edge past
@@ -370,7 +395,11 @@ rather than slipping through a catch-all.
     has it, whatever set it ranges over); a conjunction, a `P => Q`, an
     `IF` or an application whose argument reads the state is one action,
     under the name in force or the definition's; a disjunct written bare is
-    `Next`. An `\E` whose bound reads a binder is split or whole as TLC can
+    `Next`. A role read in a module that extends the model – every
+    `<Model>Checks.tla` – is entered and split the same way, SANY wrapping
+    none of an `EXTENDS`' definitions in a substitution node; it was one
+    action, `Next`, every step of it. An `\E` whose bound reads a binder is
+    split or whole as TLC can
     enumerate the bound with no state under that binding. The lowerer
     leaves the marks the engine reads (`nixie-tla/src/lower/actions.rs`),
     and they follow their nodes through the folding passes by identity. A

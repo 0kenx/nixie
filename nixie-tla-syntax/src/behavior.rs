@@ -753,34 +753,98 @@ impl<'s, 'f> Walk<'s, 'f> {
             // not grounds for refusal: the name is taken as an initial
             // predicate, and the role's own lowering refuses a temporal
             // formula by name.
+            //
+            // One bound the report cannot lift: a definition whose body is a
+            // member reached through a named instance (`Fairness ==
+            // K!Fairness`) reads as constant-level there, since the report of
+            // the instantiating module cannot resolve `K!Fairness`. Such a
+            // body is classified in the name's place, and the member's own
+            // level, read where it is defined, decides.
             ExprKind::Name(q) if !q.is_qualified() => {
                 let Some(id) = q.base() else {
                     return Err(BehaviorFormError::Unsupported(other()));
                 };
-                match (self.level_of)(module, &id.name) {
-                    Some(Level::Temporal) | Some(Level::Action) => {
-                        match visible_definition(self.spec, module, &id.name) {
-                            Some(d) if self.descended < MAX_ABBREVIATIONS => {
-                                self.descended += 1;
-                                stack.push((d.module, d.body));
-                                Ok(())
+                // A definition the configuration replaces (`Fairness <-
+                // Mut_Fairness`: a mutant that drops a conjunct) is read as
+                // the lowering will read it, as TLC reads a definition
+                // override: the replacement's body, in the module that
+                // writes it.
+                let replaced = (self.replaced)(&id.name).map(|(module, body)| VisibleDef {
+                    module,
+                    params: &[],
+                    body,
+                });
+                let definition = replaced
+                    .or_else(|| visible_definition(self.spec, module, &id.name))
+                    .filter(|d| d.params.is_empty());
+                let through_member =
+                    definition
+                        .as_ref()
+                        .is_some_and(|d| match &unwrap_parens(d.body).kind {
+                            ExprKind::Name(q) if q.is_qualified() => {
+                                matches!(
+                                    named_instance_member(self.spec, d.module, q),
+                                    Some((target, _, member))
+                                        if (self.level_of)(target, member) == Some(Level::Temporal)
+                                )
                             }
-                            _ => Err(BehaviorFormError::Unsupported(other())),
-                        }
-                    }
-                    Some(Level::Constant) | Some(Level::State) | None => {
-                        parts.init.push(RoleSource::Name {
-                            name: id.name.clone(),
-                            home: module,
+                            _ => false,
                         });
-                        Ok(())
-                    }
+                let descend = match (self.level_of)(module, &id.name) {
+                    Some(Level::Temporal) | Some(Level::Action) => true,
+                    _ => through_member,
+                };
+                if descend {
+                    return match definition {
+                        Some(d) if self.descended < MAX_ABBREVIATIONS => {
+                            self.descended += 1;
+                            stack.push((d.module, d.body));
+                            Ok(())
+                        }
+                        _ => Err(BehaviorFormError::Unsupported(other())),
+                    };
                 }
+                parts.init.push(RoleSource::Name {
+                    name: id.name.clone(),
+                    home: module,
+                });
+                Ok(())
             }
             // A member of a **named** instance (`I!Spec`, `IM(y)!Spec`): the
             // roles behind it would have to resolve through the instance's
             // substitution, a path this lookup does not take. Declined by
             // name rather than half-resolved.
+            //
+            // Fairness is the exception. `K!Fairness`, a temporal-level
+            // member of an instance of no parameters whose body is nothing
+            // but fairness, is a fairness conjunct of the formula as it
+            // stands: reported as the node `K!Fairness` itself, and assumed
+            // by a checker that lowers it **through** the instance, under
+            // the substitution (`nixie_tla_check::fairness`). A temporal
+            // member that is anything else is refused as any clause is.
+            ExprKind::Name(q) if q.is_qualified() => {
+                match named_instance_member(self.spec, module, q) {
+                    Some((target, d, member))
+                        if (self.level_of)(target, member) == Some(Level::Temporal) =>
+                    {
+                        match fairness_only(self.spec, target, self.level_of, d.body) {
+                            Some(weak) => {
+                                parts.fairness.push(FairnessClause {
+                                    weak,
+                                    quantified: quantified(d.body),
+                                    rendered: brief(e),
+                                    span: e.span,
+                                    expr: e,
+                                    home: module,
+                                });
+                                Ok(())
+                            }
+                            None => Err(BehaviorFormError::Unsupported(other())),
+                        }
+                    }
+                    _ => Err(BehaviorFormError::Unsupported(other())),
+                }
+            }
             ExprKind::Name(_) | ExprKind::Qualified { .. } => {
                 Err(BehaviorFormError::Unsupported(other()))
             }
@@ -1033,7 +1097,7 @@ fn constant_formula<'s>(
 /// as soon as one conjunct is anything else. A disjunction's left side is
 /// a condition only where it is a formula of the constants: one with a
 /// fairness operator in it is a disjunction of fairness conditions.
-fn fairness_only<'s>(
+pub fn fairness_only<'s>(
     spec: &LoadedSpec,
     module: &'s Module,
     level_of: &dyn Fn(&'s Module, &str) -> Option<Level>,
@@ -1093,6 +1157,74 @@ fn fairness_only<'s>(
         }
     }
     (seen > 0).then_some(all_weak)
+}
+
+/// `I!X` through a named instance `I` of no parameters that `module`
+/// declares, where the instantiated module is loaded and defines `X` as a
+/// zero-argument operator: that module, the definition, and `X`'s name –
+/// read where it is defined, for its level and for what its body holds.
+/// `None` for anything else: a path of another length, an instance that
+/// takes parameters or was never resolved, a member that is no nullary
+/// definition.
+fn named_instance_member<'m, 'q>(
+    spec: &'m LoadedSpec,
+    module: &'m Module,
+    q: &'q crate::ast::QualName,
+) -> Option<(&'m Module, VisibleDef<'m>, &'q str)> {
+    let [inst, member] = q.path.as_slice() else {
+        return None;
+    };
+    module.units.iter().find_map(|u| match &u.kind {
+        UnitKind::ModuleDef {
+            name,
+            params,
+            instance,
+            ..
+        } if name.name == inst.name && params.is_empty() => {
+            let (_, target) = spec
+                .modules
+                .iter()
+                .find(|(n, _)| *n == instance.module.name)?;
+            target
+                .units
+                .iter()
+                .find_map(|u| match &u.kind {
+                    UnitKind::OpDef {
+                        name: n,
+                        params,
+                        body,
+                        ..
+                    } if n.name == member.name && params.is_empty() => Some(VisibleDef {
+                        module: target,
+                        params,
+                        body,
+                    }),
+                    _ => None,
+                })
+                .map(|d| (target, d, member.name.as_str()))
+        }
+        _ => None,
+    })
+}
+
+/// Whether a formula has a bounded `\A` in it, for a clause's `quantified`.
+fn quantified(e: &Expr) -> bool {
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Quant {
+            kind: QuantKind::Forall,
+            ..
+        }
+        | ExprKind::UnboundedQuant {
+            kind: QuantKind::Forall,
+            ..
+        } = &cur.kind
+        {
+            return true;
+        }
+        stack.extend(cur.subexprs());
+    }
+    false
 }
 
 /// The single unqualified identifier an expression is, if it is one.

@@ -80,9 +80,6 @@ pub(crate) struct Gen {
     /// A quantifier's conjunction with its first conjuncts decided, per
     /// node and count: what its members are walked with.
     rest: HashMap<(*const Kera, usize), KeraRef>,
-    /// Per nested quantifier, for the member being walked: how many of the
-    /// conjunction's leading conjuncts the quantifier around it decided.
-    decided_above: HashMap<*const Kera, usize>,
     /// The variable the last evaluation found unassigned, by name: the one
     /// a guard's refusal names, rather than the first the action leaves.
     unassigned: Option<String>,
@@ -101,6 +98,17 @@ struct Pending {
     action: Option<Name>,
     /// Whether it is below the root of one action.
     inside: bool,
+    /// For a quantifier pushed as a member's body: how many of its
+    /// conjunction's leading conjuncts the quantifier around it decided
+    /// ([`Gen::hoist`]). `None` for every other conjunct.
+    ///
+    /// It travels with the piece, not in a table by the node: a walk that
+    /// ends before the quantifier is reached – a guard that decides the
+    /// enclosing `\E` without its body, an `emit` that stops, a refusal –
+    /// leaves nothing behind for the next state's walk to read. A table
+    /// did: the next state expanded on the thread skipped those conjuncts
+    /// of a quantifier they were not decided for, and lost successors.
+    above: Option<usize>,
 }
 
 type Todo = Vec<Pending>;
@@ -124,7 +132,6 @@ impl Gen {
             action: None,
             mentions: HashMap::default(),
             rest: HashMap::default(),
-            decided_above: HashMap::default(),
             unassigned: None,
         }
     }
@@ -247,6 +254,7 @@ impl Gen {
             t: Rc::clone(action),
             action: None,
             inside: false,
+            above: None,
         }];
         self.nesting = 0;
         self.trail.clear();
@@ -322,7 +330,9 @@ impl Gen {
             // The action in force at this conjunct, and whether it is below
             // the root of one action: the role of the term under TLC's split
             // of `Next` says, unless the conjunct is already inside one.
-            let Pending { t, action, inside } = p;
+            let Pending {
+                t, action, inside, ..
+            } = p;
             // What this conjunct reads unassigned, if it does: forgotten
             // at the next conjunct.
             self.unassigned = None;
@@ -350,6 +360,7 @@ impl Gen {
                         t: Rc::clone(x),
                         action: self.action.clone(),
                         inside,
+                        above: None,
                     }));
                 }
                 Kera::Bool(true) => {}
@@ -379,6 +390,7 @@ impl Gen {
                             t: Rc::clone(x),
                             action: self.action.clone(),
                             inside,
+                            above: None,
                         });
                         let saved = self.snapshot(mode, env, next);
                         let go_on = self.walk(mode, branch, env, next, emit);
@@ -398,6 +410,7 @@ impl Gen {
                         t: Rc::clone(body),
                         action: self.action.clone(),
                         inside,
+                        above: None,
                     });
                 }
                 Kera::Exists { var, set, body } => {
@@ -454,7 +467,7 @@ impl Gen {
                     let Some((body, decided)) = (if members.is_empty() || self.actions.is_some() {
                         Some((Rc::clone(body), None))
                     } else {
-                        self.hoist(&t, var, body, mode, env, next)?
+                        self.hoist(var, body, mode, env, next, p.above)?
                     }) else {
                         return Ok(true);
                     };
@@ -464,11 +477,9 @@ impl Gen {
                             t: Rc::clone(&body),
                             action: self.action.clone(),
                             inside,
+                            above: decided,
                         });
                         let prev = env.insert(var.clone(), m);
-                        if let Some(k) = decided {
-                            self.decided_above.insert(Rc::as_ptr(&body), k);
-                        }
                         let saved = self.snapshot(mode, env, next);
                         let go_on = self.walk(mode, branch, env, next, emit);
                         self.restore(mode, env, next, saved);
@@ -487,11 +498,13 @@ impl Gen {
                         t: Rc::clone(a),
                         action: self.action.clone(),
                         inside,
+                        above: None,
                     }),
                     Some(Value::Bool(false)) => todo.push(Pending {
                         t: Rc::clone(b),
                         action: self.action.clone(),
                         inside,
+                        above: None,
                     }),
                     Some(other) => {
                         return Err(Stuck(format!(
@@ -513,6 +526,7 @@ impl Gen {
                             t: Kera::Or(vec![left, right]).rc(),
                             action: self.action.clone(),
                             inside,
+                            above: None,
                         });
                     }
                 },
@@ -590,12 +604,12 @@ impl Gen {
     /// nothing is decided that a member's walk would not read the same way.
     fn hoist(
         &mut self,
-        node: &KeraRef,
         var: &Name,
         body: &KeraRef,
         mode: Mode,
         env: &mut nixie_tla::Env,
         next: &mut Assignment,
+        above: Option<usize>,
     ) -> Result<Option<(KeraRef, Option<usize>)>, Stuck> {
         if mode != Mode::Action {
             return Ok(Some((Rc::clone(body), None)));
@@ -613,7 +627,7 @@ impl Gen {
         let Kera::And(xs) = inner.as_ref() else {
             return Ok(Some((Rc::clone(body), None)));
         };
-        let mut skip = self.decided_above.remove(&Rc::as_ptr(node)).unwrap_or(0);
+        let mut skip = above.unwrap_or(0);
         while skip < xs.len() {
             let c = &xs[skip];
             if self.has_prime(c)

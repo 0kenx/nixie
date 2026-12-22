@@ -199,6 +199,22 @@ struct InstanceCtx<'a> {
     identity: bool,
 }
 
+/// A recursive operator whose body is to be lowered once
+/// ([`Lowerer::recursive_definitions`]): the name its calls carry, its
+/// definition, and – reached under a substituting `INSTANCE` – the chain of
+/// instance contexts the call was made under, which the body is lowered
+/// under. `None` at the root and under a module read in its own scope, where
+/// the body means what it means in the module defining it.
+pub(crate) struct PendingRec<'a> {
+    /// The key: the operator's name, or one per instance context under a
+    /// substitution ([`Lowerer::rec_key`]).
+    key: String,
+    /// The definition.
+    def: Def<'a>,
+    /// The instance contexts in force at the call, outermost first.
+    chain: Option<Vec<Rc<InstanceCtx<'a>>>>,
+}
+
 /// What an installed lexical environment put aside until its body is lowered.
 struct SavedScopes<'a> {
     scopes: Vec<HashMap<String, Binding<'a>>>,
@@ -1631,7 +1647,7 @@ pub struct Lowerer<'a> {
     recursive_calls: bool,
     /// The recursive operators called so far whose bodies are not lowered
     /// yet, in the order first called.
-    rec_pending: Vec<(String, Def<'a>)>,
+    rec_pending: Vec<PendingRec<'a>>,
     /// The recursive operators' definitions, lowered
     /// ([`Lowerer::recursive_definitions`]).
     rec_defs: std::collections::BTreeMap<String, crate::kera::RecDef>,
@@ -2039,7 +2055,8 @@ impl<'a> Lowerer<'a> {
         &mut self,
     ) -> Result<std::collections::BTreeMap<String, crate::kera::RecDef>> {
         while !self.rec_pending.is_empty() {
-            let (name, def) = self.rec_pending.remove(0);
+            let PendingRec { key, def, chain } = self.rec_pending.remove(0);
+            let name = key;
             if self.rec_defs.contains_key(&name) {
                 continue;
             }
@@ -2061,6 +2078,41 @@ impl<'a> Lowerer<'a> {
                     closed: true,
                 },
             );
+            if let Some(chain) = chain {
+                // Under the instance contexts the call was made under,
+                // pushed as the frame machine pushes them
+                // (`Frame::PushInstanceCtx`): the innermost's substitution
+                // is in force for the body's names, as it was for the call,
+                // and the recursive call inside the body – met through the
+                // same contexts – carries this definition's key, so it is
+                // this definition's own. Inlined, the operator expanded into
+                // itself until the depth limit stopped it: a model's
+                // recursive operator, reached through an instance with a
+                // `WITH` clause (mitos's Rows, which instances Capabilities
+                // and its `RECURSIVE Under`), could not be lowered at all.
+                let depth = self.ctx.len();
+                for c in &chain {
+                    self.ctx.push(Rc::clone(c));
+                    self.scopes.push(HashMap::default());
+                    self.instance_action.push(None);
+                }
+                self.enter_scoped(&None, scope);
+                let body = self.run_frames(vec![Frame::Expand(def.body)], def.body.span);
+                self.leave_scoped();
+                while self.ctx.len() > depth {
+                    self.leave_instance();
+                }
+                self.rec_defs.insert(
+                    name.clone(),
+                    crate::kera::RecDef {
+                        name: Name::from(name),
+                        params,
+                        body: body?,
+                        closed: true,
+                    },
+                );
+                continue;
+            }
             // The body is lowered in the scope of the module that defines the
             // operator: the root's own, or – for one a module the root
             // extends – under that module's context, as its other

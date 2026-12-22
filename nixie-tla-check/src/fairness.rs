@@ -71,7 +71,7 @@ use nixie_core::{SortId, SortKind, TermManager};
 use nixie_tla::kera::{Kera, KeraRef, Name};
 use nixie_tla::lower::{Syms, skolemize_with_syms_at};
 use nixie_tla::{Evaluator, Lowerer, Value};
-use nixie_tla_syntax::ast::{FairnessKind, Ident, Junct, Pattern, QuantKind};
+use nixie_tla_syntax::ast::{FairnessKind, Ident, Junct, Pattern, QualName, QuantKind};
 use nixie_tla_syntax::{Expr, ExprKind, FairnessClause, Module};
 
 use crate::encode::Encoder;
@@ -113,12 +113,15 @@ pub struct Instance {
 }
 
 /// A stack entry of [`decompose`]: the clause (or part of one) still to
-/// read, in its module, under the quantifiers scoped above it.
+/// read, in its module, under the quantifiers scoped above it, and through
+/// the named instance it was reached by (`K!Fairness`) – whose substitution
+/// every node found in it is lowered under.
 type Pending<'a> = (
     &'a Module,
     &'a Expr,
     Vec<(&'a Pattern, &'a Expr)>,
     Vec<(&'a Expr, bool)>,
+    Option<&'a QualName>,
 );
 
 /// One `WF`/`SF` node of a clause, with the quantifiers above it.
@@ -131,17 +134,37 @@ struct Raw<'a> {
     /// …`), each with the polarity it must have: decided per instance.
     conditions: Vec<(&'a Expr, bool)>,
     home: &'a Module,
+    /// The named instance the node was reached through (`K!Fairness`), if
+    /// any: the one its parts are lowered under.
+    through: Option<&'a QualName>,
 }
 
 /// Split a clause into its fairness nodes, each with the quantifiers that
 /// scope it. `\A p \in P : WF_v(A(p)) /\ SF_w(B(p))` is two.
-fn decompose<'a>(clause: &FairnessClause<'a>) -> Result<Vec<Raw<'a>>, String> {
+///
+/// A name the clause stands for is expanded as the specification's own walk
+/// expands one: `K!Fairness`, a temporal-level member of a named instance of
+/// no parameters, is read in the instantiated module and **through** the
+/// instance ([`Lowerer::named_temporal_member`]); a bare `Delivers`, a
+/// temporal-level definition where it is written ([`Lowerer::temporal_named`]).
+/// The first thing that is neither is the error, by name.
+fn decompose<'a>(
+    clause: &FairnessClause<'a>,
+    low: &mut Lowerer<'a>,
+) -> Result<Vec<Raw<'a>>, String> {
     let mut out = Vec::new();
-    let mut stack: Vec<Pending<'a>> = vec![(clause.home, clause.expr, Vec::new(), Vec::new())];
-    while let Some((home, e, binders, conditions)) = stack.pop() {
+    let mut stack: Vec<Pending<'a>> =
+        vec![(clause.home, clause.expr, Vec::new(), Vec::new(), None)];
+    while let Some((home, e, binders, conditions, through)) = stack.pop() {
+        let not_fairness = || {
+            format!(
+                "`{}` is not a fairness condition",
+                nixie_tla_syntax::behavior::brief(e)
+            )
+        };
         match &e.kind {
             ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } => {
-                stack.push((home, inner, binders, conditions));
+                stack.push((home, inner, binders, conditions, through));
             }
             ExprKind::If {
                 cond,
@@ -152,20 +175,20 @@ fn decompose<'a>(clause: &FairnessClause<'a>) -> Result<Vec<Raw<'a>>, String> {
                 yes.push((cond, true));
                 let mut no = conditions;
                 no.push((cond, false));
-                stack.push((home, else_branch, binders.clone(), no));
-                stack.push((home, then_branch, binders, yes));
+                stack.push((home, else_branch, binders.clone(), no, through));
+                stack.push((home, then_branch, binders, yes, through));
             }
             ExprKind::Infix { op, lhs, rhs, .. } if op == "=>" => {
                 let mut c = conditions;
                 c.push((lhs, true));
-                stack.push((home, rhs, binders, c));
+                stack.push((home, rhs, binders, c, through));
             }
             // `c \/ F` is `~c => F`: fairness behind a constant, written
             // as a disjunction (`~On \/ (WF … /\ SF …)`).
             ExprKind::Infix { op, lhs, rhs, .. } if op == "\\/" => {
                 let mut c = conditions;
                 c.push((lhs, false));
-                stack.push((home, rhs, binders, c));
+                stack.push((home, rhs, binders, c, through));
             }
             ExprKind::Quant {
                 kind: QuantKind::Forall,
@@ -178,19 +201,19 @@ fn decompose<'a>(clause: &FairnessClause<'a>) -> Result<Vec<Raw<'a>>, String> {
                         scoped.push((p, &b.domain));
                     }
                 }
-                stack.push((home, body, scoped, conditions));
+                stack.push((home, body, scoped, conditions, through));
             }
             ExprKind::Junction {
                 kind: Junct::And,
                 items,
             } => {
                 for item in items.iter().rev() {
-                    stack.push((home, item, binders.clone(), conditions.clone()));
+                    stack.push((home, item, binders.clone(), conditions.clone(), through));
                 }
             }
             ExprKind::Infix { op, lhs, rhs, .. } if op == "/\\" => {
-                stack.push((home, rhs, binders.clone(), conditions.clone()));
-                stack.push((home, lhs, binders, conditions));
+                stack.push((home, rhs, binders.clone(), conditions.clone(), through));
+                stack.push((home, lhs, binders, conditions, through));
             }
             ExprKind::Fairness {
                 kind,
@@ -207,6 +230,7 @@ fn decompose<'a>(clause: &FairnessClause<'a>) -> Result<Vec<Raw<'a>>, String> {
                 binders,
                 conditions,
                 home,
+                through,
             }),
             ExprKind::UnboundedQuant {
                 kind: QuantKind::Forall,
@@ -218,15 +242,55 @@ fn decompose<'a>(clause: &FairnessClause<'a>) -> Result<Vec<Raw<'a>>, String> {
                     clause.rendered
                 ));
             }
-            _ => {
-                return Err(format!(
-                    "`{}` is not a fairness condition",
-                    nixie_tla_syntax::behavior::brief(e)
-                ));
-            }
+            // `K!Fairness`: a temporal-level member of a named instance,
+            // its body read in the instantiated module, through the instance.
+            ExprKind::Name(q) if q.is_qualified() => match low.named_temporal_member(q) {
+                Some((target, body)) => stack.push((target, body, binders, conditions, Some(q))),
+                None => {
+                    return Err(format!(
+                        "`{}` is not a fairness condition: `{}` is not a temporal-level member of \
+                         a named instance of no parameters",
+                        clause.rendered,
+                        nixie_tla_syntax::behavior::brief(e)
+                    ));
+                }
+            },
+            // A definition the clause names, or one named inside it, that is
+            // temporal-level where it is written: its body, as the
+            // specification's walk expands such a name.
+            ExprKind::Name(q) => match q.base() {
+                Some(id) => match low.temporal_named(home, &id.name) {
+                    Some((m, body)) => stack.push((m, body, binders, conditions, through)),
+                    None => return Err(not_fairness()),
+                },
+                None => return Err(not_fairness()),
+            },
+            _ => return Err(not_fairness()),
         }
     }
     Ok(out)
+}
+
+/// One part of a fairness node – its subscript, action, a domain or a
+/// condition – lowered in the node's own module: through a named instance,
+/// under that instance's substitution.
+fn lower_part<'a>(
+    low: &mut Lowerer<'a>,
+    root: &'a Module,
+    raw: &Raw<'a>,
+    e: &'a Expr,
+    rendered: &str,
+) -> Result<KeraRef, String> {
+    let named = |e: nixie_tla::LowerError| format!("`{rendered}`: {e}");
+    match raw.through {
+        None => low.lower_expr_in(root, raw.home, e).map_err(named),
+        Some(q) => {
+            low.enter_named_instance(q, e.span).map_err(named)?;
+            let out = low.lower(e);
+            low.leave_instance();
+            out.map_err(named)
+        }
+    }
 }
 
 /// Lower every clause to the instances the lasso encoding assumes.
@@ -247,12 +311,11 @@ pub fn lower<'a>(
     let mut out: Vec<Instance> = Vec::new();
     let mut eval = Evaluator::new();
     for clause in clauses {
-        for raw in decompose(clause)? {
-            let mut lowered = |e: &'a Expr| {
-                low.lower_expr_in(root, raw.home, e)
-                    .map_err(|e| format!("`{}`: {e}", clause.rendered))
+        for raw in decompose(clause, low)? {
+            let lowered = |low: &mut Lowerer<'a>, e: &'a Expr| {
+                lower_part(low, root, &raw, e, &clause.rendered)
             };
-            let subscript = lowered(raw.subscript)?;
+            let subscript = lowered(low, raw.subscript)?;
             if crate::bmc::mentions_prime(&subscript) {
                 return Err(format!(
                     "`{}` has a primed subscript; the subscript of a fairness condition is a \
@@ -264,7 +327,7 @@ pub fn lower<'a>(
             // instantiated over.
             let mut domains = Vec::with_capacity(raw.binders.len());
             for (pattern, domain) in &raw.binders {
-                let d = lowered(domain)?;
+                let d = lowered(low, domain)?;
                 let candidates = crate::frames::closed_elements(
                     &d,
                     crate::encode::DEFAULT_MAX_CANDIDATES,
@@ -325,18 +388,15 @@ pub fn lower<'a>(
                 // elsewhere.
                 let mut applies = Ok(true);
                 for (cond, polarity) in &raw.conditions {
-                    let decided = low
-                        .lower_expr_in(root, raw.home, cond)
-                        .map_err(|e| format!("`{}`: {e}", clause.rendered))
-                        .and_then(|c| {
-                            eval.eval(&c).map_err(|e| {
-                                format!(
-                                    "`{}`: a condition of the fairness clause must be decided \
+                    let decided = lowered(low, cond).and_then(|c| {
+                        eval.eval(&c).map_err(|e| {
+                            format!(
+                                "`{}`: a condition of the fairness clause must be decided \
                                      by its bound values and the constants ({e})",
-                                    clause.rendered
-                                )
-                            })
-                        });
+                                clause.rendered
+                            )
+                        })
+                    });
                     match decided {
                         Ok(Value::Bool(b)) if b == *polarity => {}
                         Ok(Value::Bool(_)) => {
@@ -357,7 +417,7 @@ pub fn lower<'a>(
                         }
                     }
                 }
-                let action = low.lower_expr_in(root, raw.home, raw.action);
+                let action = lowered(low, raw.action);
                 // Withdraw the bindings before anything else is lowered.
                 for (name, _) in &bindings {
                     low.unbind_constant(name.as_str());
@@ -365,7 +425,7 @@ pub fn lower<'a>(
                 if !applies? {
                     continue;
                 }
-                let action = action.map_err(|e| format!("`{}`: {e}", clause.rendered))?;
+                let action = action?;
                 let step = Kera::And(vec![Rc::clone(&action), changed(&subscript)]).rc();
                 out.push(Instance {
                     kind: raw.kind,

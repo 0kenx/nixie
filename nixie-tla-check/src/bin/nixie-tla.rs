@@ -2332,6 +2332,26 @@ fn run_explicit(
             println!("EXITCODE: ERROR ({EXIT_COUNTEREXAMPLE})");
             EXIT_COUNTEREXAMPLE
         }
+        Verdict::Safety { name, trace, step } => {
+            if step {
+                println!(
+                    "  `{name}` is violated on a step: the last step of the trace fails a \
+                     `[][A]_v` conjunct of the property, an implied action, which TLC checks \
+                     on every step whatever fairness the specification states:"
+                );
+            } else {
+                println!(
+                    "  `{name}` is violated in a state: the last state of the trace fails a \
+                     `[]P` conjunct of the property, an implied invariant, which TLC checks \
+                     in every state whatever fairness the specification states:"
+                );
+            }
+            print!("{trace}");
+            write(&trace, vec![name], None);
+            println!("The outcome is: Error");
+            println!("EXITCODE: ERROR ({EXIT_COUNTEREXAMPLE})");
+            EXIT_COUNTEREXAMPLE
+        }
         Verdict::Property {
             name,
             trace,

@@ -18,10 +18,17 @@
 //! successors exactly as TLC computes them (see `successors.rs`) – and each is
 //! checked against the invariants, each step against the action
 //! invariants, and a state with no successor is a deadlock when deadlocks
-//! are checked. A temporal property is decided on the full state graph by
-//! the unbounded search of `--prove` (issue #48): a fair lasso that
-//! violates it, verified on its own before it is reported, or a proof that
-//! none exists.
+//! are checked. A temporal property is read as TLC reads it
+//! (`SpecProcessor.processConfigProps`): its safety conjuncts – `[]P` an
+//! implied invariant, `[][A]_v` an implied action – are checked on every
+//! state and step as the search goes, a failure reported as the path to it
+//! whatever fairness the specification states ([`Verdict::Safety`]); the
+//! rest is decided on the full state graph by the unbounded search of
+//! `--prove` (issue #48): a fair lasso that violates it, verified on its
+//! own before it is reported, or a proof that none exists. The fairness a
+//! lasso is held to is the specification's own and, for a property that
+//! assumes fairness in its antecedent (`Delivers => …`), that too
+//! ([`Spec::property_fairness`]).
 //!
 //! `NoError` is therefore a **proof** for the configuration, as TLC's is:
 //! the reachable states were exhausted. What it rests on is the evaluator
@@ -91,7 +98,8 @@ use actions::{Action, Actions};
 use names::Dot;
 use nixie_tla::kera::Name;
 use nixie_tla::{Evaluator, Kera, KeraRef, Lowerer, Temporal, Value};
-use nixie_tla_syntax::{LoadedSpec, Module, TlcConfig, UnitKind};
+use nixie_tla_syntax::ast::{Expr, ExprKind, Junct};
+use nixie_tla_syntax::{FairnessClause, LoadedSpec, Module, TlcConfig, UnitKind};
 use std::cell::RefCell;
 
 type HashMap<K, V> = nixie_tla::Map<K, V>;
@@ -134,6 +142,12 @@ pub struct Spec {
     /// what is left of it for the graph, if anything.
     split: Vec<Split>,
     fairness: Vec<Instance>,
+    /// Per property, its conjuncts at the top level, and the fairness each
+    /// assumes in its antecedent (`H => Q` with `H` holding fairness
+    /// conditions): assumed of the lasso search for that conjunct, beside
+    /// the specification's own. Empty for a conjunct that assumes none, as
+    /// every conjunct of most properties does.
+    property_fairness: Vec<Vec<(Temporal, Vec<Instance>)>>,
     state_constraints: Vec<KeraRef>,
     action_constraints: Vec<KeraRef>,
     recursive: Rc<nixie_tla::Map<String, nixie_tla::kera::RecDef>>,
@@ -344,6 +358,20 @@ pub enum Verdict {
         /// From an initial state to the deadlocked one.
         trace: Trace,
     },
+    /// A property's safety conjunct fails: a `[]P` in the last state of
+    /// the trace, or a `[][A]_v` on its last step (`step`). Reported as
+    /// TLC reports an implied invariant or an implied action, on the state
+    /// and the step, whatever fairness the specification states.
+    Safety {
+        /// The property.
+        name: String,
+        /// From an initial state to the failing state, or through the
+        /// failing step.
+        trace: Trace,
+        /// Whether the step to the last state fails a `[][A]_v` conjunct,
+        /// rather than the last state a `[]P` one.
+        step: bool,
+    },
     /// A fair behaviour violates a temporal property: a lasso, verified.
     Property {
         /// The property.
@@ -478,7 +506,10 @@ impl<'a> Spec {
                 }
             }
         }
+        // Per property, its conjuncts at the top level, each with the
+        // fairness its antecedent assumes ([`property_parts`]).
         let mut props = Vec::new();
+        let mut parts: Vec<Vec<(Temporal, Vec<FairnessClause<'a>>)>> = Vec::new();
         for name in properties {
             let def = crate::bmc::visible_zero_arg(spec, root, name).map_err(|why| {
                 SetupError::Lower {
@@ -492,13 +523,11 @@ impl<'a> Spec {
                     why: "its module has no level report".into(),
                 });
             };
-            let tree = low
-                .lower_temporal(def.module, def.body, home)
-                .map_err(|e| SetupError::Lower {
-                    name: name.clone(),
-                    why: e.to_string(),
-                })?;
+            let (tree, own) = property_parts(
+                spec, &mut low, root, def.module, def.body, home, &reports, name,
+            )?;
             props.push((name.clone(), tree));
+            parts.push(own);
         }
         let instances = if props.is_empty() || fairness.is_empty() {
             Vec::new()
@@ -508,6 +537,35 @@ impl<'a> Spec {
                 why,
             })?
         };
+        // The fairness each property's conjuncts assume, instantiated as
+        // the specification's own is.
+        let mut own_raw: Vec<Vec<(Temporal, Vec<Instance>)>> = Vec::new();
+        for ((name, _), parts) in props.iter().zip(parts) {
+            let mut own = Vec::new();
+            for (tree, clauses) in parts {
+                let inst = if clauses.is_empty() {
+                    Vec::new()
+                } else {
+                    notes.push(format!(
+                        "`{name}` assumes fairness in its antecedent: {}; assumed of its own \
+                         search, beside the specification's",
+                        clauses
+                            .iter()
+                            .map(|c| format!("`{}`", c.rendered))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                    crate::fairness::lower(&clauses, &mut low, root).map_err(|why| {
+                        SetupError::Lower {
+                            name: name.clone(),
+                            why: format!("its antecedent assumes fairness that cannot be: {why}"),
+                        }
+                    })?
+                };
+                own.push((tree, inst));
+            }
+            own_raw.push(own);
+        }
         let mut state_constraints = Vec::new();
         for name in &config.state_constraints {
             state_constraints.push(crate::bmc::lower_one(&mut low, spec, root, root, name)?);
@@ -570,12 +628,20 @@ impl<'a> Spec {
             .collect();
         let instances: Vec<Instance> = instances
             .into_iter()
-            .map(|mut i| {
-                i.guards = i.guards.iter().map(&mut f).collect();
-                i.action = f(&i.action);
-                i.subscript = f(&i.subscript);
-                i.step = f(&i.step);
-                i
+            .map(|i| fold_instance(i, &mut f))
+            .collect();
+        let property_fairness: Vec<Vec<(Temporal, Vec<Instance>)>> = own_raw
+            .into_iter()
+            .map(|parts| {
+                parts
+                    .into_iter()
+                    .map(|(t, inst)| {
+                        (
+                            fold_temporal(&t, &mut f),
+                            inst.into_iter().map(|i| fold_instance(i, &mut f)).collect(),
+                        )
+                    })
+                    .collect()
             })
             .collect();
         let state_constraints: Vec<KeraRef> = state_constraints.iter().map(&mut f).collect();
@@ -624,27 +690,22 @@ impl<'a> Spec {
         let plan_state = |k: &KeraRef| nixie_tla::memo::plan_state(k, &recursive);
         let instances: Vec<Instance> = instances
             .into_iter()
-            .map(|mut i| {
-                // The subscript's change as one guard, `~(v' = v)`. The
-                // search enumerates a step to read its facts, and the
-                // disjunction of the components' changes is a branch to
-                // the enumerator: a branch per component changed, and the
-                // same successor emitted from each.
-                i.step = Kera::And(vec![
-                    Rc::clone(&i.action),
-                    Kera::Not(
-                        Kera::Eq(
-                            Kera::Prime(Rc::clone(&i.subscript)).rc(),
-                            Rc::clone(&i.subscript),
+            .map(|i| finish_instance(i, &plan_state))
+            .collect();
+        let property_fairness: Vec<Vec<(Temporal, Vec<Instance>)>> = property_fairness
+            .into_iter()
+            .map(|parts| {
+                parts
+                    .into_iter()
+                    .map(|(t, inst)| {
+                        (
+                            t,
+                            inst.into_iter()
+                                .map(|i| finish_instance(i, &plan_state))
+                                .collect(),
                         )
-                        .rc(),
-                    )
-                    .rc(),
-                ])
-                .rc();
-                i.guards = i.guards.iter().map(&plan_state).collect();
-                i.step = plan_state(&i.step);
-                i
+                    })
+                    .collect()
             })
             .collect();
         let split: Vec<Split> = props
@@ -721,6 +782,7 @@ impl<'a> Spec {
             split,
             properties: props,
             fairness: instances,
+            property_fairness,
             step_reads,
             property_step_slots,
             step_names,
@@ -1070,6 +1132,16 @@ impl Table {
         if let Some(id) = ident
             && let Some(&i) = self.by_ident.get(&id)
         {
+            // `NIXIE_TLA_DEBUG_ROWS=1`: an index found by identity is the
+            // value's own (`search::row_of`).
+            if std::env::var_os("NIXIE_TLA_DEBUG_ROWS").is_some()
+                && self.values.get(i as usize).is_none_or(|x| x.as_ref() != v)
+            {
+                eprintln!(
+                    "NIXIE_TLA_DEBUG_ROWS: a value's identity found index {i} of a table whose \
+                     value is another"
+                );
+            }
             return Ok(i);
         }
         if let Some(&i) = self.index.get(v) {
@@ -1286,19 +1358,17 @@ fn search_inner(
     ev.set_call_memo(true);
     let mut ev_step = Evaluator::new().with_max_depth(100_000);
     ev_step.set_call_memo(true);
-    // A property's safety conjuncts are read on every state and step. A
-    // failure is a counterexample only when nothing restricts the
-    // behaviours: the path to it, then stuttering, is a behaviour of the
-    // specification – but under fairness that edge may lie on no fair
-    // behaviour (a specification need not be machine closed), so there the
-    // whole property goes to the graph search, which is exact. One that
-    // never fails is proved outright: every step of every behaviour is an
-    // edge of the graph or a stutter.
-    let fair = !spec.fairness.is_empty();
-    let want_graph = spec
-        .split
-        .iter()
-        .any(|sp| sp.rest.is_some() || (fair && !(sp.states.is_empty() && sp.steps.is_empty())));
+    // A property's safety conjuncts are read on every state and step, and
+    // a failure is reported there: the path to it, as TLC reports an
+    // implied invariant and an implied action (`SpecProcessor`), whatever
+    // fairness the specification states. Deferred to the graph search under
+    // fairness – exact, since the path may lie on no fair behaviour – it
+    // never ended on a graph without end, where TLC's report is at once
+    // (mitos's `Boxes.SteerIntoAny`: `Unknown` after fifty million states
+    // against a violation at depth 4). One that never fails is proved
+    // outright: every step of every behaviour is an edge of the graph or a
+    // stutter.
+    let want_graph = spec.split.iter().any(|sp| sp.rest.is_some());
     // ======== reduction ========
     // The action table is built when reduction is asked for. Reduction is
     // for state invariants and deadlocks: a step property, a property the
@@ -1381,10 +1451,8 @@ fn search_inner(
     // A new state: interned, constrained, checked.
     let admit = |ex: &mut Explored,
                  ev: &mut Evaluator,
-                 failed: &mut [bool],
                  memo: &mut [nixie_tla::Map<Vec<u32>, bool>],
                  stats: &mut Stats,
-                 succ: &mut Gen,
                  a: &nixie_tla::Env,
                  parent: u32,
                  mut dump: Option<&mut Dot>,
@@ -1473,18 +1541,11 @@ fn search_inner(
                 }));
             }
         }
-        for (k, ((name, prop), sp)) in spec.properties.iter().zip(&spec.split).enumerate() {
-            if failed[k] {
-                continue;
-            }
+        for ((name, prop), sp) in spec.properties.iter().zip(&spec.split) {
             for p in &sp.states {
                 if !holds(ev, p, &mut env, None, &spec.var_set, &format!("`{name}`"))? {
-                    if fair {
-                        failed[k] = true;
-                        break;
-                    }
                     let states = ex.path(vars, i);
-                    return stuttered(spec, name, prop, states, succ).map(Admit::Violation);
+                    return implied(spec, name, prop, states, false).map(Admit::Violation);
                 }
             }
         }
@@ -1506,12 +1567,12 @@ fn search_inner(
     // that took each step, which the loop reads as it generates the step
     // and the threads keep no record of; the whole graph, on one thread.
     if (built.is_none() || (!reducing && gate.is_none())) && opts.dump.is_none() {
-        let (ex, failed, facts) = match search::run(spec, opts, stats, &inits, want_graph, gate)? {
+        let (ex, facts) = match search::run(spec, opts, stats, &inits, want_graph, gate)? {
             search::End::Done(x) => x,
             search::End::Verdict(v) => return Ok(v),
         };
         times.lap("the explicit search");
-        return graph_phase(spec, &mut succ, ex, failed, want_graph, &mut times, facts);
+        return graph_phase(spec, &mut succ, ex, want_graph, &mut times, facts);
     }
     let mut times = crate::bmc::Times::start();
     // ======== the reduced search, replayed until the cycle condition holds ========
@@ -1520,7 +1581,7 @@ fn search_inner(
     // of it holds a state expanded whole, or the states that close a cycle
     // are forced whole and the search is replayed. What each replay keeps is
     // the forced set; everything else is built again.
-    let (ex, failed) = 'search: loop {
+    let ex = 'search: loop {
         stats.replays += 1;
         // The evaluations of the state invariants, by the projection of the
         // state onto what each reads: an invariant's truth on a state
@@ -1538,7 +1599,6 @@ fn search_inner(
         stats.depth = 0;
         stats.reduced = 0;
         stats.postponed = 0;
-        let mut failed = vec![false; spec.properties.len()];
         let mut ex = Explored {
             tables: vars.iter().map(|_| Table::default()).collect(),
             rows: Vec::new(),
@@ -1554,10 +1614,8 @@ fn search_inner(
             match admit(
                 &mut ex,
                 &mut ev,
-                &mut failed,
                 &mut memo,
                 stats,
-                &mut succ,
                 a,
                 u32::MAX,
                 dump.as_mut(),
@@ -1698,10 +1756,8 @@ fn search_inner(
                     let (t, fresh) = match admit(
                         &mut ex,
                         &mut ev,
-                        &mut failed,
                         &mut memo,
                         stats,
-                        &mut succ,
                         a,
                         s,
                         dump.as_mut(),
@@ -1717,12 +1773,7 @@ fn search_inner(
                     };
                     // The properties' `[A]_v` on this step: an edge of the graph,
                     // its target in the model.
-                    for (k, ((name, prop), sp)) in
-                        spec.properties.iter().zip(&spec.split).enumerate()
-                    {
-                        if failed[k] {
-                            continue;
-                        }
+                    for ((name, prop), sp) in spec.properties.iter().zip(&spec.split) {
                         for p in &sp.steps {
                             if !holds(
                                 &mut ev_step,
@@ -1732,14 +1783,10 @@ fn search_inner(
                                 &spec.var_set,
                                 &format!("`{name}`"),
                             )? {
-                                if fair {
-                                    failed[k] = true;
-                                    break;
-                                }
                                 let mut states = ex.path(vars, s);
                                 states.push(ex.env(vars, t));
                                 stats.states = ex.rows.len();
-                                return stuttered(spec, name, prop, states, &mut succ);
+                                return implied(spec, name, prop, states, true);
                             }
                         }
                     }
@@ -1777,7 +1824,7 @@ fn search_inner(
             }
         }
         stats.states = ex.rows.len();
-        break (ex, failed);
+        break ex;
     };
     if fallback {
         stats.not_reduced = Some(format!(
@@ -1794,7 +1841,7 @@ fn search_inner(
         ));
     }
     times.lap("the explicit search");
-    graph_phase(spec, &mut succ, ex, failed, want_graph, &mut times, None)
+    graph_phase(spec, &mut succ, ex, want_graph, &mut times, None)
 }
 
 /// ======== the temporal properties, on the full graph ========
@@ -1806,7 +1853,6 @@ fn graph_phase(
     spec: &Spec,
     succ: &mut Gen,
     ex: Explored,
-    failed: Vec<bool>,
     want_graph: bool,
     times: &mut crate::bmc::Times,
     facts: Option<Vec<Facts>>,
@@ -1826,68 +1872,79 @@ fn graph_phase(
                 // refusal where the two differ – that what the threads read
                 // is what the pass over the graph reads.
                 if std::env::var_os("NIXIE_TLA_DEBUG_FACTS").is_some() {
-                    let pass = fairness_facts(spec, &graph, succ)?;
-                    if pass != f {
-                        return Err(
+                    let pass = fairness_facts(&spec.fairness, &graph, succ)?;
+                    if let Some(where_) = facts_differ(&pass, &f, &graph) {
+                        return Err(format!(
                             "the fairness facts the threads read differ from the pass's over the \
-                             graph"
-                                .to_string(),
-                        );
+                             graph: {where_}"
+                        ));
                     }
                 }
                 f
             }
-            None => fairness_facts(spec, &graph, succ)?,
+            None => fairness_facts(&spec.fairness, &graph, succ)?,
         };
         times.lap("the graph's fairness facts");
-        for ((name, whole), (sp, &fails)) in
-            spec.properties.iter().zip(spec.split.iter().zip(&failed))
-        {
-            // What the search did not settle: the whole property where a
-            // safety conjunct failed (under fairness), else the rest.
-            let prop = if fails {
-                whole
-            } else if let Some(rest) = &sp.rest {
-                rest
-            } else {
+        for (kk, ((name, _), sp)) in spec.properties.iter().zip(&spec.split).enumerate() {
+            // What the search did not settle: the rest, past the safety
+            // conjuncts it read on every state and step.
+            if sp.rest.is_none() {
                 proved.push(name.clone());
                 continue;
-            };
-            // A conjunction is violated where one of its conjuncts is, and
-            // is searched for one conjunct at a time: the product graph of
-            // a conjunct is the smaller for it, and a property of conjoined
-            // leads-to – `\A p \in S : [](F => <>G)`, its instances – is
-            // within reach where the product of all of them was not.
-            for part in conjuncts(prop) {
-                let mut pstats = None;
-                let mut sstats = None;
-                let walked = crate::bmc::prove::search(
-                    &graph,
-                    &facts,
-                    part,
-                    &consts,
-                    &mut pstats,
-                    &mut sstats,
-                )
-                .map_err(|e| match e {
-                    Stop::Unknown(w) => format!("`{name}`: {w}"),
-                    Stop::Setup(s) => format!("`{name}`: {s}"),
-                })?;
-                times.lap(&format!("the graph's search for `{name}`"));
-                if let Some(counted) = &sstats {
-                    eprintln!("[nixie-tla time] its search: {counted:?}");
-                }
-                let Some(walk) = walked else {
+            }
+            for (tree, own) in &spec.property_fairness[kk] {
+                // The fairness the part assumes in its antecedent
+                // ([`property_parts`]) is the graph search's too, beside the
+                // specification's own, its facts read by a pass over the graph.
+                let rest = split_property(tree).rest;
+                let Some(rest) = rest else {
                     continue;
                 };
-                let trace = crate::bmc::prove::explicit_trace(&graph, &walk, &consts);
-                verify_lasso(spec, part, &trace, walk.cycle_at, succ)
-                    .map_err(|why| format!("`{name}`: a candidate lasso does not verify: {why}"))?;
-                return Ok(Verdict::Property {
-                    name: name.clone(),
-                    trace,
-                    cycle_at: walk.cycle_at,
-                });
+                let mut with_own: Vec<Facts> = Vec::new();
+                let facts: &[Facts] = if own.is_empty() {
+                    &facts
+                } else {
+                    with_own.extend(facts.iter().cloned());
+                    with_own.extend(fairness_facts(own, &graph, succ)?);
+                    &with_own
+                };
+                // A conjunction is violated where one of its conjuncts is, and
+                // is searched for one conjunct at a time: the product graph of
+                // a conjunct is the smaller for it, and a property of conjoined
+                // leads-to – `\A p \in S : [](F => <>G)`, its instances – is
+                // within reach where the product of all of them was not.
+                for part in conjuncts(&rest) {
+                    let mut pstats = None;
+                    let mut sstats = None;
+                    let walked = crate::bmc::prove::search(
+                        &graph,
+                        facts,
+                        part,
+                        &consts,
+                        &mut pstats,
+                        &mut sstats,
+                    )
+                    .map_err(|e| match e {
+                        Stop::Unknown(w) => format!("`{name}`: {w}"),
+                        Stop::Setup(s) => format!("`{name}`: {s}"),
+                    })?;
+                    times.lap(&format!("the graph's search for `{name}`"));
+                    if let Some(counted) = &sstats {
+                        eprintln!("[nixie-tla time] its search: {counted:?}");
+                    }
+                    let Some(walk) = walked else {
+                        continue;
+                    };
+                    let trace = crate::bmc::prove::explicit_trace(&graph, &walk, &consts);
+                    verify_lasso(spec, part, &trace, walk.cycle_at, succ, own).map_err(|why| {
+                        format!("`{name}`: a candidate lasso does not verify: {why}")
+                    })?;
+                    return Ok(Verdict::Property {
+                        name: name.clone(),
+                        trace,
+                        cycle_at: walk.cycle_at,
+                    });
+                }
             }
             proved.push(name.clone());
         }
@@ -1896,6 +1953,241 @@ fn graph_phase(
         proved = spec.properties.iter().map(|(n, _)| n.clone()).collect();
     }
     Ok(Verdict::NoError { proved })
+}
+
+/// An instance after the lowering's folding pass: its terms folded.
+fn fold_instance(mut i: Instance, mut f: &mut dyn FnMut(&KeraRef) -> KeraRef) -> Instance {
+    i.guards = i.guards.iter().map(&mut f).collect();
+    i.action = f(&i.action);
+    i.subscript = f(&i.subscript);
+    i.step = f(&i.step);
+    i
+}
+
+/// An instance as the search reads it: the subscript's change as one guard,
+/// `~(v' = v)` – the search enumerates a step to read its facts, and the
+/// disjunction of the components' changes is a branch to the enumerator: a
+/// branch per component changed, and the same successor emitted from each –
+/// and its state-only subterms memoised across the readings
+/// (`nixie_tla::memo::plan_state`).
+fn finish_instance(mut i: Instance, plan_state: &dyn Fn(&KeraRef) -> KeraRef) -> Instance {
+    i.step = Kera::And(vec![
+        Rc::clone(&i.action),
+        Kera::Not(
+            Kera::Eq(
+                Kera::Prime(Rc::clone(&i.subscript)).rc(),
+                Rc::clone(&i.subscript),
+            )
+            .rc(),
+        )
+        .rc(),
+    ])
+    .rc();
+    i.guards = i.guards.iter().map(plan_state).collect();
+    i.step = plan_state(&i.step);
+    i
+}
+
+/// The conjuncts of a formula at its top level, as written: `/\` lists
+/// flattened, parentheses and labels off.
+fn surface_conjuncts(e: &Expr) -> Vec<&Expr> {
+    let mut out = Vec::new();
+    let mut stack = vec![e];
+    while let Some(e) = stack.pop() {
+        match &e.kind {
+            ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } => stack.push(inner),
+            ExprKind::Junction {
+                kind: Junct::And,
+                items,
+            } => stack.extend(items.iter().rev()),
+            ExprKind::Infix { op, lhs, rhs, .. } if op == "/\\" => {
+                stack.push(rhs.as_ref());
+                stack.push(lhs.as_ref());
+            }
+            _ => out.push(e),
+        }
+    }
+    out
+}
+
+/// `H => Q` where `e` is an implication: its antecedent and consequent,
+/// parentheses and labels off.
+fn implication(e: &Expr) -> Option<(&Expr, &Expr)> {
+    let mut e = e;
+    while let ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } = &e.kind {
+        e = inner;
+    }
+    match &e.kind {
+        ExprKind::Infix { op, lhs, rhs, .. } if op == "=>" => Some((lhs.as_ref(), rhs.as_ref())),
+        _ => None,
+    }
+}
+
+/// The level of `name` where it is defined, for `fairness_only`.
+fn level_in<'a>(
+    spec: &'a LoadedSpec,
+    reports: &'a [(String, nixie_tla_syntax::LevelReport)],
+) -> impl Fn(&Module, &str) -> Option<nixie_tla_syntax::Level> + 'a {
+    move |m: &Module, n: &str| {
+        let d = nixie_tla_syntax::visible_definition(spec, m, n)?;
+        reports
+            .iter()
+            .find(|(mn, _)| mn == &d.module.name.name)
+            .and_then(|(_, r)| r.level_of(n))
+    }
+}
+
+/// `h` as a fairness condition, if it is one as the specification's own
+/// walk reads one: a `WF`/`SF` node or a `\A` over one
+/// ([`nixie_tla_syntax::fairness_only`]), `K!Fairness` whose body is such,
+/// or a name of a temporal-level definition whose body is such (`Delivers`).
+/// The clauses as written, for [`crate::fairness::lower`], which expands a
+/// name as it lowers; `None` where `h` is anything else.
+fn fairness_clauses<'a>(
+    h: &'a Expr,
+    home: &'a Module,
+    spec: &'a LoadedSpec,
+    reports: &[(String, nixie_tla_syntax::LevelReport)],
+    low: &mut Lowerer<'a>,
+) -> Option<Vec<FairnessClause<'a>>> {
+    let mut e = h;
+    let mut m = home;
+    while let ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } = &e.kind {
+        e = inner;
+    }
+    let expanded = match &e.kind {
+        ExprKind::Name(q) if q.is_qualified() => low.named_temporal_member(q),
+        ExprKind::Name(q) => q.base().and_then(|id| low.temporal_named(m, &id.name)),
+        _ => None,
+    };
+    let body = match expanded {
+        Some((module, body)) => {
+            m = module;
+            body
+        }
+        None => e,
+    };
+    let (weak, quantified) = match &body.kind {
+        ExprKind::Junction {
+            kind: Junct::And,
+            items,
+        } => {
+            let mut clauses = Vec::new();
+            for item in items {
+                clauses.extend(fairness_clauses(item, m, spec, reports, low)?);
+            }
+            return Some(clauses);
+        }
+        _ => (
+            nixie_tla_syntax::fairness_only(spec, m, &level_in(spec, reports), body)?,
+            false,
+        ),
+    };
+    Some(vec![FairnessClause {
+        weak,
+        quantified,
+        rendered: nixie_tla_syntax::behavior::brief(h),
+        span: h.span,
+        expr: h,
+        home,
+    }])
+}
+
+/// The property `body` as the tree the search reads, and its conjuncts at
+/// the top level, each with the fairness its antecedent assumes.
+///
+/// A conjunct `H => Q` whose antecedent `H` holds fairness conditions
+/// ([`fairness_clauses`]) is checked as `H' => Q`, with the other conjuncts
+/// `H'` of the antecedent, **under that fairness assumed** of its own lasso
+/// search ([`Spec::property_fairness`]): a behaviour that violates the
+/// conjunct is one that satisfies `H` and not `Q`, and satisfying `H` is
+/// satisfying its fairness conditions. With `H'` empty the claim `Q` stands
+/// alone. A property no conjunct of which assumes fairness is lowered whole,
+/// as it always was; a fairness condition anywhere else in a property – the
+/// consequent, under a `~`, in a disjunction – is left to the lowering to
+/// refuse, as it does.
+///
+/// # Errors
+///
+/// A lowering error, as `lower_temporal` and the ordinary lowering report one.
+fn property_parts<'a>(
+    spec: &'a LoadedSpec,
+    low: &mut Lowerer<'a>,
+    root: &'a Module,
+    module: &'a Module,
+    body: &'a Expr,
+    home: &nixie_tla_syntax::LevelReport,
+    reports: &[(String, nixie_tla_syntax::LevelReport)],
+    name: &str,
+) -> Result<(Temporal, Vec<(Temporal, Vec<FairnessClause<'a>>)>), SetupError> {
+    let lowered = |low: &mut Lowerer<'a>, e: &'a Expr| {
+        low.lower_temporal(module, e, home)
+            .map_err(|e| SetupError::Lower {
+                name: name.to_string(),
+                why: e.to_string(),
+            })
+    };
+    let assumes = |low: &mut Lowerer<'a>, c: &'a Expr| {
+        implication(c).is_some_and(|(h, _)| {
+            surface_conjuncts(h)
+                .into_iter()
+                .any(|x| fairness_clauses(x, module, spec, reports, low).is_some())
+        })
+    };
+    // No conjunct assumes fairness: the property as lowered, as it always was.
+    if !surface_conjuncts(body).into_iter().any(|c| assumes(low, c)) {
+        let tree = lowered(low, body)?;
+        return Ok((tree.clone(), vec![(tree, Vec::new())]));
+    }
+    let mut out = Vec::new();
+    for c in surface_conjuncts(body) {
+        let Some((h, claim)) = implication(c) else {
+            out.push((lowered(low, c)?, Vec::new()));
+            continue;
+        };
+        let mut clauses = Vec::new();
+        let mut others = Vec::new();
+        for conjunct in surface_conjuncts(h) {
+            match fairness_clauses(conjunct, module, spec, reports, low) {
+                Some(found) => clauses.extend(found),
+                None => others.push(conjunct),
+            }
+        }
+        if clauses.is_empty() {
+            out.push((lowered(low, c)?, Vec::new()));
+            continue;
+        }
+        let mut rest: Vec<KeraRef> = Vec::new();
+        for conjunct in others {
+            rest.push(low.lower_expr_in(root, module, conjunct).map_err(|e| {
+                SetupError::Lower {
+                    name: name.to_string(),
+                    why: format!(
+                        "its antecedent assumes fairness, and its other conjunct `{}` does \
+                             not lower: {e}",
+                        nixie_tla_syntax::behavior::brief(conjunct)
+                    ),
+                }
+            })?);
+        }
+        let claim = lowered(low, claim)?;
+        let tree = match rest.as_slice() {
+            [] => claim,
+            [one] => Temporal::Implies(Box::new(Temporal::Node(Rc::clone(one))), Box::new(claim)),
+            many => Temporal::Implies(
+                Box::new(Temporal::Node(Kera::And(many.to_vec()).rc())),
+                Box::new(claim),
+            ),
+        };
+        out.push((tree, clauses));
+    }
+    let whole = out
+        .iter()
+        .map(|(t, _)| t)
+        .cloned()
+        .reduce(|a, b| Temporal::And(Box::new(a), Box::new(b)))
+        .unwrap_or_else(|| Temporal::Node(Kera::Bool(true).rc()));
+    Ok((whole, out))
 }
 
 /// The conjuncts of a property at its top level, each once, in order: a
@@ -2275,25 +2567,28 @@ fn audit_reduction(
     Ok(())
 }
 
-/// A property's safety conjunct fails at the end of `states` (in its last
-/// state, or on its last step), and nothing restricts the behaviours: the
-/// path, then stuttering forever, is a behaviour of the specification that
-/// violates it – a lasso closed at the last state, verified like any other.
-fn stuttered(
+/// A property's safety conjunct fails at the end of `states` – a `[]P` in
+/// its last state, a `[][A]_v` on its last step – and the path is reported
+/// as it is: an implied invariant or an implied action, which TLC checks on
+/// every state and step and reports where it fails, whatever fairness the
+/// specification states. The path is checked on its own as a loop closed at
+/// its last state is ([`verify_path`]), the property false at the first
+/// position; the fairness of that loop is not what is claimed.
+pub(super) fn implied(
     spec: &Spec,
     name: &str,
     prop: &Temporal,
     states: Vec<State>,
-    succ: &mut Gen,
+    step: bool,
 ) -> Result<Verdict, String> {
     let cycle_at = states.len().saturating_sub(1);
     let trace = Trace { states };
-    verify_lasso(spec, prop, &trace, cycle_at, succ)
-        .map_err(|why| format!("`{name}`: a candidate lasso does not verify: {why}"))?;
-    Ok(Verdict::Property {
+    verify_path(spec, prop, &trace, cycle_at)
+        .map_err(|why| format!("`{name}`: a candidate trace does not verify: {why}"))?;
+    Ok(Verdict::Safety {
         name: name.to_string(),
         trace,
-        cycle_at,
+        step,
     })
 }
 
@@ -2346,12 +2641,15 @@ fn enabled(succ: &mut Gen, inst: &Instance, env: &State) -> Result<bool, String>
 /// held at once. A step is taken on an edge only where it is enabled –
 /// the edge's target is a successor of it – so where the enumeration finds
 /// none, no edge out of the state is evaluated.
-fn fairness_facts(spec: &Spec, graph: &Graph, succ: &mut Gen) -> Result<Vec<Facts>, String> {
+fn fairness_facts(
+    instances: &[Instance],
+    graph: &Graph,
+    succ: &mut Gen,
+) -> Result<Vec<Facts>, String> {
     let n = graph.states.len();
     let consts: Constants = HashMap::default();
-    let ones: Vec<[Instance; 1]> = spec.fairness.iter().map(|i| [i.clone()]).collect();
-    let mut out: Vec<Facts> = spec
-        .fairness
+    let ones: Vec<[Instance; 1]> = instances.iter().map(|i| [i.clone()]).collect();
+    let mut out: Vec<Facts> = instances
         .iter()
         .map(|inst| Facts {
             kind: inst.kind,
@@ -2363,7 +2661,7 @@ fn fairness_facts(spec: &Spec, graph: &Graph, succ: &mut Gen) -> Result<Vec<Fact
     let mut envs = Envs::new(graph, &consts);
     for s in 0..n {
         let env = envs.get(s);
-        for ((inst, one), facts) in spec.fairness.iter().zip(&ones).zip(&mut out) {
+        for ((inst, one), facts) in instances.iter().zip(&ones).zip(&mut out) {
             let a = crate::fairness::assumed(one, &env)?[0];
             facts.assumed.push(a);
             facts.enabled.push(a && enabled(succ, inst, &env)?);
@@ -2383,17 +2681,17 @@ fn fairness_facts(spec: &Spec, graph: &Graph, succ: &mut Gen) -> Result<Vec<Fact
     Ok(out)
 }
 
-/// A lasso the search found, checked on its own: `Init` in the first
-/// state, every step a successor (or a stutter), the property false at the
-/// first position by the lasso semantics, and the fairness met on the
-/// cycle.
-fn verify_lasso(
+/// A lasso or a path the search found, checked on its own: `Init` in the
+/// first state, every step a successor (or a stutter, or the closing step
+/// of a loop at `cycle_at`), and the property false at the first position
+/// by the lasso semantics of that loop. The states, stripped of what is
+/// not a variable of the specification.
+fn verify_path(
     spec: &Spec,
     prop: &Temporal,
     trace: &Trace,
     cycle_at: usize,
-    succ: &mut Gen,
-) -> Result<(), String> {
+) -> Result<Vec<State>, String> {
     let strip = |s: &State| -> State {
         s.iter()
             .filter(|(k, _)| spec.var_set.contains(*k))
@@ -2439,13 +2737,63 @@ fn verify_lasso(
     })? {
         return Err("the property holds of the lasso".into());
     }
+    Ok(states)
+}
+
+/// A lasso the search found, checked on its own ([`verify_path`]) and the
+/// fairness met on its cycle: the specification's own clauses, and the
+/// ones the property assumes in its antecedent (`instances`).
+fn verify_lasso(
+    spec: &Spec,
+    prop: &Temporal,
+    trace: &Trace,
+    cycle_at: usize,
+    succ: &mut Gen,
+    instances: &[Instance],
+) -> Result<(), String> {
+    let states = verify_path(spec, prop, trace, cycle_at)?;
     let cycle: Vec<State> = states[cycle_at..].to_vec();
-    match crate::fairness::examine(&spec.fairness, &cycle, |i, st| {
-        enabled(succ, &spec.fairness[i], st)
-    })? {
+    let mut all: Vec<Instance> = spec.fairness.clone();
+    all.extend(instances.iter().cloned());
+    match crate::fairness::examine(&all, &cycle, |i, st| enabled(succ, &all[i], st))? {
         crate::fairness::Verdict::Satisfied => Ok(()),
         crate::fairness::Verdict::Violated { why, .. } => {
             Err(format!("the lasso is not fair: {why}"))
         }
     }
+}
+
+/// Where two readings of the graph's fairness facts first differ, for the
+/// `NIXIE_TLA_DEBUG_FACTS` check: the instance, the state or the edge, and
+/// both readings of it. `None` where they agree.
+fn facts_differ(pass: &[Facts], threads: &[Facts], graph: &Graph) -> Option<String> {
+    let show = |x: Option<&bool>| x.map_or_else(|| "-".to_string(), |b| b.to_string());
+    let mut why = Vec::new();
+    for (i, (p, t)) in pass.iter().zip(threads).enumerate() {
+        for s in 0..graph.states.len() {
+            if p.assumed.get(s) != t.assumed.get(s) || p.enabled.get(s) != t.enabled.get(s) {
+                why.push(format!(
+                    "instance {i}, state {s}: assumed {} / {}, enabled {} / {}",
+                    show(p.assumed.get(s)),
+                    show(t.assumed.get(s)),
+                    show(p.enabled.get(s)),
+                    show(t.enabled.get(s))
+                ));
+            }
+        }
+        for (e, _) in graph.edges.iter().enumerate() {
+            if p.taken.get(e) != t.taken.get(e) {
+                let (s, to) = graph.edges[e];
+                why.push(format!(
+                    "instance {i}, edge {e} ({s} -> {to}): taken {} / {}",
+                    show(p.taken.get(e)),
+                    show(t.taken.get(e))
+                ));
+            }
+        }
+        if !why.is_empty() {
+            break;
+        }
+    }
+    (!why.is_empty()).then(|| why.iter().take(8).cloned().collect::<Vec<_>>().join("; "))
 }

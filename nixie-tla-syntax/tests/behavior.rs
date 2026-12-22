@@ -475,6 +475,100 @@ fn an_abbreviation_of_an_extended_temporal_definition_is_seen_through() {
     assert_eq!(f.fairness[0].rendered, "WF_x(Next)");
 }
 
+/// Fairness reached through a named instance (mitos's `Ancestors`: `K ==
+/// INSTANCE Kernel WITH th <- k_th, …`, `Fairness == K!Fairness /\
+/// WF_vars(Finish)`). The member is temporal-level where it is defined and
+/// nothing but fairness, so it is a fairness conjunct of the formula: reported
+/// as the node `K!Fairness` itself, in the module that writes it, for the
+/// checker to lower through the instance. A temporal member that is anything
+/// else is declined as a role is.
+#[test]
+fn fairness_reached_through_a_named_instance_is_a_fairness_clause() {
+    let s = Scratch::new(
+        "named-instance-fairness",
+        &[
+            (
+                "Base.tla",
+                "---- MODULE Base ----\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1\n\
+                 Step == x' = x\nFairness == WF_x(Next) /\\ SF_x(Step)\n\
+                 Liveness == [](x >= 0)\nSpec == Init /\\ [][Next]_x /\\ Fairness\n====\n",
+            ),
+            (
+                "M.tla",
+                "---- MODULE M ----\nVARIABLE y\nK == INSTANCE Base WITH x <- y\n\
+                 Init == y = 0\nNext == y' = y + 1\nFinish == y' = y\nvars == <<y>>\n\
+                 Fairness == K!Fairness /\\ WF_vars(Finish)\n\
+                 Spec == Init /\\ [][Next]_vars /\\ Fairness\n====\n",
+            ),
+        ],
+    );
+    let spec = Loader::new().load(&s.path("M.tla")).expect("loads");
+    let root = spec.root_module().expect("root");
+    let f = safety_form(&spec, root, &check_spec(&spec), "Spec").expect("decomposes");
+    assert_eq!(named(&f), ("Init", "Next"));
+    let rendered: Vec<&str> = f.fairness.iter().map(|c| c.rendered.as_str()).collect();
+    assert_eq!(rendered, ["K!Fairness", "WF_vars(Finish)"]);
+    // The clause as written, where it is written; and not every `WF` in it
+    // is weak: `SF_x(Step)` is in `Base`'s.
+    assert_eq!(f.fairness[0].home.name.name, "M");
+    assert!(!f.fairness[0].weak);
+    // The member behind a bare abbreviation alone (`Fairness == K!Fairness`
+    // and nothing else in it): the report reads the abbreviation as
+    // constant-level, since it cannot resolve `K!Fairness` – a lower bound,
+    // and the definition is classified by the member's own level.
+    let s = Scratch::new(
+        "named-instance-fairness-alone",
+        &[
+            (
+                "Base.tla",
+                "---- MODULE Base ----\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1\n\
+                 Step == x' = x\nFairness == WF_x(Next)\n====\n",
+            ),
+            (
+                "M.tla",
+                "---- MODULE M ----\nVARIABLE y\nK == INSTANCE Base WITH x <- y\n\
+                 Init == y = 0\nNext == y' = y + 1\nvars == <<y>>\nFairness == K!Fairness\n\
+                 Spec == Init /\\ [][Next]_vars /\\ Fairness\n====\n",
+            ),
+        ],
+    );
+    let spec = Loader::new().load(&s.path("M.tla")).expect("loads");
+    let root = spec.root_module().expect("root");
+    let f = safety_form(&spec, root, &check_spec(&spec), "Spec").expect("decomposes");
+    assert_eq!(named(&f), ("Init", "Next"));
+    assert!(
+        f.init.is_empty() || f.init.len() == 1,
+        "no temporal clause taken for an initial predicate"
+    );
+    let rendered: Vec<&str> = f.fairness.iter().map(|c| c.rendered.as_str()).collect();
+    assert_eq!(rendered, ["K!Fairness"]);
+    // A temporal member that is not fairness: declined by name, as before.
+    let s = Scratch::new(
+        "named-instance-liveness",
+        &[
+            (
+                "Base.tla",
+                "---- MODULE Base ----\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1\n\
+                 Liveness == [](x >= 0)\n====\n",
+            ),
+            (
+                "M.tla",
+                "---- MODULE M ----\nVARIABLE y\nK == INSTANCE Base WITH x <- y\n\
+                 Init == y = 0\nNext == y' = y + 1\nvars == <<y>>\n\
+                 Spec == Init /\\ [][Next]_vars /\\ K!Liveness\n====\n",
+            ),
+        ],
+    );
+    let spec = Loader::new().load(&s.path("M.tla")).expect("loads");
+    let root = spec.root_module().expect("root");
+    match safety_form(&spec, root, &check_spec(&spec), "Spec") {
+        Err(BehaviorFormError::Unsupported(UnsupportedClause::Other { rendered, .. })) => {
+            assert_eq!(rendered, "K!Liveness");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// `MC.tla` instantiating the specification without naming it, which makes
 /// its members visible unprefixed – `tlaplus-examples`' own model files.
 #[test]
@@ -882,6 +976,56 @@ fn a_guard_the_configuration_replaces_is_read_as_replaced() {
             UnsupportedClause::Other { .. }
         ))
     ));
+}
+
+/// A fairness definition the configuration **replaces** is read as replaced
+/// too (mitos's mutants write `Fairness <- Mut_Fairness` to drop a conjunct):
+/// `Fairness` abbreviating `WF_x(Next) /\ SF_x(Step)`, replaced by a
+/// definition of `WF_x(Next)` alone, reports the one clause. Read as
+/// parsed, the walk assumed both, and a property the mutant breaks was
+/// proved.
+#[test]
+fn a_fairness_abbreviation_the_configuration_replaces_is_read_as_replaced() {
+    let spec = single(
+        r#"---- MODULE Replaced ----
+VARIABLE x
+Init == x = 0
+Next == x' = x + 1 \/ (x' = x)
+Step == x = 0 /\ x' = 1
+Fairness == WF_x(Next) /\ SF_x(Step)
+Mut_Fairness == WF_x(Next)
+Spec == Init /\ [][Next]_x /\ Fairness
+====
+"#,
+    );
+    let module = spec.root_module().expect("a root module");
+    let reports = check_spec(&spec);
+    let replaced = |n: &str| {
+        (n == "Fairness")
+            .then(|| visible_definition(&spec, module, "Mut_Fairness"))
+            .flatten()
+            .map(|d| (d.module, d.body))
+    };
+    let f = nixie_tla_syntax::safety_form_configured(
+        &spec,
+        module,
+        &reports,
+        "Spec",
+        &|_| None,
+        &replaced,
+    )
+    .expect("decomposes");
+    assert_eq!(named(&f), ("Init", "Next"));
+    assert_eq!(
+        f.fairness
+            .iter()
+            .map(|c| c.rendered.as_str())
+            .collect::<Vec<_>>(),
+        ["WF_x(Next)"]
+    );
+    // As parsed: both clauses.
+    let f = safety_form(&spec, module, &reports, "Spec").expect("decomposes");
+    assert_eq!(f.fairness.len(), 2);
 }
 
 #[test]

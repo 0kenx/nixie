@@ -434,58 +434,259 @@ fn a_safety_property_is_checked_on_every_step_and_state() {
         matches!(&v, Verdict::NoError { proved } if proved.len() == 2),
         "{v:?}"
     );
-    // A step that fails `[A]_v`, nothing restricting the behaviours: the
-    // path to it, then stuttering.
+    // A step that fails `[A]_v`: the path to it, through the step, as TLC
+    // reports an implied action.
     let (v, _) = run(
         STEPS,
         "SPECIFICATION Free\nPROPERTY Small\nCHECK_DEADLOCK FALSE\n",
     );
-    let Verdict::Property {
-        trace, cycle_at, ..
+    let Verdict::Safety {
+        name,
+        trace,
+        step: true,
     } = v
     else {
         panic!("expected `Small` violated on the step to 3, got {v:?}");
     };
+    assert_eq!(name, "Small");
     assert_eq!(trace.states.len(), 4);
-    assert_eq!(cycle_at, 3);
     assert_eq!(
         trace.states[3][&nixie_tla::Name::from("x")].to_string(),
         "3"
     );
-    // A state that fails `[]P`.
+    // A state that fails `[]P`: an implied invariant.
     let (v, _) = run(
         STEPS,
         "SPECIFICATION Free\nPROPERTY Below\nCHECK_DEADLOCK FALSE\n",
     );
-    let Verdict::Property {
-        trace, cycle_at, ..
+    let Verdict::Safety {
+        name,
+        trace,
+        step: false,
     } = v
     else {
         panic!("expected `Below` violated at 2, got {v:?}");
     };
-    assert_eq!((trace.states.len(), cycle_at), (3, 2));
+    assert_eq!(name, "Below");
+    assert_eq!(trace.states.len(), 3);
+    assert_eq!(
+        trace.states[2][&nixie_tla::Name::from("x")].to_string(),
+        "2"
+    );
 }
 
+/// A property's `[]P` and `[][A]_v` conjuncts are implied invariants and
+/// implied actions: TLC checks them on every state and step and reports the
+/// violation where it is, whatever fairness the specification states
+/// (`SpecProcessor.processConfigProps` for the split, `doNextCheckImplied`
+/// for the check). So does this engine.
+///
+/// Deferred to the graph search under fairness – exact, since the path may
+/// lie on no fair behaviour – they were never decided on a graph without
+/// end: mitos's `Boxes.SteerIntoAny`, a mutant, was `Unknown` after fifty
+/// million states where TLC reports the violation at depth 4, and its
+/// `Allowance.NoBackoff` likewise.
 #[test]
-fn under_fairness_a_failed_step_goes_to_the_graph() {
-    // Fair: the step to 3 lies on a fair behaviour, which the graph search
-    // finds.
+fn a_property_s_safety_conjuncts_are_reported_whatever_the_fairness() {
+    // Fair: the step to 3 lies on a fair behaviour.
     let (v, _) = run(
         STEPS,
         "SPECIFICATION Fair\nPROPERTY Small\nCHECK_DEADLOCK FALSE\n",
     );
-    assert!(matches!(v, Verdict::Property { .. }), "{v:?}");
-    // `WF_x(Jump)`: `Jump` is enabled everywhere and no step takes it, so no
-    // behaviour is fair and every property holds. The step that fails
-    // `Small` is on no fair behaviour: reporting it would be a false
-    // counterexample.
+    assert!(
+        matches!(&v, Verdict::Safety { name, step: true, .. } if name == "Small"),
+        "{v:?}"
+    );
+    // `WF_x(Jump)`: `Jump` is enabled everywhere and no step takes it, so
+    // no behaviour is fair at all. The step that fails `Small` lies on no
+    // fair behaviour, and TLC reports it all the same – as does this engine.
     let (v, _) = run(
         STEPS,
-        "SPECIFICATION Unfair\nPROPERTIES Small Below\nCHECK_DEADLOCK FALSE\n",
+        "SPECIFICATION Unfair\nPROPERTY Small\nCHECK_DEADLOCK FALSE\n",
+    );
+    let Verdict::Safety {
+        name,
+        trace,
+        step: true,
+    } = v
+    else {
+        panic!("expected `Small` violated on the step to 3, got {v:?}");
+    };
+    assert_eq!(name, "Small");
+    assert_eq!(trace.states.len(), 4);
+    // And the `[]P` conjunct, as an implied invariant: at 2.
+    let (v, _) = run(
+        STEPS,
+        "SPECIFICATION Unfair\nPROPERTY Below\nCHECK_DEADLOCK FALSE\n",
+    );
+    let Verdict::Safety {
+        name,
+        trace,
+        step: false,
+    } = v
+    else {
+        panic!("expected `Below` violated at 2, got {v:?}");
+    };
+    assert_eq!(name, "Below");
+    assert_eq!(trace.states.len(), 3);
+}
+
+/// The specification's fairness reached through a named instance of no
+/// parameters (mitos's `Ancestors`: `K == INSTANCE Kernel WITH th <- k_th,
+/// …`, `Fairness == K!Fairness /\ WF_vars(Finish)`). The clause is read as
+/// the node `K!Fairness`, and each of its `WF`/`SF` nodes is lowered through
+/// the instance, under the substitution: the step is `y' = y + 1` on the
+/// model's own variable. Lowered in the instantiated module's scope alone it
+/// would read a variable the model does not have.
+///
+/// With the fairness assumed, the loop that stays at 0 is unfair – `Step` is
+/// enabled there and never taken – and `Ends` holds; without it, that loop
+/// is a counterexample.
+#[test]
+fn fairness_reached_through_a_named_instance_is_assumed_under_its_substitution() {
+    let spec = loaded(
+        &[
+            (
+                "Base",
+                r"---- MODULE Base ----
+VARIABLE x
+Step == x < 3 /\ x' = x + 1
+Fairness == WF_x(Step)
+====",
+            ),
+            (
+                "M",
+                r"---- MODULE M ----
+VARIABLE y
+K == INSTANCE Base WITH x <- y
+Init == y = 0
+Next == K!Step \/ (y' = y)
+vars == <<y>>
+Fairness == K!Fairness
+Spec == Init /\ [][Next]_vars /\ Fairness
+Plain == Init /\ [][Next]_vars
+Ends == <>(y > 0)
+====",
+            ),
+        ],
+        "M",
+    );
+    let (v, _) = run_loaded(
+        &spec,
+        "SPECIFICATION Spec\nPROPERTY Ends\nCHECK_DEADLOCK FALSE\n",
     );
     assert!(
-        matches!(&v, Verdict::NoError { proved } if proved.len() == 2),
+        matches!(&v, Verdict::NoError { proved } if proved.as_slice() == ["Ends"]),
         "{v:?}"
+    );
+    let (v, _) = run_loaded(
+        &spec,
+        "SPECIFICATION Plain\nPROPERTY Ends\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        matches!(v, Verdict::Property { ref name, .. } if name == "Ends"),
+        "{v:?}"
+    );
+}
+
+/// A property whose antecedent assumes fairness (mitos's `RemoteSends`:
+/// `AllTold == (~Cut /\ ~Mortal /\ Delivers) => \A w \in Writers : <>[](cs[w]
+/// = "finished")`, with `Delivers` a conjunction of `SF_vars`). A behaviour
+/// that violates it is one that satisfies the antecedent and not the claim,
+/// and satisfying the antecedent is satisfying its fairness: the fairness is
+/// assumed of that property's own search, beside the specification's, and
+/// the other conjuncts of the antecedent stay as written.
+const ANTECEDENT: &str = r#"
+---- MODULE Antecedent ----
+VARIABLE x
+CONSTANT Cut
+Init == x = 0
+Deliver == x = 0 /\ x' = 1
+Next == Deliver \/ (x' = x)
+vars == <<x>>
+Delivers == SF_vars(Deliver)
+Spec == Init /\ [][Next]_vars
+AllTold == (~Cut /\ Delivers) => <>(x = 1)
+Undelivered == <>(x = 1)
+====
+"#;
+
+#[test]
+fn a_property_s_antecedent_fairness_is_assumed_of_its_own_search() {
+    // The loop that stays at 0 is unfair under `SF_vars(Deliver)` – `Deliver`
+    // is enabled there and never taken – so `AllTold` holds; the same claim
+    // without the antecedent is violated by that loop.
+    let (v, _) = run(
+        ANTECEDENT,
+        "SPECIFICATION Spec\nCONSTANTS Cut = FALSE\nPROPERTIES AllTold Undelivered\n\
+         CHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        matches!(v, Verdict::Property { ref name, .. } if name == "Undelivered"),
+        "{v:?}"
+    );
+    let (v, _) = run(
+        ANTECEDENT,
+        "SPECIFICATION Spec\nCONSTANTS Cut = FALSE\nPROPERTY AllTold\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        matches!(&v, Verdict::NoError { proved } if proved.as_slice() == ["AllTold"]),
+        "{v:?}"
+    );
+    // The antecedent's other conjunct, read as written: with `Cut` true the
+    // property holds of every behaviour, and nothing is assumed.
+    let (v, _) = run(
+        ANTECEDENT,
+        "SPECIFICATION Spec\nCONSTANTS Cut = TRUE\nPROPERTIES AllTold Undelivered\n\
+         CHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        matches!(v, Verdict::Property { ref name, .. } if name == "Undelivered"),
+        "{v:?}"
+    );
+}
+
+/// A recursive operator reached through an instance with a `WITH` clause
+/// (mitos's `Rows`: `C == INSTANCE Capabilities WITH life <- c_life, …`, and
+/// Capabilities' `RECURSIVE Under(_)`, reached from `C!Revoke`). It is called
+/// under the instance's substitution, as at the root, and not inlined into
+/// the depth limit, which left `Next` unlowerable. The body reads the
+/// substituted variable: lowered in the instantiated module's own scope it
+/// would name one the model does not have.
+#[test]
+fn a_recursive_operator_is_called_through_a_substituting_instance() {
+    let spec = loaded(
+        &[
+            (
+                "Base",
+                r"---- MODULE Base ----
+VARIABLE src
+RECURSIVE Under(_)
+Under(S) == LET T == S \cup {e \in src : e \notin S} IN IF T = S THEN S ELSE Under(T)
+Reach == Under({})
+====",
+            ),
+            (
+                "M",
+                r"---- MODULE M ----
+VARIABLE s, t
+K == INSTANCE Base WITH src <- s
+Init == s = {1, 2} /\ t = K!Reach()
+Next == t' = t /\ s' = s
+Whole == t = {1, 2}
+Spec == Init /\ [][Next]_<<s, t>>
+====",
+            ),
+        ],
+        "M",
+    );
+    let (v, stats) = run_loaded(
+        &spec,
+        "SPECIFICATION Spec\nINVARIANT Whole\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        matches!(&v, Verdict::NoError { .. }) && stats.states == 1,
+        "{v:?} {stats:?}"
     );
 }
 
