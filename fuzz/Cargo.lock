@@ -365,7 +365,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "nixie"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "nixie-core",
  "nixie-math",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-base"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "hashbrown 0.17.2",
  "nixie-time",
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-core"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "bumpalo",
  "hashbrown 0.17.2",
@@ -430,7 +430,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-math"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "hashbrown 0.17.2",
  "libm",
@@ -449,7 +449,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-nlsat"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "nixie-math",
  "nixie-time",
@@ -462,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-proof"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "nixie-base",
  "nixie-time",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-sat"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "hashbrown 0.17.2",
  "libm",
@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-solver"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "hashbrown 0.17.2",
  "nixie-core",
@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-theories"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "hashbrown 0.17.2",
  "nixie-core",
@@ -535,7 +535,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-time"
-version = "0.4.3"
+version = "0.4.4"
 
 [[package]]
 name = "no-std-compat"
