@@ -31,6 +31,8 @@ mod bmc;
 mod choose;
 #[path = "cli.rs"]
 mod cli;
+#[path = "compositions.rs"]
+mod compositions;
 #[path = "comprehensions.rs"]
 mod comprehensions;
 #[path = "config_driven.rs"]

@@ -519,6 +519,19 @@ impl<'a> Lowerer<'a> {
                 if let Some(sym) = builtin_operator_symbol(&id.name) {
                     return Some(Binding::BuiltinOp(sym));
                 }
+                // An instanced module's own operator; one it was given has
+                // a scope no binding carries, and is no argument here.
+                match self.ctx_resolve(&id.name) {
+                    Some(CtxResolution::Def(def)) => {
+                        return Some(Binding::Op {
+                            params: def.params.clone(),
+                            body: def.body,
+                            env: None,
+                        });
+                    }
+                    Some(_) => return None,
+                    None => {}
+                }
                 let def = self.defs.get(&id.name)?;
                 Some(Binding::Op {
                     params: def.params.clone(),
@@ -534,6 +547,14 @@ impl<'a> Lowerer<'a> {
     }
 
     pub(crate) fn lookup(&self, name: &str) -> Option<Binding<'a>> {
-        self.scopes.iter().rev().find_map(|s| s.get(name).cloned())
+        for s in self.scopes.iter().rev() {
+            if let Some(b) = s.get(name) {
+                return Some(b.clone());
+            }
+            if s.contains_key(INSTANCE_BOUNDARY) {
+                return None;
+            }
+        }
+        None
     }
 }

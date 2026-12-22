@@ -280,7 +280,7 @@ fn an_inline_next_state_action_is_the_role() {
     assert_eq!(f.init_name(), Some("Init2"));
     assert!(f.next_name().is_none());
     match &f.next {
-        RoleSource::Expr { expr, home } => {
+        RoleSource::Expr { expr, home, .. } => {
             assert_eq!(nixie_tla_syntax::behavior::brief(expr), "x' = x + 1");
             assert_eq!(home.name.name, "Config");
         }
@@ -542,7 +542,8 @@ fn fairness_reached_through_a_named_instance_is_a_fairness_clause() {
     );
     let rendered: Vec<&str> = f.fairness.iter().map(|c| c.rendered.as_str()).collect();
     assert_eq!(rendered, ["K!Fairness"]);
-    // A temporal member that is not fairness: declined by name, as before.
+    // A temporal member that is neither fairness nor a behaviour formula: what
+    // it holds is declined, with the instance it was read through.
     let s = Scratch::new(
         "named-instance-liveness",
         &[
@@ -563,7 +564,7 @@ fn fairness_reached_through_a_named_instance_is_a_fairness_clause() {
     let root = spec.root_module().expect("root");
     match safety_form(&spec, root, &check_spec(&spec), "Spec") {
         Err(BehaviorFormError::Unsupported(UnsupportedClause::Other { rendered, .. })) => {
-            assert_eq!(rendered, "K!Liveness");
+            assert_eq!(rendered, "[](x >= 0) (read through `K`)");
         }
         other => panic!("{other:?}"),
     }
@@ -609,11 +610,14 @@ fn a_specification_visible_through_an_open_instance_resolves() {
     );
 }
 
-/// A named instance's member is written `I!Spec`, and the roles behind it
-/// would have to resolve through the instance's substitution. Declined by
-/// name rather than half-resolved.
+/// A behaviour formula reached through a named instance (a
+/// composition's `Y == INSTANCE M WITH k <- y_k, …`, `Spec == Y!Spec`):
+/// its conjuncts are classified in the instanced module, each read through
+/// the instance – the roles as `Y!Init`, `Y!Next`, lowered by the checker
+/// under the substitution. A parameterised instance's member is still
+/// declined: there is no one substitution to read it through.
 #[test]
-fn a_named_instance_member_is_declined_by_name() {
+fn a_behaviour_formula_reached_through_a_named_instance_is_read_through_it() {
     let s = Scratch::new(
         "named-instance",
         &[
@@ -627,12 +631,38 @@ fn a_named_instance_member_is_declined_by_name() {
     );
     let spec = Loader::new().load(&s.path("M.tla")).expect("loads");
     let root = spec.root_module().expect("root");
-    match safety_form(&spec, root, &check_spec(&spec), "Spec") {
-        Err(BehaviorFormError::Unsupported(UnsupportedClause::Other { rendered, .. })) => {
-            assert_eq!(rendered, "I!Spec");
-        }
-        other => panic!("{other:?}"),
-    }
+    let f = safety_form(&spec, root, &check_spec(&spec), "Spec").expect("decomposes");
+    assert_eq!(named(&f), ("Init", "Next"));
+    assert_eq!(f.through(), ["I"]);
+    assert_eq!(f.init[0].through(), ["I"]);
+    assert_eq!(f.next.through(), ["I"]);
+    assert_eq!(f.home().name.name, "Base");
+    assert_eq!(f.init[0].describe(), "I!Init");
+    assert_eq!(f.next.describe(), "I!Next");
+    // The fairness of the instanced formula: a clause read through the
+    // instance too.
+    let s = Scratch::new(
+        "named-instance-fair",
+        &[
+            (
+                "Base.tla",
+                "---- MODULE Base ----\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1\n\
+                 Fairness == WF_x(Next)\nSpec == Init /\\ [][Next]_x /\\ Fairness\n====\n",
+            ),
+            (
+                "M.tla",
+                "---- MODULE M ----\nVARIABLE y\nI == INSTANCE Base WITH x <- y\n\
+                 Spec == I!Spec\n====\n",
+            ),
+        ],
+    );
+    let spec = Loader::new().load(&s.path("M.tla")).expect("loads");
+    let root = spec.root_module().expect("root");
+    let f = safety_form(&spec, root, &check_spec(&spec), "Spec").expect("decomposes");
+    assert_eq!(f.fairness.len(), 1);
+    assert_eq!(f.fairness[0].rendered, "WF_x(Next)");
+    assert_eq!(f.fairness[0].home.name.name, "Base");
+    assert_eq!(f.fairness[0].through, ["I"]);
     // A parameterised instance's member, as Apalache's own test61 has it
     // (`ISpec == IM(y)!Spec`): the same refusal, with the application.
     let s = Scratch::new(

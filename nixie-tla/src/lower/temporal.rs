@@ -326,7 +326,9 @@ impl<'a> Lowerer<'a> {
         q: &nixie_tla_syntax::ast::QualName,
         span: Span,
     ) -> Result<Option<Temporal>> {
-        let Some((inst, member_name, member, inst_name)) = self.temporal_member_def(q) else {
+        let Some((inst, member_name, member, inst_name)) =
+            self.temporal_member_def(self.current_module().or(self.root), q)
+        else {
             return Ok(None);
         };
         let report = self.module_levels(inst.module);
@@ -343,54 +345,24 @@ impl<'a> Lowerer<'a> {
     /// `I!X`, a member of a named instance that is a temporal-level
     /// definition of the instantiated module: the module defining `X` and
     /// `X`'s body, which a reader walks itself **under the instance's
-    /// substitution** ([`Self::enter_named_instance`]) – the fairness
+    /// substitution** ([`Self::lower_expr_through`]) – the fairness
     /// decomposition of a `SPECIFICATION`'s `K!Fairness`, whose nodes are
-    /// read one by one. `None` where it is anything else: not through an
+    /// read one by one. `q` is read as `home` reads it: `I` is an instance
+    /// `home` or a module it extends declares. `None` where it is anything else: not through an
     /// instance, a built-in or a parameterised one, a member that is no
     /// definition, takes arguments or is not temporal-level.
     #[must_use]
     pub fn named_temporal_member(
         &self,
+        home: &'a Module,
         q: &nixie_tla_syntax::ast::QualName,
     ) -> Option<(&'a Module, &'a Expr)> {
-        let (inst, member_name, member, _) = self.temporal_member_def(q)?;
+        let (inst, member_name, member, _) = self.temporal_member_def(Some(home), q)?;
         let level = match self.module_levels.get(&inst.module.name.name) {
             Some(r) => r.level_of(member_name),
             None => nixie_tla_syntax::level::check_module(inst.module).level_of(member_name),
         };
         (level == Some(nixie_tla_syntax::Level::Temporal)).then_some((inst.module, member.body))
-    }
-
-    /// Enter the named instance of `I!X` ([`Self::named_temporal_member`])
-    /// for a lowering of the reader's own: the instance's context pushed as
-    /// [`Self::enter_instance`] pushes it, left in force until the caller
-    /// calls [`Self::leave_instance`]. What is lowered in between means what
-    /// it means in `X`, under the substitution.
-    ///
-    /// # Errors
-    ///
-    /// The instance's substitutions, where one does not lower.
-    pub fn enter_named_instance(
-        &mut self,
-        q: &nixie_tla_syntax::ast::QualName,
-        span: Span,
-    ) -> Result<()> {
-        if self.named_temporal_member(q).is_none() {
-            return Err(LowerError::unsupported(
-                &format!(
-                    "`{}!{}`",
-                    q.path.first().map_or("", |i| i.name.as_str()),
-                    q.path.last().map_or("", |i| i.name.as_str())
-                ),
-                "it is not a temporal-level member of a named instance of no parameters",
-                span,
-            ));
-        }
-        let (inst, member_name, _, inst_name) = self
-            .temporal_member_def(q)
-            .expect("checked by `named_temporal_member`");
-        let inst = inst.clone();
-        self.enter_instance(&inst, member_name, Some(inst_name), span)
     }
 
     /// The body of the temporal-level, zero-argument definition `name`
@@ -427,19 +399,20 @@ impl<'a> Lowerer<'a> {
         temporal.then_some((module, body))
     }
 
-    /// The named instance `q`'s path opens (`I`), its nullary member `X`
+    /// The named instance `q`'s path opens (`I`) as `home` reads it, its nullary member `X`
     /// with the body the walk expands, and the instance's name – when the
     /// path is `I!X` through a real instance of no parameters whose target
     /// defines `X` as a zero-argument operator. `None` otherwise.
     fn temporal_member_def<'q>(
         &self,
+        home: Option<&'a Module>,
         q: &'q nixie_tla_syntax::ast::QualName,
     ) -> Option<(Instantiation<'a>, &'q str, Def<'a>, &'q str)> {
         if q.path.len() != 2 {
             return None;
         }
         let (inst_name, member_name) = (q.path[0].name.as_str(), q.path[1].name.as_str());
-        let inst = self.instances.get(inst_name)?;
+        let inst = self.instance_in(home, inst_name)?;
         if inst.builtin || !inst.params.is_empty() {
             return None;
         }
@@ -454,7 +427,9 @@ impl<'a> Lowerer<'a> {
     /// ([`Self::temporal_member`]'s case): the module defining it says so,
     /// by the report it was given or by its own alone.
     fn member_is_temporal(&self, q: &nixie_tla_syntax::ast::QualName) -> bool {
-        let Some((inst, member_name, _, _)) = self.temporal_member_def(q) else {
+        let Some((inst, member_name, _, _)) =
+            self.temporal_member_def(self.current_module().or(self.root), q)
+        else {
             return false;
         };
         let level = match self.module_levels.get(&inst.module.name.name) {

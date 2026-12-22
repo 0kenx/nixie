@@ -698,12 +698,19 @@ impl<'a> Spec {
             let now = planned.get(at).map_or(at, |now| Rc::as_ptr(&now));
             marks.insert(now, mark.clone());
         }
+        // A next-state action read through an instance (`Spec == Y!Spec`) is
+        // one substituted body to TLC, which enters none of its definitions:
+        // every step of it is `UnnamedAction`.
+        let whole = !roles.next.through().is_empty();
+        if whole {
+            marks.clear();
+        }
         // TLC's names for the steps of `next` ([`names`]): the marks resolved
         // into one role per node the enumeration walks through, with SANY's
         // levels of the arguments and the evaluator for a constant bound.
         let step_root = match &roles.next {
-            nixie_tla_syntax::RoleSource::Name { name, .. } => Name::from(name.as_str()),
-            nixie_tla_syntax::RoleSource::Expr { .. } => Name::from("UnnamedAction"),
+            nixie_tla_syntax::RoleSource::Name { name, .. } if !whole => Name::from(name.as_str()),
+            _ => Name::from("UnnamedAction"),
         };
         let actions = {
             let _scope = nixie_tla::RecursiveScope::enter(Rc::clone(&folded_recursive));
@@ -2085,23 +2092,31 @@ fn level_in<'a>(
 fn fairness_clauses<'a>(
     h: &'a Expr,
     home: &'a Module,
+    through: &[String],
     spec: &'a LoadedSpec,
     reports: &[(String, nixie_tla_syntax::LevelReport)],
     low: &mut Lowerer<'a>,
 ) -> Option<Vec<FairnessClause<'a>>> {
     let mut e = h;
     let mut m = home;
+    // The conjuncts of `K!Fairness` are read through `K`, as it is.
+    let mut inner = through.to_vec();
     while let ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } = &e.kind {
         e = inner;
     }
     let expanded = match &e.kind {
-        ExprKind::Name(q) if q.is_qualified() => low.named_temporal_member(q),
+        ExprKind::Name(q) if q.is_qualified() => low.named_temporal_member(home, q),
         ExprKind::Name(q) => q.base().and_then(|id| low.temporal_named(m, &id.name)),
         _ => None,
     };
     let body = match expanded {
         Some((module, body)) => {
             m = module;
+            if let ExprKind::Name(q) = &e.kind
+                && q.is_qualified()
+            {
+                inner.extend(q.path.first().map(|i| i.name.clone()));
+            }
             body
         }
         None => e,
@@ -2113,7 +2128,7 @@ fn fairness_clauses<'a>(
         } => {
             let mut clauses = Vec::new();
             for item in items {
-                clauses.extend(fairness_clauses(item, m, spec, reports, low)?);
+                clauses.extend(fairness_clauses(item, m, &inner, spec, reports, low)?);
             }
             return Some(clauses);
         }
@@ -2129,6 +2144,7 @@ fn fairness_clauses<'a>(
         span: h.span,
         expr: h,
         home,
+        through: through.to_vec(),
     }])
 }
 
@@ -2170,7 +2186,7 @@ fn property_parts<'a>(
         implication(c).is_some_and(|(h, _)| {
             surface_conjuncts(h)
                 .into_iter()
-                .any(|x| fairness_clauses(x, module, spec, reports, low).is_some())
+                .any(|x| fairness_clauses(x, module, &[], spec, reports, low).is_some())
         })
     };
     // No conjunct assumes fairness: the property as lowered, as it always was.
@@ -2187,7 +2203,7 @@ fn property_parts<'a>(
         let mut clauses = Vec::new();
         let mut others = Vec::new();
         for conjunct in surface_conjuncts(h) {
-            match fairness_clauses(conjunct, module, spec, reports, low) {
+            match fairness_clauses(conjunct, module, &[], spec, reports, low) {
                 Some(found) => clauses.extend(found),
                 None => others.push(conjunct),
             }

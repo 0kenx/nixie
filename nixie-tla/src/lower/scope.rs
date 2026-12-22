@@ -317,7 +317,10 @@ impl<'a> Lowerer<'a> {
             .scopes
             .iter()
             .flatten()
-            .filter(|(_, b)| matches!(b, Binding::Bound(_) | Binding::Value(_)))
+            .filter(|(name, b)| {
+                matches!(b, Binding::Bound(_) | Binding::Value(_))
+                    && name.as_str() != INSTANCE_BOUNDARY
+            })
             .map(|(name, _)| name)
             .collect();
         names.sort_unstable();

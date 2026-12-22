@@ -91,6 +91,8 @@ fn spec_lasso(
             .map(|expr| nixie_tla_syntax::RoleSource::Expr {
                 expr,
                 home: form.home(),
+                // Read through the instance the roles are, when they are.
+                through: form.through().to_vec(),
             }),
     };
     let mut tm = TermManager::new();
@@ -448,16 +450,19 @@ P == [](x = 0)
         init: vec![nixie_tla_syntax::RoleSource::Name {
             name: "Init".to_string(),
             home: module,
+            through: Vec::new(),
         }],
         next: nixie_tla_syntax::RoleSource::Name {
             name: "Next".to_string(),
             home: module,
+            through: Vec::new(),
         },
         inv: &["P"],
         constraints: &[],
         subscript: Some(nixie_tla_syntax::RoleSource::Expr {
             expr: &prime,
             home: module,
+            through: Vec::new(),
         }),
     };
     let mut tm = TermManager::new();

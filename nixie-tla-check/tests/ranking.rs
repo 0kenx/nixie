@@ -64,6 +64,8 @@ fn prove(src: &str, cfg: &str, prop: &str) -> Result<(Outcome, Bmc), String> {
             .map(|expr| nixie_tla_syntax::RoleSource::Expr {
                 expr,
                 home: form.home(),
+                // Read through the instance the roles are, when they are.
+                through: form.through().to_vec(),
             }),
     };
     let mut tm = TermManager::new();

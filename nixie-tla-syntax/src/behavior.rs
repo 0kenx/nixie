@@ -104,7 +104,8 @@ pub struct SafetyForm<'m> {
     /// function a stuttering step leaves unchanged. A bounded safety check
     /// has no use for it (the module docs); a liveness check has – a lasso
     /// of `Init /\ [][Next]_vars` may stutter, and it stutters on **these**
-    /// variables (issue #51).
+    /// variables (issue #51). Read through the instance the roles are, when
+    /// they are ([`SafetyForm::through`]).
     pub subscript: Option<&'m Expr>,
     /// The conjuncts guarded by a constant (`Fair => WF_vars(A)`, `IF Fair
     /// THEN … ELSE …`) whose guard the configuration's constants settled,
@@ -158,6 +159,14 @@ impl<'m> SafetyForm<'m> {
             RoleSource::Expr { .. } => None,
         }
     }
+
+    /// The named instances the roles are read through, outermost first, when
+    /// the behaviour formula is a member of one (`Spec == Y!Spec`): the
+    /// subscript is read through them too. Empty at the root.
+    #[must_use]
+    pub fn through(&self) -> &[String] {
+        self.next.through()
+    }
 }
 
 /// One role of the safety fragment: a definition's name, or a formula the
@@ -170,6 +179,12 @@ pub enum RoleSource<'m> {
         name: String,
         /// The module whose scope the name is read in.
         home: &'m Module,
+        /// The named instances the name is read through, outermost first,
+        /// when the behaviour formula is a member of one (`Spec == Y!Spec`,
+        /// whose own `Spec` may be another's member): the role is then
+        /// `Y!Init`, `Y!Next`, lowered under their substitutions. Empty at
+        /// the root.
+        through: Vec<String>,
     },
     /// A formula written in the specification itself (`[Next \/ Terminate]_v`
     /// has `Next \/ Terminate` for its action), read in `home`'s scope.
@@ -178,6 +193,9 @@ pub enum RoleSource<'m> {
         expr: &'m Expr,
         /// The module whose scope its names are read in.
         home: &'m Module,
+        /// The named instances the formula is read through ([`Self::Name`]'s
+        /// `through`); empty at the root.
+        through: Vec<String>,
     },
 }
 
@@ -190,13 +208,32 @@ impl<'m> RoleSource<'m> {
         }
     }
 
+    /// The named instances the role is read through, outermost first.
+    #[must_use]
+    pub fn through(&self) -> &[String] {
+        match self {
+            Self::Name { through, .. } | Self::Expr { through, .. } => through,
+        }
+    }
+
     /// The role as a line names it: the definition's name, or the formula
     /// rendered briefly and marked as written inline.
     #[must_use]
     pub fn describe(&self) -> String {
         match self {
-            Self::Name { name, .. } => name.clone(),
-            Self::Expr { expr, .. } => format!("{} (written inline)", brief(expr)),
+            Self::Name { name, through, .. } => {
+                let mut path = through.clone();
+                path.push(name.clone());
+                path.join("!")
+            }
+            Self::Expr { expr, through, .. } if through.is_empty() => {
+                format!("{} (written inline)", brief(expr))
+            }
+            Self::Expr { expr, through, .. } => format!(
+                "{} (written inline, read through `{}`)",
+                brief(expr),
+                through.join("!")
+            ),
         }
     }
 }
@@ -220,6 +257,13 @@ pub struct FairnessClause<'m> {
     pub expr: &'m Expr,
     /// The module the conjunct was written in, where its names resolve.
     pub home: &'m Module,
+    /// The named instances the clause is read through, outermost first,
+    /// when the behaviour formula is a member of one (`Spec == Y!Spec`, with
+    /// `Fairness` a conjunct of `Y!Spec`'s body): each `WF`/`SF` node is
+    /// lowered through them, under their substitutions. Empty at the root.
+    /// A clause that is itself a member (`K!Fairness`) does not count its
+    /// own instance here: `expr` names it.
+    pub through: Vec<String>,
 }
 
 /// A definition visible by bare name in a module, and where it lives.
@@ -595,7 +639,58 @@ const MAX_ABBREVIATIONS: usize = 32;
 /// folding it (`Owed == Returns`, `Returns == Owed` is no formula).
 const MAX_GUARD_DEFINITIONS: usize = 32;
 
+/// A conjunct still to classify: the module it is written in, and the named
+/// instances it is read through, outermost first.
+type Conjunct<'s> = (&'s Module, &'s Expr, Vec<String>);
+
 impl<'s, 'f> Walk<'s, 'f> {
+    /// Whether `q`, a member of a named instance `module` declares, is a
+    /// temporal-level definition. A level report resolves no name of another
+    /// module, so it reads a definition made of such members (`Spec ==
+    /// K!Spec`, `K!Safe /\ K!Fairness`) as constant-level: its conjuncts are
+    /// followed to the members they stand for, [`MAX_ABBREVIATIONS`] of them
+    /// at most.
+    fn member_is_temporal(&self, module: &'s Module, q: &'s crate::ast::QualName) -> bool {
+        let mut pending = vec![(module, q)];
+        for _ in 0..MAX_ABBREVIATIONS {
+            let Some((module, q)) = pending.pop() else {
+                return false;
+            };
+            let found = if q.is_qualified() {
+                named_instance_member(self.spec, module, q)
+            } else {
+                q.base().and_then(|id| {
+                    let d = visible_definition(self.spec, module, &id.name)
+                        .filter(|d| d.params.is_empty())?;
+                    Some((d.module, d, id.name.as_str()))
+                })
+            };
+            let Some((target, d, member)) = found else {
+                continue;
+            };
+            if (self.level_of)(target, member) == Some(Level::Temporal) {
+                return true;
+            }
+            let mut conjuncts = vec![d.body];
+            while let Some(e) = conjuncts.pop() {
+                match &e.kind {
+                    ExprKind::Paren(inner) => conjuncts.push(inner),
+                    ExprKind::Junction {
+                        kind: Junct::And,
+                        items,
+                    } => conjuncts.extend(items),
+                    ExprKind::Infix { op, lhs, rhs, .. } if op == "/\\" => {
+                        conjuncts.push(lhs);
+                        conjuncts.push(rhs);
+                    }
+                    ExprKind::Name(q) => pending.push((d.module, q)),
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
     /// Flatten `expr` – as written in `module` – into conjuncts, descending
     /// through `/\` lists, parentheses and temporal-level abbreviations, and
     /// classify each. The first unpreservable one, in source order, is the
@@ -606,21 +701,24 @@ impl<'s, 'f> Walk<'s, 'f> {
         expr: &'s Expr,
         parts: &mut Parts<'s>,
     ) -> Result<(), BehaviorFormError> {
-        let mut stack: Vec<(&'s Module, &'s Expr)> = vec![(module, expr)];
-        while let Some((m, e)) = stack.pop() {
+        // With each conjunct, the named instances it is read through: a
+        // behaviour formula that is a member of one (`Spec == Y!Spec`) has
+        // its conjuncts read through it.
+        let mut stack: Vec<Conjunct<'s>> = vec![(module, expr, Vec::new())];
+        while let Some((m, e, through)) = stack.pop() {
             match &e.kind {
-                ExprKind::Paren(inner) => stack.push((m, inner)),
+                ExprKind::Paren(inner) => stack.push((m, inner, through)),
                 ExprKind::Junction {
                     kind: Junct::And,
                     items,
-                } => stack.extend(items.iter().rev().map(|i| (m, i))),
+                } => stack.extend(items.iter().rev().map(|i| (m, i, through.clone()))),
                 ExprKind::Infix { op, lhs, rhs, .. } if op == "/\\" => {
                     // Right then left, so the left is popped first: source
                     // order, for a diagnostic that does not move about.
-                    stack.push((m, rhs));
-                    stack.push((m, lhs));
+                    stack.push((m, rhs, through.clone()));
+                    stack.push((m, lhs, through));
                 }
-                _ => self.classify(m, e, parts, &mut stack)?,
+                _ => self.classify(m, e, through, parts, &mut stack)?,
             }
         }
         Ok(())
@@ -630,11 +728,17 @@ impl<'s, 'f> Walk<'s, 'f> {
         &mut self,
         module: &'s Module,
         e: &'s Expr,
+        through: Vec<String>,
         parts: &mut Parts<'s>,
-        stack: &mut Vec<(&'s Module, &'s Expr)>,
+        stack: &mut Vec<Conjunct<'s>>,
     ) -> Result<(), BehaviorFormError> {
+        let path = through.join("!");
         let other = || UnsupportedClause::Other {
-            rendered: brief(e),
+            rendered: if path.is_empty() {
+                brief(e)
+            } else {
+                format!("{} (read through `{path}`)", brief(e))
+            },
             span: e.span,
         };
         // A conjunct guarded by the configuration's constants: the guard is
@@ -646,7 +750,7 @@ impl<'s, 'f> Walk<'s, 'f> {
                 holds,
             });
             if let Some(rest) = rest {
-                stack.push((module, rest));
+                stack.push((module, rest, through));
             }
             return Ok(());
         }
@@ -674,7 +778,7 @@ impl<'s, 'f> Walk<'s, 'f> {
                             },
                         ));
                     }
-                    parts.next = Some((role_of(body, module), subscript.as_ref()));
+                    parts.next = Some((role_of(body, module, through), subscript.as_ref()));
                     Ok(())
                 }
                 // `[]` of an action-level formula that is not `[A]_v`:
@@ -693,6 +797,7 @@ impl<'s, 'f> Walk<'s, 'f> {
                     span: e.span,
                     expr: e,
                     home: module,
+                    through,
                 });
                 Ok(())
             }
@@ -712,6 +817,7 @@ impl<'s, 'f> Walk<'s, 'f> {
                         span: e.span,
                         expr: e,
                         home: module,
+                        through,
                     });
                     Ok(())
                 }
@@ -736,6 +842,7 @@ impl<'s, 'f> Walk<'s, 'f> {
                             span: e.span,
                             expr: e,
                             home: module,
+                            through,
                         });
                         Ok(())
                     }
@@ -782,11 +889,7 @@ impl<'s, 'f> Walk<'s, 'f> {
                         .as_ref()
                         .is_some_and(|d| match &unwrap_parens(d.body).kind {
                             ExprKind::Name(q) if q.is_qualified() => {
-                                matches!(
-                                    named_instance_member(self.spec, d.module, q),
-                                    Some((target, _, member))
-                                        if (self.level_of)(target, member) == Some(Level::Temporal)
-                                )
+                                self.member_is_temporal(d.module, q)
                             }
                             _ => false,
                         });
@@ -812,7 +915,7 @@ impl<'s, 'f> Walk<'s, 'f> {
                     return match definition {
                         Some(d) if self.descended < MAX_ABBREVIATIONS => {
                             self.descended += 1;
-                            stack.push((d.module, d.body));
+                            stack.push((d.module, d.body, through));
                             Ok(())
                         }
                         _ => Err(BehaviorFormError::Unsupported(other())),
@@ -821,26 +924,31 @@ impl<'s, 'f> Walk<'s, 'f> {
                 parts.init.push(RoleSource::Name {
                     name: id.name.clone(),
                     home: module,
+                    through,
                 });
                 Ok(())
             }
-            // A member of a **named** instance (`I!Spec`, `IM(y)!Spec`): the
-            // roles behind it would have to resolve through the instance's
-            // substitution, a path this lookup does not take. Declined by
-            // name rather than half-resolved.
+            // A member of a **named** instance of no parameters (`I!Spec`,
+            // `K!Fairness`; `IM(y)!Spec` is declined, a parameterised
+            // instance being no member to read). Two readings.
             //
-            // Fairness is the exception. `K!Fairness`, a temporal-level
-            // member of an instance of no parameters whose body is nothing
-            // but fairness, is a fairness conjunct of the formula as it
+            // A temporal-level member whose body is nothing but fairness
+            // (`K!Fairness`) is a fairness conjunct of the formula as it
             // stands: reported as the node `K!Fairness` itself, and assumed
             // by a checker that lowers it **through** the instance, under
-            // the substitution (`nixie_tla_check::fairness`). A temporal
-            // member that is anything else is refused as any clause is.
+            // the substitution (`nixie_tla_check::fairness`), inside any
+            // instance the formula is already read through.
+            //
+            // Any other temporal-level member is the behaviour formula
+            // itself, read through the instance (`Spec == Y!Spec`, for
+            // a composition's `Y == INSTANCE M WITH k <- y_k, …`): its
+            // conjuncts are classified in the instanced module, each read
+            // through `Y` – the roles as `Y!Init`, `Y!Next`, the fairness
+            // through the same instance. A parameterised instance's member
+            // and an unresolvable one are declined by name.
             ExprKind::Name(q) if q.is_qualified() => {
                 match named_instance_member(self.spec, module, q) {
-                    Some((target, d, member))
-                        if (self.level_of)(target, member) == Some(Level::Temporal) =>
-                    {
+                    Some((target, d, _)) if self.member_is_temporal(module, q) => {
                         match fairness_only(self.spec, target, self.level_of, d.body) {
                             Some(weak) => {
                                 parts.fairness.push(FairnessClause {
@@ -850,7 +958,15 @@ impl<'s, 'f> Walk<'s, 'f> {
                                     span: e.span,
                                     expr: e,
                                     home: module,
+                                    through,
                                 });
+                                Ok(())
+                            }
+                            None if self.descended < MAX_ABBREVIATIONS => {
+                                self.descended += 1;
+                                let mut inner = through;
+                                inner.extend(q.path.first().map(|i| i.name.clone()));
+                                stack.push((target, d.body, inner));
                                 Ok(())
                             }
                             None => Err(BehaviorFormError::Unsupported(other())),
@@ -869,7 +985,7 @@ impl<'s, 'f> Walk<'s, 'f> {
             // was already classified above.
             _ => match syntactic_level(e, module, self.level_of) {
                 Level::Constant | Level::State => {
-                    parts.init.push(role_of(e, module));
+                    parts.init.push(role_of(e, module, through));
                     Ok(())
                 }
                 Level::Action | Level::Temporal => Err(BehaviorFormError::Unsupported(other())),
@@ -989,15 +1105,17 @@ impl<'s> Walk<'s, '_> {
 
 /// The role a conjunct names: its name when it is a single unqualified
 /// identifier, otherwise the formula itself.
-fn role_of<'m>(e: &'m Expr, module: &'m Module) -> RoleSource<'m> {
+fn role_of<'m>(e: &'m Expr, module: &'m Module, through: Vec<String>) -> RoleSource<'m> {
     match bare_name(e) {
         Some(name) => RoleSource::Name {
             name: name.to_string(),
             home: module,
+            through,
         },
         None => RoleSource::Expr {
             expr: unwrap_parens(e),
             home: module,
+            through,
         },
     }
 }
