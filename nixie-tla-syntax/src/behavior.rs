@@ -790,10 +790,24 @@ impl<'s, 'f> Walk<'s, 'f> {
                             }
                             _ => false,
                         });
-                let descend = match (self.level_of)(module, &id.name) {
-                    Some(Level::Temporal) | Some(Level::Action) => true,
-                    _ => through_member,
-                };
+                // A replacement's body is classified by what it visibly
+                // contains too: the report knows the name it replaces, not
+                // the definition put in its place, and `Fairness <-
+                // Mut_Fairness` with `Mut_Fairness == WF_y(Next)` read as
+                // constant-level – an initial predicate, lowered into the
+                // `WF` node it is not.
+                let replaced_level = replaced.is_some().then(|| {
+                    syntactic_level(
+                        definition.as_ref().map_or(e, |d| d.body),
+                        module,
+                        &self.level_of,
+                    )
+                });
+                let descend = matches!(
+                    (self.level_of)(module, &id.name),
+                    Some(Level::Temporal) | Some(Level::Action)
+                ) || through_member
+                    || matches!(replaced_level, Some(Level::Temporal) | Some(Level::Action));
                 if descend {
                     return match definition {
                         Some(d) if self.descended < MAX_ABBREVIATIONS => {
