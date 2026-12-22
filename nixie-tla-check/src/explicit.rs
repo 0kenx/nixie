@@ -28,7 +28,7 @@
 //! own before it is reported, or a proof that none exists. The fairness a
 //! lasso is held to is the specification's own and, for a property that
 //! assumes fairness in its antecedent (`Delivers => …`), that too
-//! ([`Spec::property_fairness`]).
+//! (`Spec::property_fairness`).
 //!
 //! `NoError` is therefore a **proof** for the configuration, as TLC's is:
 //! the reachable states were exhausted. What it rests on is the evaluator
