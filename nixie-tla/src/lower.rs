@@ -174,7 +174,19 @@ pub(crate) enum SubstSource<'a> {
     /// `CONSTANT P(_, _)` and `Q` takes arguments. Applied at each use of
     /// `P` inside `M`, as an operator parameter is; never lowered to one
     /// value, because an operator has none.
-    Op(Def<'a>),
+    Op(OpSubst<'a>),
+}
+
+/// An operator substituted for a declared operator constant, with where it
+/// was written: its body means what it means there, not in the module it is
+/// applied in, which may call another thing by a name the body reads.
+#[derive(Debug, Clone)]
+pub(crate) struct OpSubst<'a> {
+    def: Def<'a>,
+    /// The lexical environment at the instance.
+    env: Env<'a>,
+    /// The instance contexts in force there, outermost first.
+    ctx: Vec<Rc<InstanceCtx<'a>>>,
 }
 
 /// The instance being looked through while lowering.
@@ -183,12 +195,12 @@ pub(crate) enum SubstSource<'a> {
 /// module and through *its* substitution, not against the module doing the
 /// instantiating.
 #[derive(Debug)]
-struct InstanceCtx<'a> {
+pub(crate) struct InstanceCtx<'a> {
     module: &'a Module,
     subst: HashMap<String, KeraRef>,
     /// The operator substitutions of this instance, by the declared name
     /// they replace (see [`SubstSource::Op`]).
-    ops: HashMap<String, Def<'a>>,
+    ops: HashMap<String, OpSubst<'a>>,
     /// Whether the module is read in its own scope: an instance with no
     /// substitution and no parameters, declared by the module itself
     /// ([`Lowerer::lower_extended`]) – how a definition of a module the
@@ -198,6 +210,13 @@ struct InstanceCtx<'a> {
     /// there, which is not so under a substitution.
     identity: bool,
 }
+
+/// The key that marks a scope as the first of an instanced module: a name
+/// not bound from there up is not bound ([`Lowerer::lookup`]), whatever the
+/// scopes around the use of the instance bind. In the scope itself, and not
+/// an index beside the stack, since an operator argument's lexical
+/// environment replaces the stack while its body is lowered. No identifier.
+const INSTANCE_BOUNDARY: &str = "!";
 
 /// A recursive operator whose body is to be lowered once
 /// ([`Lowerer::recursive_definitions`]): the name its calls carry, its
@@ -222,11 +241,14 @@ struct SavedScopes<'a> {
     defs: Vec<(String, Option<Def<'a>>)>,
 }
 
+/// An instance a `LET` names, and the module the `LET` is written in.
+type LetInstance<'a> = (Option<&'a Module>, Instantiation<'a>);
+
 /// What a `LET`'s definitions shadowed – each name's previous binding, in
 /// the order they were entered – for [`Lowerer::exit_let`] to restore.
 type LetScope<'a> = (
     Vec<(String, Option<Def<'a>>)>,
-    Vec<(String, Option<Instantiation<'a>>)>,
+    Vec<(String, Option<LetInstance<'a>>)>,
 );
 
 /// A user operator definition available for inlining.
@@ -1523,12 +1545,20 @@ pub struct Lowerer<'a> {
     /// Per-module definitions, so a name inside an instantiated module
     /// resolves against that module rather than against the flat root view.
     module_defs: HashMap<String, HashMap<String, Def<'a>>>,
-    /// Named instantiations, `I == INSTANCE M …`.
-    instances: HashMap<String, Instantiation<'a>>,
+    /// The named instantiations `I == INSTANCE M …` of each module, by the
+    /// module that declares them: two modules of one specification may each
+    /// name an instance `K`, and neither name means anything in the other
+    /// ([`Lowerer::instance`]).
+    module_instances: HashMap<String, HashMap<String, Instantiation<'a>>>,
+    /// The named instantiations of the `LET`s open now, each with the module
+    /// its `LET` is written in.
+    instances: HashMap<String, LetInstance<'a>>,
     /// Unnamed `INSTANCE M …`, whose members are visible without a prefix.
     open_instances: Vec<Instantiation<'a>>,
     /// The instance contexts currently being looked through, innermost last.
     ctx: Vec<Rc<InstanceCtx<'a>>>,
+    /// The contexts set aside while a substituted operator's body is read.
+    ctx_saves: Vec<Vec<Rc<InstanceCtx<'a>>>>,
     /// Function definitions `f[x \in S] == e`, which denote a *value* rather
     /// than an operator and so are expanded as `[x \in S |-> e]` at use sites.
     funs: HashMap<String, (&'a [Bound], &'a Expr)>,
@@ -1651,6 +1681,11 @@ pub struct Lowerer<'a> {
     /// The recursive operators called so far whose bodies are not lowered
     /// yet, in the order first called.
     rec_pending: Vec<PendingRec<'a>>,
+    /// The instance contexts a recursive definition's key names by address
+    /// ([`Lowerer::rec_key`]), kept as long as the keys are: one dropped, a
+    /// later context could be allocated at its address and take its
+    /// definitions for its own.
+    rec_contexts: Vec<Rc<InstanceCtx<'a>>>,
     /// The recursive operators' definitions, lowered
     /// ([`Lowerer::recursive_definitions`]).
     rec_defs: std::collections::BTreeMap<String, crate::kera::RecDef>,
@@ -1888,7 +1923,7 @@ pub(crate) enum Frame<'a> {
     /// they shadowed, in the same order.
     PopLetDefs(
         Vec<(String, Option<Def<'a>>)>,
-        Vec<(String, Option<Instantiation<'a>>)>,
+        Vec<(String, Option<LetInstance<'a>>)>,
     ),
     /// Push a ready-made kernel value (a record field name in an `EXCEPT`
     /// path, which has no surface expression of its own).
@@ -1905,7 +1940,7 @@ pub(crate) enum Frame<'a> {
         subst_names: Vec<String>,
         /// The operator substitutions, in order – carried in the frame, not
         /// on the value stack: an operator has no value to push.
-        subst_ops: Vec<(String, Def<'a>)>,
+        subst_ops: Vec<(String, OpSubst<'a>)>,
         /// The member's own parameters, bound to the popped arguments.
         member_params: Rc<[(String, usize)]>,
         /// What to mark the member's lowered body as, for the action names
@@ -1916,6 +1951,12 @@ pub(crate) enum Frame<'a> {
     },
     /// Leave an instance.
     PopInstanceCtx,
+    /// Read what follows under these instance contexts, the ones in force
+    /// set aside until [`Frame::LeaveCtx`]: a substituted operator's body
+    /// ([`OpSubst`]).
+    EnterCtx(Vec<Rc<InstanceCtx<'a>>>),
+    /// Put back the contexts [`Frame::EnterCtx`] set aside.
+    LeaveCtx,
     /// Remember the lowered form of a nullary module-level definition.
     CacheStore(String),
 }
@@ -1928,7 +1969,10 @@ impl<'a> Lowerer<'a> {
             defs: HashMap::default(),
             constants: HashMap::default(),
             module_defs: HashMap::default(),
+            module_instances: HashMap::default(),
             instances: HashMap::default(),
+            ctx_saves: Vec::new(),
+            rec_contexts: Vec::new(),
             open_instances: Vec::new(),
             ctx: Vec::new(),
             funs: HashMap::default(),
@@ -2333,11 +2377,41 @@ impl<'a> Lowerer<'a> {
         if let Some(v) = ctx.subst.get(name) {
             return Some(CtxResolution::Value(Rc::clone(v)));
         }
-        if let Some(def) = ctx.ops.get(name) {
+        if let Some(op) = ctx.ops.get(name) {
+            return Some(CtxResolution::Op(op.clone()));
+        }
+        if let Some(def) = self
+            .module_defs
+            .get(&ctx.module.name.name)
+            .and_then(|d| d.get(name))
+        {
             return Some(CtxResolution::Def(def.clone()));
         }
-        let def = self.module_defs.get(&ctx.module.name.name)?.get(name)?;
-        Some(CtxResolution::Def(def.clone()))
+        // Under an identity context the module is one the root extends, and
+        // the flat view the caller turns to holds what it sees. An instanced
+        // module sees names the root may define otherwise – what it extends,
+        // its functions, the members of its unnamed instances – and they
+        // are looked for in it first: `Y!H`, with `H == Ext` and `Ext` of a
+        // module `Y`'s extends, read the root's own `Ext`.
+        if ctx.identity {
+            return None;
+        }
+        match self.definition_in(ctx.module, name)? {
+            // A definition the configuration pinned a value for (`CONSTANT N
+            // = 3`), as the root sees it: the caller reads the value.
+            Defined::Op(def)
+                if self.constants.contains_key(name)
+                    && self
+                        .defs
+                        .get(name)
+                        .is_some_and(|d| std::ptr::eq(d.body, def.body)) =>
+            {
+                None
+            }
+            Defined::Op(def) => Some(CtxResolution::Def(def)),
+            Defined::Fun(bounds, body) => Some(CtxResolution::Fun(bounds, body)),
+            Defined::Open(inst) => Some(CtxResolution::Open(inst)),
+        }
     }
 
     /// `FoldFunction(op, base, fun)` / `FoldFunctionOnSet(op, base, fun,
@@ -2418,6 +2492,22 @@ enum CtxResolution<'a> {
     Value(KeraRef),
     /// A definition of the instantiated module, to be looked through as well.
     Def(Def<'a>),
+    /// A declared operator constant of it, replaced by an operator.
+    Op(OpSubst<'a>),
+    /// A function definition of it.
+    Fun(&'a [Bound], &'a Expr),
+    /// A member of an unnamed instance of it.
+    Open(Instantiation<'a>),
+}
+
+/// What a module sees a name defined as ([`Lowerer::definition_in`]).
+pub(crate) enum Defined<'a> {
+    /// `Op(x) == e`.
+    Op(Def<'a>),
+    /// `f[x \in S] == e`.
+    Fun(&'a [Bound], &'a Expr),
+    /// A member of an unnamed `INSTANCE`.
+    Open(Instantiation<'a>),
 }
 
 /// The children `Frame::Build` will find on the value stack, in order, for the

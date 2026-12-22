@@ -4,6 +4,14 @@
 
 use super::*;
 
+/// An instance's substitutions ([`Lowerer::instance_substitutions`]): the
+/// names replaced by values, the operators, and the values' sources.
+type Substitutions<'a> = (
+    Vec<String>,
+    Vec<(String, OpSubst<'a>)>,
+    Vec<SubstSource<'a>>,
+);
+
 impl<'a> Lowerer<'a> {
     /// Register every operator definition in `module` for inlining.
     ///
@@ -105,7 +113,7 @@ impl<'a> Lowerer<'a> {
                 };
                 match name {
                     Some(n) => {
-                        self.instances.insert(n, inst);
+                        self.declare_instance(module, n, inst);
                     }
                     None => self.open_instances.push(inst),
                 }
@@ -134,7 +142,7 @@ impl<'a> Lowerer<'a> {
         };
         match name {
             Some(n) => {
-                self.instances.insert(n, inst);
+                self.declare_instance(module, n, inst);
             }
             None => self.open_instances.push(inst),
         }
@@ -297,7 +305,7 @@ impl<'a> Lowerer<'a> {
     /// Whether `qualifier` names an `INSTANCE` of a built-in module, whose
     /// members are the built-in operators (see [`Instantiation::builtin`]).
     pub(crate) fn is_builtin_instance(&self, qualifier: &str) -> bool {
-        self.instances.get(qualifier).is_some_and(|i| i.builtin)
+        self.instance(qualifier).is_some_and(|i| i.builtin)
     }
 
     /// Whether `name` is a nullary member of some **unnamed** instance –
@@ -313,6 +321,20 @@ impl<'a> Lowerer<'a> {
         })
     }
 
+    /// The user's definition of the operator symbol `op` where the lowering
+    /// now reads: an instanced module's own, or a `LET`'s, and never the
+    /// root's in its place.
+    pub(crate) fn symbol_def(&self, op: &str) -> Option<Def<'a>> {
+        let flat = self.defs.get(op);
+        match self.ctx.last() {
+            Some(c) if !c.identity => match self.definition_in(c.module, op) {
+                Some(Defined::Op(def)) => Some(def),
+                _ => flat.filter(|d| !d.cacheable).cloned(),
+            },
+            _ => flat.cloned(),
+        }
+    }
+
     /// Inline a user-defined operator that was written in operator position.
     pub(crate) fn push_symbol_inline(
         &mut self,
@@ -321,7 +343,7 @@ impl<'a> Lowerer<'a> {
         span: Span,
         stack: &mut Vec<Frame<'a>>,
     ) -> Result<()> {
-        let Some(def) = self.defs.get(op).cloned() else {
+        let Some(def) = self.symbol_def(op) else {
             return Err(LowerError::unsupported(
                 &format!("the operator `{op}`"),
                 "internal: it was reported as defined but is not",
@@ -357,13 +379,13 @@ impl<'a> Lowerer<'a> {
     /// applied to `args`.
     pub(crate) fn push_instance_member(
         &mut self,
-        inst_name: &'a str,
-        member: &'a str,
+        inst_name: &str,
+        member: &str,
         args: &[&'a Expr],
         span: Span,
         stack: &mut Vec<Frame<'a>>,
     ) -> Result<()> {
-        let Some(inst) = self.instances.get(inst_name).cloned() else {
+        let Some(inst) = self.instance(inst_name).cloned() else {
             return Err(LowerError::unsupported(
                 &format!("`{inst_name}!{member}`"),
                 "no `INSTANCE` with that name is in scope, or the instantiated module was \
@@ -476,8 +498,127 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// Leave an instance entered by [`Self::enter_instance`] or
-    /// [`Self::enter_named_instance`].
+    /// The nullary member `member` read through a chain of named instances,
+    /// outermost first, each named where the one before it is declared: a
+    /// behaviour formula's role reached through them (`Spec == Y!Spec`:
+    /// `Y!Init`, `Y!Next`), under their substitutions composed.
+    ///
+    /// # Errors
+    ///
+    /// An instance unknown where it is named, a member that is no nullary
+    /// definition of the last one's module, or a lowering error.
+    pub fn lower_member_through(
+        &mut self,
+        chain: &[String],
+        member: &str,
+        span: Span,
+    ) -> Result<KeraRef> {
+        let Some((last, outer)) = chain.split_last() else {
+            return Err(LowerError::unsupported(
+                &format!("`{member}`"),
+                "internal: a member read through no instance",
+                span,
+            ));
+        };
+        self.under_instances(outer, span, |low| {
+            let mut stack: Vec<Frame<'a>> = Vec::new();
+            low.push_instance_member(last, member, &[], span, &mut stack)?;
+            low.run_frames(stack, span)
+        })
+    }
+
+    /// `expr`, written in the module the chain of named instances leads to,
+    /// read through the chain ([`Self::lower_member_through`]): the
+    /// subscript of a behaviour formula reached through an instance
+    /// (`[][Next]_vars`, with `vars` the instanced module's), a part of one
+    /// of its fairness conditions.
+    ///
+    /// # Errors
+    ///
+    /// An instance unknown where it is named, a substitution that does not
+    /// lower, and `expr`, as [`Self::lower`] does.
+    pub fn lower_expr_through(&mut self, chain: &[String], expr: &'a Expr) -> Result<KeraRef> {
+        self.under_instances(chain, expr.span, |low| low.lower(expr))
+    }
+
+    /// Run `read` with the chain's instances entered from the root's scope,
+    /// and leave every one entered, whether or not it failed.
+    fn under_instances<T>(
+        &mut self,
+        chain: &[String],
+        span: Span,
+        read: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        self.lower_module = self.root.or(self.lower_module);
+        let depth = self.ctx.len();
+        let entered = chain.iter().try_for_each(|name| {
+            let Some(inst) = self.instance(name).cloned() else {
+                return Err(LowerError::unsupported(
+                    &format!("`{name}!…`"),
+                    "no `INSTANCE` with that name is in scope, or the instantiated module was \
+                     not found on the search path",
+                    span,
+                ));
+            };
+            self.enter_instance(&inst, "", None, span)
+        });
+        let out = entered.and_then(|()| read(self));
+        while self.ctx.len() > depth {
+            self.leave_instance();
+        }
+        out
+    }
+
+    /// Record `name == INSTANCE …` as declared by `module`.
+    fn declare_instance(&mut self, module: &'a Module, name: String, inst: Instantiation<'a>) {
+        self.module_instances
+            .entry(module.name.name.clone())
+            .or_default()
+            .insert(name, inst);
+    }
+
+    /// The instance `name` names where the lowering now reads: one of a `LET`
+    /// open in the module being read; else one that module declares, or a
+    /// module it extends; else one of a `LET` open elsewhere. Failing all – a reader that did not say which module it is in –
+    /// the one instance of that name in the specification, if there is one
+    /// and no other to confuse it with.
+    pub(crate) fn instance(&self, name: &str) -> Option<&Instantiation<'a>> {
+        self.instance_in(self.current_module().or(self.root), name)
+    }
+
+    /// [`Self::instance`], as `name` reads in `module`.
+    pub(crate) fn instance_in(
+        &self,
+        module: Option<&'a Module>,
+        name: &str,
+    ) -> Option<&Instantiation<'a>> {
+        let declared = |m: &'a Module| {
+            self.module_instances
+                .get(&m.name.name)
+                .and_then(|d| d.get(name))
+        };
+        let of_let = self.instances.get(name);
+        if let (Some((Some(within), inst)), Some(m)) = (of_let, module)
+            && std::ptr::eq(*within, m)
+        {
+            return Some(inst);
+        }
+        if let Some(m) = module
+            && let Some(inst) = self.extends_closure(m).into_iter().find_map(declared)
+        {
+            return Some(inst);
+        }
+        if let Some((_, inst)) = of_let {
+            return Some(inst);
+        }
+        let mut all = self.module_instances.values().filter_map(|d| d.get(name));
+        match (all.next(), all.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
+    }
+
+    /// Leave an instance entered by [`Self::enter_instance`].
     pub fn leave_instance(&mut self) {
         self.ctx.pop();
         self.scopes.pop();
@@ -540,29 +681,42 @@ impl<'a> Lowerer<'a> {
         &mut self,
         inst: &Instantiation<'a>,
         span: Span,
-    ) -> Result<(Vec<String>, Vec<(String, Def<'a>)>, Vec<SubstSource<'a>>)> {
+    ) -> Result<Substitutions<'a>> {
         let target = inst.module;
-        let declared: Vec<String> = target
-            .constants()
-            .iter()
-            .map(|d| d.name.name.clone())
-            .chain(target.variables().iter().map(|v| v.name.clone()))
-            .collect();
+        // What it extends declares counts as its own.
+        let visible = self.extends_closure(target);
+        let mut declared: Vec<String> = Vec::new();
+        for m in &visible {
+            for n in m
+                .constants()
+                .iter()
+                .map(|d| &d.name.name)
+                .chain(m.variables().iter().map(|v| &v.name))
+            {
+                if !declared.contains(n) {
+                    declared.push(n.clone());
+                }
+            }
+        }
         // A declared **operator** constant (`CONSTANT P(_, _)`) is replaced
         // by an operator, not a value: `INSTANCE ConstantOperator WITH
         // AreGood <- Equal` makes every `AreGood(a, b)` inside the module
         // `Equal(a, b)`. Lowered as a value, the replacement was an opaque
         // `AreGood` the encoder had no rule for (`ConstantOperatorImpl.tla`).
         let arity_of = |n: &str| -> usize {
-            target
-                .constants()
+            visible
                 .iter()
-                .find(|d| d.name.name == n)
-                .map_or(0, |d| d.arity)
+                .find_map(|m| {
+                    m.constants()
+                        .iter()
+                        .find(|d| d.name.name == n)
+                        .map(|d| d.arity)
+                })
+                .unwrap_or(0)
         };
         let mut subst_names: Vec<String> = Vec::new();
         let mut subst_sources: Vec<SubstSource<'a>> = Vec::new();
-        let mut subst_ops: Vec<(String, Def<'a>)> = Vec::new();
+        let mut subst_ops: Vec<(String, OpSubst<'a>)> = Vec::new();
         for (n, e) in &inst.with {
             if arity_of(n) > 0 {
                 let def = self.operator_replacement(e, n, arity_of(n), span)?;
@@ -601,7 +755,7 @@ impl<'a> Lowerer<'a> {
         &mut self,
         inst: &Instantiation<'a>,
         subst_names: Vec<String>,
-        subst_ops: Vec<(String, Def<'a>)>,
+        subst_ops: Vec<(String, OpSubst<'a>)>,
         subst_sources: Vec<SubstSource<'a>>,
         member_params: Rc<[(String, usize)]>,
         member: Member,
@@ -708,7 +862,10 @@ impl<'a> Lowerer<'a> {
             return;
         }
         let chain = match self.ctx.last() {
-            Some(c) if !c.identity => Some(self.ctx.clone()),
+            Some(c) if !c.identity => {
+                self.rec_contexts.push(Rc::clone(c));
+                Some(self.ctx.clone())
+            }
             _ => None,
         };
         self.rec_pending.push(PendingRec {
@@ -753,21 +910,51 @@ impl<'a> Lowerer<'a> {
         if let Some(def) = self.ctx.last().and_then(|c| c.ops.get(name)) {
             return Ok(SubstSource::Op(def.clone()));
         }
-        if let Some(v) = self.constants.get(name) {
+        // Inside another instance, the module it reads has names of its own
+        // before the root's: `K == INSTANCE In` in a module that defines
+        // `Most` substitutes that `Most`, whatever the root calls so. The
+        // root's was read here, and an invariant TLC reports violated held.
+        let here = self
+            .ctx
+            .last()
+            .filter(|c| !c.identity)
+            .and_then(|c| self.definition_in(c.module, name));
+        if let Some(Defined::Fun(bounds, body)) = &here {
+            return Ok(SubstSource::Fun(name.to_string(), bounds, body));
+        }
+        let own = match here {
+            Some(Defined::Op(def)) => Some(def),
+            Some(Defined::Open(_)) => {
+                return Err(LowerError::unsupported(
+                    &format!("`{name}`"),
+                    "a member of an unnamed instance substitutes for it implicitly; write \
+                     the substitution out",
+                    span,
+                ));
+            }
+            _ => None,
+        };
+        if own.is_none()
+            && let Some(v) = self.constants.get(name)
+        {
             return Ok(SubstSource::Value(Rc::clone(v)));
         }
-        if let Some(def) = self.defs.get(name) {
+        if let Some(def) = own.as_ref().or_else(|| self.defs.get(name)) {
             if def.params.is_empty() {
                 return Ok(SubstSource::Expr(def.body));
             }
             // A same-named operator for a declared operator constant – the
             // implicit form of `WITH P <- Q`.
-            let arity = inst
-                .module
-                .constants()
+            let arity = self
+                .extends_closure(inst.module)
                 .iter()
-                .find(|d| d.name.name == *name)
-                .map_or(0, |d| d.arity);
+                .find_map(|m| {
+                    m.constants()
+                        .iter()
+                        .find(|d| d.name.name == *name)
+                        .map(|d| d.arity)
+                })
+                .unwrap_or(0);
             if arity > 0 {
                 return self
                     .check_replacement_arity(def, name, arity, span)
@@ -805,6 +992,64 @@ impl<'a> Lowerer<'a> {
         ))
     }
 
+    /// What `name` is defined as where `m` is read: in `m`, in a module it
+    /// extends, or in one of theirs' unnamed instances. A module the lowering
+    /// has built in is not one to look in: its names are read as such.
+    pub(crate) fn definition_in(&self, m: &'a Module, name: &str) -> Option<Defined<'a>> {
+        for cur in self.extends_closure(m) {
+            if let Some(def) = self
+                .module_defs
+                .get(&cur.name.name)
+                .and_then(|d| d.get(name))
+            {
+                return Some(Defined::Op(def.clone()));
+            }
+            let fun = cur.units.iter().find_map(|u| match &u.kind {
+                UnitKind::FnDef {
+                    name: n,
+                    bounds,
+                    body,
+                    ..
+                } if n.name == name => Some(Defined::Fun(bounds.as_slice(), body)),
+                _ => None,
+            });
+            if fun.is_some() {
+                return fun;
+            }
+            let open = self.open_instances.iter().find(|i| {
+                !i.builtin
+                    && i.source.is_some_and(|s| std::ptr::eq(s, cur))
+                    && self
+                        .module_defs
+                        .get(&i.module.name.name)
+                        .is_some_and(|d| d.contains_key(name))
+            });
+            if let Some(inst) = open {
+                return Some(Defined::Open(inst.clone()));
+            }
+        }
+        None
+    }
+
+    /// `m` and every module it extends, nearest first, but for the built-in
+    /// ones.
+    fn extends_closure(&self, m: &'a Module) -> Vec<&'a Module> {
+        let mut out: Vec<&'a Module> = vec![m];
+        let mut at = 0;
+        while let Some(cur) = out.get(at).copied() {
+            for e in cur.extends() {
+                if let Some(x) = self.modules.get(&e.name).copied()
+                    && !builtin_module(&e.name)
+                    && !out.iter().any(|q| std::ptr::eq(*q, x))
+                {
+                    out.push(x);
+                }
+            }
+            at += 1;
+        }
+        out
+    }
+
     /// Is `name` declared as a constant or variable of `m`, or of any module
     /// `m` transitively extends? `EXTENDS` re-exports declarations, so a
     /// declaration reached through it is as good as `m`'s own.
@@ -839,7 +1084,7 @@ impl<'a> Lowerer<'a> {
         name: &str,
         arity: usize,
         span: Span,
-    ) -> Result<Def<'a>> {
+    ) -> Result<OpSubst<'a>> {
         let mut kind = e;
         while let ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } = &kind.kind {
             kind = inner;
@@ -847,7 +1092,20 @@ impl<'a> Lowerer<'a> {
         match &kind.kind {
             ExprKind::Name(q) if !q.is_qualified() => {
                 let id = q.base().expect("a name has a base");
-                if let Some(def) = self.defs.get(&id.name) {
+                let here = match self.lookup(&id.name) {
+                    None => self.ctx_resolve(&id.name),
+                    Some(_) => None,
+                };
+                let own = match here {
+                    // An operator this module was itself given.
+                    Some(CtxResolution::Op(op)) if op.def.params.len() == arity => {
+                        return Ok(op);
+                    }
+                    Some(CtxResolution::Op(op)) => Some(op.def),
+                    Some(CtxResolution::Def(def)) => Some(def),
+                    _ => None,
+                };
+                if let Some(def) = own.as_ref().or_else(|| self.defs.get(&id.name)) {
                     return if def.params.is_empty() {
                         Err(LowerError::unsupported(
                             &format!("`{name}`"),
@@ -895,14 +1153,15 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// A replacement operator's arity against the declared one.
+    /// A replacement operator, its arity checked against the declared one,
+    /// as written where the lowering now reads ([`OpSubst`]).
     pub(crate) fn check_replacement_arity(
         &self,
         def: &Def<'a>,
         name: &str,
         arity: usize,
         span: Span,
-    ) -> Result<Def<'a>> {
+    ) -> Result<OpSubst<'a>> {
         if def.params.len() != arity {
             return Err(LowerError::new(
                 LowerErrorKind::Arity {
@@ -913,10 +1172,14 @@ impl<'a> Lowerer<'a> {
                 span,
             ));
         }
-        Ok(Def {
-            params: def.params.clone(),
-            body: def.body,
-            cacheable: false,
+        Ok(OpSubst {
+            def: Def {
+                params: def.params.clone(),
+                body: def.body,
+                cacheable: false,
+            },
+            env: self.snapshot(),
+            ctx: self.ctx.clone(),
         })
     }
 }

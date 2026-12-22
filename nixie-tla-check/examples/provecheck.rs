@@ -166,6 +166,7 @@ fn main() {
                 let subscript = f.subscript.map(|expr| nixie_tla_syntax::RoleSource::Expr {
                     expr,
                     home: f.home(),
+                    through: f.through().to_vec(),
                 });
                 (
                     nixie_tla_check::bmc::SpecRoles {

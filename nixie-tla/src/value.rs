@@ -45,7 +45,19 @@ use crate::kera::Name;
 /// containers each read copied all of it. The count is atomic because a
 /// value crosses a thread: the explicit-state search's workers hand a
 /// successor's values to the table that keeps them (`nixie-tla-check`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+///
+/// # A record is the function it denotes
+///
+/// `[a |-> 1, b |-> 2]` and the function on `{"a", "b"}` with those values are
+/// one value of TLA+, and one to TLC. The two keep their spelling here – a
+/// trace writes a record and a map differently, and the decoder builds each by
+/// its sort – so equality, order and hash read **through** it: a `Record` and
+/// a `Fun` of the same pairs are equal, neither before the other, and hash
+/// alike. (A tuple needs no such rule: [`Value::fun`] builds one wherever the
+/// domain is `1..n`.) Compared by spelling, a record was never a member of a
+/// `[S -> T]` folded to the set of its functions, a type invariant that holds
+/// was reported violated, and one state was counted as two.
+#[derive(Debug, Clone)]
 pub enum Value {
     /// `TRUE` / `FALSE`.
     Bool(bool),
@@ -246,6 +258,81 @@ fn cmp_functions(a: &Value, b: &Value) -> std::cmp::Ordering {
     Ordering::Equal
 }
 
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        use Value::*;
+        match (self, other) {
+            (Bool(a), Bool(b)) => a == b,
+            (Int(a), Int(b)) => a == b,
+            (Str(a), Str(b)) => a == b,
+            // Shared containers: one allocation is equal to itself unread.
+            (Set(a), Set(b)) => a == b,
+            (Tuple(a), Tuple(b)) => a == b,
+            (Record(a), Record(b)) => a == b,
+            (Fun(a), Fun(b)) => a == b,
+            (Variant(at, a), Variant(bt, b)) => at == bt && a == b,
+            (Record(r), Fun(f)) | (Fun(f), Record(r)) => {
+                r.len() == f.len()
+                    && r.iter()
+                        .zip(f.iter())
+                        .all(|((n, x), (k, y))| matches!(k, Str(s) if s == n) && x == y)
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Value {}
+
+/// Agrees with [`PartialEq`]: a record and a map hash as the same pairs, a
+/// string key as its name alone.
+impl std::hash::Hash for Value {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Bool(b) => {
+                state.write_u8(0);
+                b.hash(state);
+            }
+            Self::Int(i) => {
+                state.write_u8(1);
+                i.hash(state);
+            }
+            Self::Str(s) => {
+                state.write_u8(2);
+                s.hash(state);
+            }
+            Self::Set(xs) => {
+                state.write_u8(3);
+                xs.hash(state);
+            }
+            Self::Tuple(xs) => {
+                state.write_u8(4);
+                xs.hash(state);
+            }
+            Self::Record(fs) => {
+                state.write_u8(5);
+                fs.hash(state);
+            }
+            Self::Variant(tag, x) => {
+                state.write_u8(6);
+                tag.hash(state);
+                x.hash(state);
+            }
+            Self::Fun(m) => {
+                state.write_u8(5);
+                state.write_usize(m.len());
+                for (k, v) in m.iter() {
+                    match k {
+                        Self::Str(s) => s.hash(state),
+                        _ => k.hash(state),
+                    }
+                    v.hash(state);
+                }
+            }
+        }
+    }
+}
+
 impl PartialOrd for Value {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
@@ -254,9 +341,9 @@ impl PartialOrd for Value {
 
 impl Ord for Value {
     /// TLC's order within a kind (see the type's documentation); the kind
-    /// itself across kinds. Two functions of different spellings that read
-    /// alike are ordered by their kind, since [`PartialEq`] finds them
-    /// different and `Ord` must agree with it.
+    /// itself across kinds. A record and a map that read alike are equal, as
+    /// [`PartialEq`] finds them; a tuple reads like neither, its domain being
+    /// `1..n`, but for the empty one.
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         use Value::*;
         match (self, other) {
@@ -266,7 +353,10 @@ impl Ord for Value {
             (Set(a), Set(b)) => a.cmp(b),
             (Variant(at, a), Variant(bt, b)) => at.cmp(bt).then_with(|| a.cmp(b)),
             (Tuple(_) | Record(_) | Fun(_), Tuple(_) | Record(_) | Fun(_)) => {
-                cmp_functions(self, other).then_with(|| kind_rank(self).cmp(&kind_rank(other)))
+                cmp_functions(self, other).then_with(|| {
+                    let tuple = |v: &Self| matches!(v, Tuple(_));
+                    tuple(other).cmp(&tuple(self))
+                })
             }
             _ => kind_rank(self).cmp(&kind_rank(other)),
         }

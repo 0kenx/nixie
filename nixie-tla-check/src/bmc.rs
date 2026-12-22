@@ -417,10 +417,12 @@ impl<'r> SpecRoles<'r> {
             init: vec![nixie_tla_syntax::RoleSource::Name {
                 name: init.to_string(),
                 home,
+                through: Vec::new(),
             }],
             next: nixie_tla_syntax::RoleSource::Name {
                 name: next.to_string(),
                 home,
+                through: Vec::new(),
             },
             inv: roles.inv,
             constraints: roles.constraints,
@@ -1227,8 +1229,12 @@ impl Bmc {
         // Action level is allowed for `Init`: a prime in it is read in the
         // initial state (below, as Apalache's `InitPrimed` pass reads it),
         // and an action-level formula is one with a prime in it.
+        // A role read through an instance is no name of the root's; its
+        // conjunct was classified where it was written.
         for role in &init {
-            if let nixie_tla_syntax::RoleSource::Name { name, .. } = role {
+            if let nixie_tla_syntax::RoleSource::Name { name, through, .. } = role
+                && through.is_empty()
+            {
                 require(
                     name,
                     "an initial predicate",
@@ -1236,7 +1242,9 @@ impl Bmc {
                 )?;
             }
         }
-        if let nixie_tla_syntax::RoleSource::Name { name, .. } = &next {
+        if let nixie_tla_syntax::RoleSource::Name { name, through, .. } = &next
+            && through.is_empty()
+        {
             require(name, "a next-state action", nixie_tla_syntax::Level::Action)?;
         }
         // The invariant levels split three ways, and only the temporal one
@@ -5205,11 +5213,23 @@ pub(crate) fn lower_role<'a>(
     module: &'a Module,
     role: &nixie_tla_syntax::RoleSource<'a>,
 ) -> core::result::Result<KeraRef, SetupError> {
+    let lowered = |why: nixie_tla::LowerError| SetupError::Lower {
+        name: role.describe(),
+        why: why.to_string(),
+    };
     match role {
-        nixie_tla_syntax::RoleSource::Name { name, home } => {
+        // Read through a named instance (`Spec == Y!Spec`): `Y!Init`,
+        // `Y!Next`, under the instance's substitution.
+        nixie_tla_syntax::RoleSource::Name { name, through, .. } if !through.is_empty() => low
+            .lower_member_through(through, name, nixie_tla_syntax::Span::default())
+            .map_err(lowered),
+        nixie_tla_syntax::RoleSource::Name { name, home, .. } => {
             lower_one(low, spec, module, home, name)
         }
-        nixie_tla_syntax::RoleSource::Expr { expr, home } => low
+        nixie_tla_syntax::RoleSource::Expr { expr, through, .. } if !through.is_empty() => {
+            low.lower_expr_through(through, expr).map_err(lowered)
+        }
+        nixie_tla_syntax::RoleSource::Expr { expr, home, .. } => low
             .lower_expr_in(module, home, expr)
             .map_err(|e| SetupError::Lower {
                 name: nixie_tla_syntax::behavior::brief(expr),

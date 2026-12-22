@@ -103,8 +103,22 @@ rather than slipping through a catch-all.
    nothing but `WF`/`SF` – is a fairness conjunct of the formula, reported
    as the node `K!Fairness` itself: the checker that assumes it lowers each
    of its nodes through the instance, under the substitution
-   (`nixie_tla_check::fairness`). A temporal member that is anything else is
-   declined as a role through an instance is. A property may assume
+   (`nixie_tla_check::fairness`). A temporal member that is anything else –
+   `Spec == Y!Spec`, a composition that behaves as the model it instances –
+   is the behaviour formula itself, read through the instance: its
+   conjuncts are classified in the instanced module, and the roles, the
+   subscript and the fairness are lowered through `Y` (`RoleSource::through`,
+   `FairnessClause::through`), through each of a chain where `Y!Spec` is a
+   member of another. Its steps are `UnnamedAction`, as TLC has them. A
+   parameterised instance's member (`IM(y)!Spec`) is declined. A named
+   instance is its module's own (`Lowerer::instance`): two modules may each
+   name one `K`. So is every name read inside an instance: a definition, a
+   function, an infix symbol or an unnamed instance's member of the
+   instanced module or of one it extends comes before anything the root, or
+   a binder or a `LET` around the use, calls the same
+   (`Lowerer::ctx_resolve`, `INSTANCE_BOUNDARY`), and an operator given for
+   a declared one (`WITH Good <- Mine`) is read where it is written
+   (`OpSubst`). A property may assume
    fairness in its antecedent – mitos's `RemoteSends` claims
    `(~Cut /\ ~Mortal /\ Delivers) => …` of a transport that delivers in
    the end – and that fairness is assumed of the property's own search on
@@ -411,7 +425,11 @@ rather than slipping through a catch-all.
     `CHOOSE` is TLC's: the least satisfying member in TLC's order of values
     (`Value.compareTo`: by size first for sets, tuples, records and
     functions), which `nixie_tla::Value` is ordered by, so that a choice
-    that is not a singleton is the same state here as there. The file is
+    that is not a singleton is the same state here as there. A record and
+    a function on the same strings are one value, equal and hashed alike
+    whichever way they are written, as they are one to TLC: a mapping
+    written `[p1 |-> …, c1 |-> …]` is a member of `[Threads -> States]`.
+    The file is
     the whole graph, so `--dump` is refused with `--reduce` and `--induct`.
     The lowerer's work budget is a hundred times the encoder's
     (`explicit::LOWERING_BUDGET`, 10,000,000 steps per role): the encoder

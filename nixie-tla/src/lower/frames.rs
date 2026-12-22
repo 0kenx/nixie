@@ -392,7 +392,15 @@ impl<'a> Lowerer<'a> {
                     // declared symbol, hard error) live in
                     // `resolve_implicit`, where the spans still point at the
                     // instance rather than at a late name error.
-                    let ops: HashMap<String, Def<'a>> = subst_ops.into_iter().collect();
+                    let ops: HashMap<String, OpSubst<'a>> = subst_ops.into_iter().collect();
+                    // What is bound around the use of a member is not in
+                    // scope in the module it is a member of.
+                    if !identity {
+                        scope.insert(
+                            INSTANCE_BOUNDARY.to_string(),
+                            Binding::Bound(Name::from(INSTANCE_BOUNDARY)),
+                        );
+                    }
                     self.ctx.push(Rc::new(InstanceCtx {
                         module,
                         subst,
@@ -401,6 +409,15 @@ impl<'a> Lowerer<'a> {
                     }));
                     self.scopes.push(scope);
                     self.instance_action.push(action);
+                }
+                Frame::EnterCtx(ctx) => {
+                    let here = core::mem::replace(&mut self.ctx, ctx);
+                    self.ctx_saves.push(here);
+                }
+                Frame::LeaveCtx => {
+                    if let Some(here) = self.ctx_saves.pop() {
+                        self.ctx = here;
+                    }
                 }
                 Frame::PopInstanceCtx => {
                     self.ctx.pop();
@@ -1099,7 +1116,7 @@ impl<'a> Lowerer<'a> {
         self.let_env_saves.push(Vec::new());
         self.let_rec_saves.push(Vec::new());
         let mut saved: Vec<(String, Option<Def<'a>>)> = Vec::new();
-        let mut saved_insts: Vec<(String, Option<Instantiation<'a>>)> = Vec::new();
+        let mut saved_insts: Vec<(String, Option<LetInstance<'a>>)> = Vec::new();
         for d in defs {
             match &d.kind {
                 UnitKind::OpDef {
@@ -1167,9 +1184,10 @@ impl<'a> Lowerer<'a> {
                         params: params.iter().map(|p| p.name.name.clone()).collect(),
                         builtin: false,
                     };
+                    let within = self.current_module().or(self.root);
                     saved_insts.push((
                         name.name.clone(),
-                        self.instances.insert(name.name.clone(), inst),
+                        self.instances.insert(name.name.clone(), (within, inst)),
                     ));
                 }
                 // A bare `INSTANCE M` unit cannot appear inside a
@@ -1468,11 +1486,11 @@ impl<'a> Lowerer<'a> {
             // The definition is registered under its spelling, so it must be
             // consulted before the built-in rules – otherwise every spec that
             // defines an infix operator fails to lower.
-            ExprKind::Infix { op, lhs, rhs, .. } if self.defs.contains_key(op.as_str()) => {
+            ExprKind::Infix { op, lhs, rhs, .. } if self.symbol_def(op).is_some() => {
                 self.push_symbol_inline(op, &[lhs, rhs], span, stack)?;
             }
             ExprKind::Prefix { op, operand, .. } | ExprKind::Postfix { op, operand, .. }
-                if self.defs.contains_key(op.as_str()) =>
+                if self.symbol_def(op).is_some() =>
             {
                 self.push_symbol_inline(op, &[operand], span, stack)?;
             }
@@ -1547,11 +1565,20 @@ impl<'a> Lowerer<'a> {
                         body: def.body,
                         span,
                         cache_as: None,
-                        env: self.let_envs.get(&id.name).cloned(),
+                        env: None,
                         applied: (&[], self.current_module()),
                     });
                 }
-                CtxResolution::Def(def) => {
+                CtxResolution::Fun(..) if self.recursing.contains(&id.name) => {
+                    values.push(Kera::Var(Name::from(id.name.clone())).rc());
+                }
+                CtxResolution::Fun(bounds, body) => {
+                    stack.push(Frame::ExpandFun(id.name.clone(), bounds, body));
+                }
+                CtxResolution::Open(inst) => {
+                    self.push_instance_body(&inst, &id.name, None, &[], span, stack)?;
+                }
+                CtxResolution::Def(def) | CtxResolution::Op(OpSubst { def, .. }) => {
                     return Err(LowerError::new(
                         LowerErrorKind::Arity {
                             name: id.name.clone(),
@@ -1718,8 +1745,36 @@ impl<'a> Lowerer<'a> {
         // operator itself, not its level.
         // Inside an instance, an application resolves against the
         // instantiated module first.
-        if self.lookup(&id.name).is_none()
-            && let Some(CtxResolution::Def(def)) = self.ctx_resolve(&id.name)
+        let resolved = match self.lookup(&id.name) {
+            None => self.ctx_resolve(&id.name),
+            Some(_) => None,
+        };
+        if let Some(CtxResolution::Open(inst)) = &resolved {
+            let arg_refs: Vec<&'a Expr> = args.iter().collect();
+            return self.push_instance_body(inst, &id.name, None, &arg_refs, span, stack);
+        }
+        // The operator substituted for a declared one: its arguments are
+        // read here, and its body where it was written.
+        if let Some(CtxResolution::Op(op)) = &resolved
+            && op.def.params.len() == args.len()
+        {
+            stack.push(Frame::LeaveCtx);
+            stack.push(Frame::Inline {
+                name: id.name.clone(),
+                params: op.def.params.clone(),
+                body: op.def.body,
+                span,
+                cache_as: None,
+                env: Some(Rc::clone(&op.env)),
+                applied: (args, self.current_module()),
+            });
+            stack.push(Frame::EnterCtx(op.ctx.clone()));
+            for a in args.iter().rev() {
+                stack.push(Frame::Expand(a));
+            }
+            return Ok(());
+        }
+        if let Some(CtxResolution::Def(def)) = resolved
             && def.params.len() == args.len()
         {
             // A recursive operator, read inside an instance, is called
@@ -1745,7 +1800,9 @@ impl<'a> Lowerer<'a> {
                 body: def.body,
                 span,
                 cache_as: None,
-                env: self.let_envs.get(&id.name).cloned(),
+                // The module's own definition, whatever a `LET` around the
+                // use of the instance calls by its name.
+                env: None,
                 applied: (args, self.current_module()),
             });
             for a in args.iter().rev() {

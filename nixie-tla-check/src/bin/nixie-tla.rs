@@ -1368,6 +1368,8 @@ fn run(args: &Args) -> u8 {
                 .map(|expr| nixie_tla_syntax::RoleSource::Expr {
                     expr,
                     home: form.home(),
+                    // Read through the instance the roles are, when they are.
+                    through: form.through().to_vec(),
                 }),
         },
         None => SpecRoles::named(

@@ -89,6 +89,8 @@ fn prove(src: &str, cfg: &str, prop: &str, max_states: usize) -> Result<(Outcome
             .map(|expr| nixie_tla_syntax::RoleSource::Expr {
                 expr,
                 home: form.home(),
+                // Read through the instance the roles are, when they are.
+                through: form.through().to_vec(),
             }),
     };
     let mut tm = TermManager::new();
@@ -353,6 +355,8 @@ fn the_bounded_answer_is_not_the_proof() {
             .map(|expr| nixie_tla_syntax::RoleSource::Expr {
                 expr,
                 home: form.home(),
+                // Read through the instance the roles are, when they are.
+                through: form.through().to_vec(),
             }),
     };
     let mut tm = TermManager::new();
@@ -568,6 +572,8 @@ fn prove_cross_checked(src: &str, cfg: &str, prop: &str) -> (Outcome, Bmc) {
             .map(|expr| nixie_tla_syntax::RoleSource::Expr {
                 expr,
                 home: form.home(),
+                // Read through the instance the roles are, when they are.
+                through: form.through().to_vec(),
             }),
     };
     let mut tm = TermManager::new();

@@ -800,6 +800,7 @@ BadSpec == x' = 1 /\ Init /\ [][Next]_x
             init: vec![nixie_tla_syntax::RoleSource::Expr {
                 expr: &action,
                 home: module,
+                through: Vec::new(),
             }],
             next: form.next.clone(),
             inv: &[],
