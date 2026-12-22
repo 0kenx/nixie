@@ -90,13 +90,15 @@ pub(crate) mod packed;
 pub(crate) mod search;
 pub(crate) mod successors;
 
-use crate::bmc::prove::{Collapsed, Constants, Envs, Facts, Graph, States, Stop};
+use crate::bmc::prove::{Collapsed, Constants, Envs, Facts, Graph, Out, States, Stop};
 use crate::bmc::{InvariantKind, SetupError, SpecRoles};
+use crate::compact::{self, Bits, Idents, Lists, Projections, Rows, StateIndex, Values};
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
 use actions::{Action, Actions};
 use names::Dot;
 use nixie_tla::kera::Name;
+use nixie_tla::memo::Ident;
 use nixie_tla::{Evaluator, Kera, KeraRef, Lowerer, Temporal, Value};
 use nixie_tla_syntax::ast::{Expr, ExprKind, Junct};
 use nixie_tla_syntax::{FairnessClause, LoadedSpec, Module, TlcConfig, UnitKind};
@@ -105,7 +107,6 @@ use std::cell::RefCell;
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
 use std::rc::Rc;
-use std::sync::Arc;
 use successors::Assignment;
 use successors::{Gen, Mode};
 
@@ -163,6 +164,8 @@ pub struct Spec {
 /// action" on every transition, and only the rest on the graph.
 #[derive(Debug, Clone)]
 struct Split {
+    /// The property, as a message names it.
+    name: String,
     /// The `P` of each `[]P` conjunct: read in every state.
     states: Vec<KeraRef>,
     /// The `[A]_v` of each `[][A]_v` conjunct: read on every step.
@@ -189,8 +192,9 @@ fn fold_temporal(t: &Temporal, f: &mut dyn FnMut(&KeraRef) -> KeraRef) -> Tempor
 }
 
 /// Take a property apart into its safety conjuncts and the rest.
-fn split_property(prop: &Temporal) -> Split {
+fn split_property(name: &str, prop: &Temporal) -> Split {
     let mut out = Split {
+        name: format!("`{name}`"),
         states: Vec::new(),
         steps: Vec::new(),
         rest: None,
@@ -483,6 +487,8 @@ impl<'a> Spec {
             _ => Kera::And(init_parts).rc(),
         };
         let next = crate::bmc::lower_role(&mut low, spec, root, &roles.next)?;
+        // What names the steps of `next` ([`names`]), and nothing else's.
+        let recorded = low.take_action_marks(&next);
 
         let mut invs = Vec::new();
         let mut action_invs = Vec::new();
@@ -614,11 +620,23 @@ impl<'a> Spec {
             .collect();
         vars.sort();
         let var_set = Rc::new(vars.iter().cloned().collect::<HashSet<_>>());
+        // Lowering is done: what it kept to share its work goes, and with it
+        // every term nothing below reads. Each step from here on frees what
+        // it alone needed before the next begins – a large model's tables
+        // per node, all kept to the end, were most of what its run held.
+        drop(assumptions);
+        drop(low);
         // Every term the run evaluates, its ground subterms folded once.
-        let mut folder = nixie_tla::Folder::new();
+        let mut folder = nixie_tla::Folder::answering(recorded.keys().copied().collect());
         let mut f = |k: &KeraRef| folder.fold(k);
-        let init = f(&init);
-        let next = f(&next);
+        let init = {
+            let lowered = init;
+            f(&lowered)
+        };
+        let next = {
+            let lowered = next;
+            f(&lowered)
+        };
         let invs: Vec<(String, KeraRef)> = invs.into_iter().map(|(n, k)| (n, f(&k))).collect();
         let action_invs: Vec<(String, KeraRef)> =
             action_invs.into_iter().map(|(n, k)| (n, f(&k))).collect();
@@ -644,14 +662,60 @@ impl<'a> Spec {
                     .collect()
             })
             .collect();
-        let state_constraints: Vec<KeraRef> = state_constraints.iter().map(&mut f).collect();
-        let action_constraints: Vec<KeraRef> = action_constraints.iter().map(&mut f).collect();
+        let state_constraints: Vec<KeraRef> =
+            state_constraints.into_iter().map(|k| f(&k)).collect();
+        let action_constraints: Vec<KeraRef> =
+            action_constraints.into_iter().map(|k| f(&k)).collect();
+        let folded_recursive = Rc::new(
+            recursive
+                .iter()
+                .map(|(n, d)| {
+                    let mut d = d.clone();
+                    d.body = f(&d.body);
+                    (n.clone(), d)
+                })
+                .collect::<nixie_tla::Map<_, _>>(),
+        );
+        // The action marks were keyed by the nodes as they were lowered; the
+        // folding and the plan rebuilt the parents of what they changed, so
+        // each mark follows its node through both.
+        let recorded: Vec<(KeraRef, nixie_tla::lower::ActionMark<'_>)> = recorded
+            .into_iter()
+            .filter_map(|(at, mark)| Some((folder.rewritten(at)?, mark)))
+            .collect();
+        drop(folder);
         // The terms evaluated at every state, their loop-invariant subterms
         // memoised (`nixie_tla::memo`). Not the initial predicate, whose
         // conjuncts assign the variables they name, nor the temporal and
         // fairness terms, which other readers take apart.
         let plan = nixie_tla::memo::plan;
         let (next, planned) = nixie_tla::memo::plan_mapped(&next);
+        let mut marks: nixie_tla::Map<*const Kera, nixie_tla::lower::ActionMark<'_>> =
+            nixie_tla::Map::default();
+        for (folded, mark) in &recorded {
+            let at = Rc::as_ptr(folded);
+            // A plan that wrapped nothing keeps every node as it was.
+            let now = planned.get(at).map_or(at, |now| Rc::as_ptr(&now));
+            marks.insert(now, mark.clone());
+        }
+        // TLC's names for the steps of `next` ([`names`]): the marks resolved
+        // into one role per node the enumeration walks through, with SANY's
+        // levels of the arguments and the evaluator for a constant bound.
+        let step_root = match &roles.next {
+            nixie_tla_syntax::RoleSource::Name { name, .. } => Name::from(name.as_str()),
+            nixie_tla_syntax::RoleSource::Expr { .. } => Name::from("UnnamedAction"),
+        };
+        let actions = {
+            let _scope = nixie_tla::RecursiveScope::enter(Rc::clone(&folded_recursive));
+            Rc::new(names::Actions::build(
+                &next,
+                &marks,
+                &mut levels,
+                &var_set,
+                step_root,
+            ))
+        };
+        drop((marks, planned, recorded));
         let invs: Vec<(String, KeraRef)> = invs.into_iter().map(|(n, k)| (n, plan(&k))).collect();
         let action_invs: Vec<(String, KeraRef)> = action_invs
             .into_iter()
@@ -682,9 +746,10 @@ impl<'a> Spec {
         let mut step_names: Vec<String> = Vec::new();
         for (name, p) in &props {
             property_step_slots.push(step_reads.len());
-            for k in split_property(p).steps {
-                step_reads.push(projection(&k));
-                step_names.push(format!("`{name}`"));
+            let sp = split_property(name, p);
+            for k in &sp.steps {
+                step_reads.push(projection(k));
+                step_names.push(sp.name.clone());
             }
         }
         let plan_state = |k: &KeraRef| nixie_tla::memo::plan_state(k, &recursive);
@@ -710,36 +775,13 @@ impl<'a> Spec {
             .collect();
         let split: Vec<Split> = props
             .iter()
-            .map(|(_, p)| {
-                let mut sp = split_property(p);
+            .map(|(name, p)| {
+                let mut sp = split_property(name, p);
                 sp.steps = sp.steps.iter().map(&plan_state).collect();
                 sp
             })
             .collect();
-        let recursive = Rc::new(
-            recursive
-                .iter()
-                .map(|(n, d)| {
-                    let mut d = d.clone();
-                    d.body = f(&d.body);
-                    (n.clone(), d)
-                })
-                .collect::<nixie_tla::Map<_, _>>(),
-        );
-        // The action marks were keyed by the nodes as they were lowered; the
-        // folding and the plan rebuilt the parents of what they changed, so
-        // each mark follows its node through both.
-        let mut marks: nixie_tla::Map<*const Kera, nixie_tla::lower::ActionMark<'_>> =
-            nixie_tla::Map::default();
-        if let Some(recorded) = low.action_marks() {
-            for (at, mark) in recorded {
-                // A plan that wrapped nothing keeps every node as it was.
-                if let Some(folded) = folder.rewritten(*at) {
-                    let now = planned.get(std::rc::Rc::as_ptr(&folded)).unwrap_or(folded);
-                    marks.insert(std::rc::Rc::as_ptr(&now), mark.clone());
-                }
-            }
-        }
+        let recursive = folded_recursive;
         // What each state invariant reads, to keep its evaluations by it.
         let invariant_reads: Vec<Option<Vec<usize>>> = invs
             .iter()
@@ -754,23 +796,6 @@ impl<'a> Spec {
                 })
             })
             .collect();
-        // TLC's names for the steps of `next` ([`names`]): the marks resolved
-        // into one role per node the enumeration walks through, with SANY's
-        // levels of the arguments and the evaluator for a constant bound.
-        let step_root = match &roles.next {
-            nixie_tla_syntax::RoleSource::Name { name, .. } => Name::from(name.as_str()),
-            nixie_tla_syntax::RoleSource::Expr { .. } => Name::from("UnnamedAction"),
-        };
-        let actions = {
-            let _scope = nixie_tla::RecursiveScope::enter(Rc::clone(&recursive));
-            Rc::new(names::Actions::build(
-                &next,
-                &marks,
-                &mut levels,
-                &var_set,
-                step_root,
-            ))
-        };
         Ok(Self {
             vars,
             invariant_reads,
@@ -1121,42 +1146,46 @@ fn primed_outside_enabled(term: &KeraRef) -> bool {
 /// its address reused.
 #[derive(Default)]
 struct Table {
-    index: nixie_tla::Map<Arc<Value>, u32>,
-    by_ident: nixie_tla::Map<nixie_tla::memo::Ident, u32>,
-    values: Vec<Arc<Value>>,
+    values: Values,
+    by_ident: Idents,
 }
 
 impl Table {
-    fn intern(&mut self, v: &Value) -> Result<u32, String> {
-        let ident = nixie_tla::memo::Ident::of(v);
-        if let Some(id) = ident
-            && let Some(&i) = self.by_ident.get(&id)
-        {
-            // `NIXIE_TLA_DEBUG_ROWS=1`: an index found by identity is the
-            // value's own (`search::row_of`).
-            if std::env::var_os("NIXIE_TLA_DEBUG_ROWS").is_some()
-                && self.values.get(i as usize).is_none_or(|x| x.as_ref() != v)
-            {
-                eprintln!(
-                    "NIXIE_TLA_DEBUG_ROWS: a value's identity found index {i} of a table whose \
-                     value is another"
-                );
-            }
-            return Ok(i);
+    /// The index of the value whose identity `id` is, that of `v`.
+    fn by_ident(&self, id: Option<&Ident>, v: &Value) -> Option<u32> {
+        let i = self.by_ident.find(&self.values, id?)?;
+        // `NIXIE_TLA_DEBUG_ROWS=1`: an index found by identity is the
+        // value's own (`search::Thread::admit`).
+        if std::env::var_os("NIXIE_TLA_DEBUG_ROWS").is_some() && self.values.get(i) != v {
+            eprintln!(
+                "NIXIE_TLA_DEBUG_ROWS: a value's identity found index {i} of a table whose \
+                 value is another"
+            );
         }
-        if let Some(&i) = self.index.get(v) {
+        Some(i)
+    }
+
+    fn intern(&mut self, v: &Value) -> Result<u32, String> {
+        match self.by_ident(Ident::of(v).as_ref(), v) {
+            Some(i) => Ok(i),
+            None => self.intern_hashed(v, compact::hash_value(v)),
+        }
+    }
+
+    /// As [`Self::intern`], of a value no identity here finds and whose
+    /// hash is known.
+    fn intern_hashed(&mut self, v: &Value, h: u32) -> Result<u32, String> {
+        if let Some(i) = self.values.find(v, h) {
             return Ok(i);
         }
         let i = u32::try_from(self.values.len())
             .map_err(|_| "more than 2^32 values of one variable".to_string())?;
-        let v = Arc::new(v.clone());
-        self.index.insert(Arc::clone(&v), i);
-        // The held copy shares `v`'s allocation: its identity is `ident`,
-        // and the table now keeps it alive.
-        if let Some(id) = ident {
-            self.by_ident.insert(id, i);
+        // The held copy shares `v`'s allocation: its identity is `v`'s, and
+        // the table now keeps it alive.
+        self.values.push(v.clone(), h, i);
+        if let Some(id) = Ident::of(v) {
+            self.by_ident.insert(&self.values, &id, i);
         }
-        self.values.push(v);
         Ok(i)
     }
 }
@@ -1165,30 +1194,54 @@ impl Table {
 /// [`States`]), a row of value indices each.
 struct Explored {
     tables: Vec<Table>,
-    rows: Vec<Arc<[u32]>>,
-    index: nixie_tla::Map<Arc<[u32]>, u32>,
+    rows: Rows,
+    index: StateIndex,
     /// The state each was first reached from; `u32::MAX` for an initial one.
     parent: Vec<u32>,
     /// Whether each state was expanded through all it enables, rather than
     /// through an ample set. What the reduction's cycle condition reads.
-    whole: Vec<bool>,
+    whole: Bits,
     initial: Vec<u32>,
     /// The edges to the successors a state was expanded through, kept when a
     /// temporal property needs the graph or the reduction checks its cycles.
-    out: Option<Vec<Vec<u32>>>,
+    out: Option<Lists>,
 }
 
 impl Explored {
+    fn new(vars: usize, want_out: bool) -> Self {
+        Self {
+            tables: (0..vars).map(|_| Table::default()).collect(),
+            rows: Rows::new(vars),
+            index: StateIndex::default(),
+            parent: Vec::new(),
+            whole: Bits::default(),
+            initial: Vec::new(),
+            out: want_out.then(Lists::default),
+        }
+    }
+
+    /// The state of `row`, first reached from `parent`, as number `i`: the
+    /// count of those before it.
+    fn push(&mut self, i: u32, row: &[u32], parent: u32) {
+        self.rows.push(row);
+        self.index.insert(&self.rows, i);
+        self.parent.push(parent);
+        self.whole.push(false);
+        if let Some(out) = self.out.as_mut() {
+            out.push_empty();
+        }
+    }
+
     fn env(&self, vars: &[Name], i: u32) -> nixie_tla::Env {
         vars.iter()
-            .zip(self.rows[i as usize].iter())
+            .zip(self.rows.row(i as usize))
             .zip(&self.tables)
-            .map(|((name, &ix), t)| (name.clone(), Value::clone(&t.values[ix as usize])))
+            .map(|((name, &ix), t)| (name.clone(), t.values.get(ix).clone()))
             .collect()
     }
 
     /// The row of a complete assignment, its values interned.
-    fn row(&mut self, vars: &[Name], a: &nixie_tla::Env) -> Result<Arc<[u32]>, String> {
+    fn row(&mut self, vars: &[Name], a: &nixie_tla::Env) -> Result<Vec<u32>, String> {
         let mut row = Vec::with_capacity(vars.len());
         for (v, table) in vars.iter().zip(&mut self.tables) {
             let Some(x) = a.get(v) else {
@@ -1198,7 +1251,7 @@ impl Explored {
             };
             row.push(table.intern(x)?);
         }
-        Ok(row.into())
+        Ok(row)
     }
 
     /// The shortest path the search took to state `i`.
@@ -1446,12 +1499,12 @@ fn search_inner(
 
     // The states the cycle condition forced whole, by their row: kept across
     // the replays, each of which re-runs the search with them whole.
-    let mut forced: HashSet<Arc<[u32]>> = HashSet::default();
+    let mut forced: HashSet<Box<[u32]>> = HashSet::default();
     let mut fallback = false;
     // A new state: interned, constrained, checked.
     let admit = |ex: &mut Explored,
                  ev: &mut Evaluator,
-                 memo: &mut [nixie_tla::Map<Vec<u32>, bool>],
+                 memo: &mut [Projections],
                  stats: &mut Stats,
                  a: &nixie_tla::Env,
                  parent: u32,
@@ -1459,7 +1512,7 @@ fn search_inner(
                  action: Option<&Name>|
      -> Result<Admit, String> {
         let row = ex.row(vars, a)?;
-        if let Some(&i) = ex.index.get(&row) {
+        if let Some(i) = ex.index.find(&ex.rows, &row) {
             // A step to a state seen before is a step of the graph all the
             // same: TLC writes the edge, and no label.
             if parent != u32::MAX
@@ -1486,13 +1539,7 @@ fn search_inner(
                 opts.max_states
             ));
         }
-        ex.index.insert(Arc::clone(&row), i);
-        ex.rows.push(Arc::clone(&row));
-        ex.parent.push(parent);
-        ex.whole.push(false);
-        if let Some(out) = ex.out.as_mut() {
-            out.push(Vec::new());
-        }
+        ex.push(i, &row, parent);
         // The state enters the graph as it enters the search, before its
         // invariants are read: an initial state with a filled node, else the
         // step that reached it and then its label, as TLC writes them.
@@ -1512,25 +1559,23 @@ fn search_inner(
             // The projection of the state onto what the invariant reads, as
             // the interned values' indices. A read set the analysis could
             // not name keeps nothing.
-            let key = spec.invariant_reads[k]
-                .as_ref()
-                .map(|pos| pos.iter().map(|&p| row[p]).collect::<Vec<u32>>());
-            if let Some(hit) = key.as_deref().and_then(|key| kept.get(key).copied()) {
+            // One that reads every variable has no two states to share a
+            // verdict between.
+            let pos = spec.invariant_reads[k]
+                .as_deref()
+                .filter(|pos| pos.len() < vars.len());
+            let row_at = |i: u32| ex.rows.row(i as usize);
+            // What is kept held: the first that does not ends the search.
+            if pos.is_some_and(|pos| kept.holds(&row, pos, row_at)) {
                 stats.invariant_memo_hits += 1;
-                if !hit {
-                    return Ok(Admit::Violation(Verdict::Invariant {
-                        name: name.clone(),
-                        trace: Trace {
-                            states: ex.path(vars, i),
-                        },
-                    }));
-                }
                 continue;
             }
             stats.invariant_evaluations += 1;
             let holds_now = holds(ev, inv, &mut env, None, &spec.var_set, &format!("`{name}`"))?;
-            if let Some(key) = key {
-                kept.insert(key, holds_now);
+            if let Some(pos) = pos
+                && holds_now
+            {
+                kept.keep(i, pos, row_at);
             }
             if !holds_now {
                 return Ok(Admit::Violation(Verdict::Invariant {
@@ -1589,25 +1634,17 @@ fn search_inner(
         // them get one evaluation. The keys are the interned values'
         // indices, which the row of the state already holds; they are
         // interned anew by every replay.
-        let mut memo: Vec<nixie_tla::Map<Vec<u32>, bool>> = spec
+        let mut memo: Vec<Projections> = spec
             .invariants
             .iter()
-            .map(|_| nixie_tla::Map::default())
+            .map(|_| Projections::default())
             .collect();
         stats.states = 0;
         stats.generated = 0;
         stats.depth = 0;
         stats.reduced = 0;
         stats.postponed = 0;
-        let mut ex = Explored {
-            tables: vars.iter().map(|_| Table::default()).collect(),
-            rows: Vec::new(),
-            index: nixie_tla::Map::default(),
-            parent: Vec::new(),
-            whole: Vec::new(),
-            initial: Vec::new(),
-            out: (want_graph || reducing).then(Vec::new),
-        };
+        let mut ex = Explored::new(vars.len(), want_graph || reducing);
         let mut frontier: Vec<u32> = Vec::new();
         for a in &inits {
             stats.generated += 1;
@@ -1679,7 +1716,7 @@ fn search_inner(
                 let mut env = ex.env(vars, s);
                 // A state the cycle condition forced whole is expanded whole,
                 // like one of a search that does not reduce.
-                let forced_here = forced.contains(&ex.rows[s as usize]);
+                let forced_here = forced.contains(ex.rows.row(s as usize));
                 let (mut succs, reduced) = match built.as_ref() {
                     Some(acts) if reducing && !forced_here => {
                         // The reduced search names no step: its graph is not
@@ -1689,7 +1726,7 @@ fn search_inner(
                         (succs.into_iter().map(|a| (a, None)).collect(), reduced)
                     }
                     _ => {
-                        ex.whole[s as usize] = true;
+                        ex.whole.set(s as usize);
                         let mut succs: Vec<(nixie_tla::Env, Option<Name>)> = Vec::new();
                         succ.enumerate(Mode::Action, &spec.next, &mut env, &mut |a, name| {
                             succs.push((a.clone(), name.cloned()));
@@ -1716,6 +1753,7 @@ fn search_inner(
                 // The action constraints and invariants below read state `s`.
                 ev_step.forget_calls();
                 let mut seen_here: HashSet<u32> = HashSet::default();
+                let mut edges: Vec<u32> = Vec::new();
                 for (a, action) in &mut succs {
                     stats.generated += 1;
                     let mut keep = true;
@@ -1793,11 +1831,12 @@ fn search_inner(
                     if fresh {
                         deeper.push(t);
                     }
-                    if let Some(out) = ex.out.as_mut()
-                        && seen_here.insert(t)
-                    {
-                        out[s as usize].push(t);
+                    if ex.out.is_some() && seen_here.insert(t) {
+                        edges.push(t);
                     }
+                }
+                if let Some(out) = ex.out.as_mut() {
+                    out.set(s as usize, &edges);
                 }
             }
             if !deeper.is_empty() {
@@ -1861,7 +1900,7 @@ fn graph_phase(
     if want_graph {
         // The search's record is not needed past this point: the graph is
         // its copy.
-        let graph = to_graph(ex, spec.vars.clone());
+        let graph = to_graph(ex, spec.vars.clone())?;
         times.lap("the graph, from the search's record");
         let consts: Constants = HashMap::default();
         // Read by the threads as they expanded the states; by a pass over
@@ -1896,7 +1935,7 @@ fn graph_phase(
                 // The fairness the part assumes in its antecedent
                 // ([`property_parts`]) is the graph search's too, beside the
                 // specification's own, its facts read by a pass over the graph.
-                let rest = split_property(tree).rest;
+                let rest = split_property(name, tree).rest;
                 let Some(rest) = rest else {
                     continue;
                 };
@@ -2471,13 +2510,13 @@ fn successors(
 ///
 /// A state an ample set expanded whose successors were all left out by a
 /// `CONSTRAINT` has no edges and closes nothing.
-fn cycle_closures(ex: &Explored) -> Vec<Arc<[u32]>> {
+fn cycle_closures(ex: &Explored) -> Vec<Box<[u32]>> {
     let Some(out) = &ex.out else {
         return Vec::new();
     };
     // 0: unseen, 1: on the depth-first stack, 2: done.
     let mut color = vec![0u8; ex.rows.len()];
-    let mut shut: Vec<Arc<[u32]>> = Vec::new();
+    let mut shut: Vec<Box<[u32]>> = Vec::new();
     let mut seen: HashSet<usize> = HashSet::default();
     for root in 0..ex.rows.len() {
         if color[root] != 0 {
@@ -2486,14 +2525,14 @@ fn cycle_closures(ex: &Explored) -> Vec<Arc<[u32]>> {
         let mut stack: Vec<(usize, usize)> = vec![(root, 0)];
         color[root] = 1;
         while let Some(&mut (u, ref mut at)) = stack.last_mut() {
-            if *at < out[u].len() {
-                let v = out[u][*at] as usize;
+            if let Some(&v) = out.list(u).get(*at) {
+                let v = v as usize;
                 *at += 1;
                 match color[v] {
                     // A back edge, a self-loop included.
                     1 => {
                         if !ex.whole[u] && seen.insert(u) {
-                            shut.push(Arc::clone(&ex.rows[u]));
+                            shut.push(ex.rows.row(u).into());
                         }
                     }
                     0 => {
@@ -2596,26 +2635,43 @@ pub(super) fn implied(
 /// every state a stuttering step to itself – `[Next]_vars` allows one
 /// everywhere, which is what a liveness property without fairness is
 /// usually violated by.
-fn to_graph(ex: Explored, vars: Vec<Name>) -> Graph {
-    let mut g = Graph {
-        out: vec![Vec::new(); ex.rows.len()],
-        ..Graph::default()
-    };
-    g.states = States::Collapsed(Collapsed {
-        vars,
-        tables: ex.tables.into_iter().map(|t| t.values).collect(),
-        rows: ex.rows,
-    });
-    g.initial = ex.initial.iter().map(|&i| i as usize).collect();
-    if let Some(out) = &ex.out {
-        for (s, ts) in out.iter().enumerate() {
-            for &t in ts {
-                g.edge(s, t as usize);
+fn to_graph(ex: Explored, vars: Vec<Name>) -> Result<Graph, String> {
+    let Explored {
+        tables,
+        rows,
+        index,
+        parent,
+        whole,
+        initial,
+        out,
+    } = ex;
+    // What found the states is done with, before the graph is built.
+    drop((index, parent, whole));
+    let tables = tables.into_iter().map(|t| t.values.into_values()).collect();
+    let n = rows.len();
+    let mut edges: Vec<(u32, u32)> = Vec::new();
+    let mut starts: Vec<u32> = vec![0; n + 1];
+    if let Some(out) = &out {
+        edges.reserve_exact(out.total() + n);
+        for s in 0..n {
+            let from = edges.len();
+            let s32 = u32::try_from(s).map_err(|_| "more than 2^32 states".to_string())?;
+            for &t in out.list(s).iter().chain([&s32]) {
+                if !edges[from..].iter().any(|&(_, x)| x == t) {
+                    edges.push((s32, t));
+                }
             }
-            g.edge(s, s);
+            starts[s + 1] = u32::try_from(edges.len())
+                .map_err(|_| "the graph has more than 2^32 edges".to_string())?;
         }
     }
-    g
+    Ok(Graph {
+        states: States::Collapsed(Collapsed { vars, tables, rows }),
+        initial: initial.iter().map(|&i| i as usize).collect(),
+        edges,
+        out: Out::Ranges(starts),
+        ..Graph::default()
+    })
 }
 
 /// `ENABLED <A>_v` at `env`: one successor of the instance's step.
@@ -2653,9 +2709,9 @@ fn fairness_facts(
         .iter()
         .map(|inst| Facts {
             kind: inst.kind,
-            assumed: Vec::with_capacity(n),
-            enabled: Vec::with_capacity(n),
-            taken: vec![false; graph.edges.len()],
+            assumed: Bits::default(),
+            enabled: Bits::default(),
+            taken: Bits::zeros(graph.edges.len()),
         })
         .collect();
     let mut envs = Envs::new(graph, &consts);
@@ -2669,11 +2725,11 @@ fn fairness_facts(
         if !out.iter().any(|f| f.enabled[s]) {
             continue;
         }
-        for &e in &graph.out[s] {
-            let to = envs.get(graph.edges[e].1);
+        for e in graph.out(s) {
+            let to = envs.get(graph.ends(e).1);
             for (one, facts) in ones.iter().zip(&mut out) {
-                if facts.enabled[s] {
-                    facts.taken[e] = crate::fairness::taken_on(one, &env, &to)?[0];
+                if facts.enabled[s] && crate::fairness::taken_on(one, &env, &to)?[0] {
+                    facts.taken.set(e);
                 }
             }
         }
@@ -2767,7 +2823,7 @@ fn verify_lasso(
 /// `NIXIE_TLA_DEBUG_FACTS` check: the instance, the state or the edge, and
 /// both readings of it. `None` where they agree.
 fn facts_differ(pass: &[Facts], threads: &[Facts], graph: &Graph) -> Option<String> {
-    let show = |x: Option<&bool>| x.map_or_else(|| "-".to_string(), |b| b.to_string());
+    let show = |x: Option<bool>| x.map_or_else(|| "-".to_string(), |b| b.to_string());
     let mut why = Vec::new();
     for (i, (p, t)) in pass.iter().zip(threads).enumerate() {
         for s in 0..graph.states.len() {
@@ -2783,7 +2839,7 @@ fn facts_differ(pass: &[Facts], threads: &[Facts], graph: &Graph) -> Option<Stri
         }
         for (e, _) in graph.edges.iter().enumerate() {
             if p.taken.get(e) != t.taken.get(e) {
-                let (s, to) = graph.edges[e];
+                let (s, to) = graph.ends(e);
                 why.push(format!(
                     "instance {i}, edge {e} ({s} -> {to}): taken {} / {}",
                     show(p.taken.get(e)),

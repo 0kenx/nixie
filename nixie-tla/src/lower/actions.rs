@@ -69,7 +69,11 @@ pub enum Inlined<'a> {
         /// variable of its name; a `LET` binding kept for an evaluating
         /// consumer reads as one too, which is exact unless its value reads
         /// the state.
-        bound: Vec<String>,
+        ///
+        /// Sorted, and one list for every application under the same names:
+        /// a model's definitions are applied by the hundred thousand. Empty
+        /// for an application without arguments, which nothing asks it of.
+        bound: Rc<[String]>,
     },
     /// A member of an instance that substitutes for the instantiated module's
     /// declarations: SANY wraps such a body in a substitution node, and TLC
@@ -78,24 +82,45 @@ pub enum Inlined<'a> {
     Whole(Name),
 }
 
-/// The marks of one lowering, by the identity of the lowered node.
+/// The marks of one lowered term, by the identity of the node: of nodes the
+/// term holds, so an address is that node's for as long as the term lives.
 pub type ActionMarks<'a> = HashMap<*const Kera, ActionMark<'a>>;
+
+/// The marks of a lowering under way, each with its node. Lowering drops
+/// nodes it marked – an inlined body it takes apart – and a node made later
+/// at a dropped one's address would be read under its mark: a step that
+/// changes nothing was named `vars`, after the tuple whose body had been
+/// there, in one run and `Next` in another.
+pub(crate) type Recorded<'a> = HashMap<*const Kera, (KeraRef, ActionMark<'a>)>;
 
 impl<'a> Lowerer<'a> {
     /// Also mark, for the explicit-state engine, the lowered body of every
     /// definition inlined and every disjunction as written: what it needs to
-    /// name a step as TLC does ([`Self::action_marks`]).
+    /// name a step as TLC does ([`Self::take_action_marks`]).
     #[must_use]
     pub fn with_action_names(mut self) -> Self {
-        self.action_marks = Some(HashMap::default());
+        self.action_marks = Some(Recorded::default());
         self
     }
 
-    /// The marks of the lowering so far ([`Self::with_action_names`]), by the
-    /// identity of the lowered node: `None` for a lowerer not built to mark.
-    #[must_use]
-    pub fn action_marks(&self) -> Option<&ActionMarks<'a>> {
-        self.action_marks.as_ref()
+    /// The marks of what was lowered so far that is in `term`, and no more
+    /// marking: a consumer that names the steps of one term lowers it, takes
+    /// its marks, and pays for none of what it lowers next – the properties
+    /// of a large model make a million of them.
+    pub fn take_action_marks(&mut self, term: &KeraRef) -> ActionMarks<'a> {
+        let mut recorded = self.action_marks.take().unwrap_or_default();
+        let mut out = ActionMarks::default();
+        let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
+        let mut stack = vec![term];
+        while let Some(t) = stack.pop() {
+            if seen.insert(Rc::as_ptr(t)) {
+                if let Some((_, mark)) = recorded.remove(&Rc::as_ptr(t)) {
+                    out.insert(Rc::as_ptr(t), mark);
+                }
+                stack.extend(t.children());
+            }
+        }
+        out
     }
 
     /// Mark `t`: the application and the disjunction of one node are kept
@@ -105,7 +130,11 @@ impl<'a> Lowerer<'a> {
     /// `A`'s name, as TLC enters it).
     pub(crate) fn mark_disjunction(&mut self, t: &KeraRef) {
         if let Some(marks) = self.action_marks.as_mut() {
-            marks.entry(Rc::as_ptr(t)).or_default().disjunction = true;
+            marks
+                .entry(Rc::as_ptr(t))
+                .or_insert_with(|| (Rc::clone(t), ActionMark::default()))
+                .1
+                .disjunction = true;
         }
     }
 
@@ -115,9 +144,41 @@ impl<'a> Lowerer<'a> {
         if let Some(marks) = self.action_marks.as_mut() {
             marks
                 .entry(Rc::as_ptr(t))
-                .or_default()
+                .or_insert_with(|| (Rc::clone(t), ActionMark::default()))
+                .1
                 .inlined
                 .get_or_insert(inlined);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Inlined, Kera, KeraRef, Lowerer, Name, Rc};
+
+    /// A mark is its node's alone: no node made after a marked one was
+    /// dropped is read under its mark, wherever it is put.
+    #[test]
+    fn a_dropped_node_s_mark_is_no_other_node_s() {
+        let node = |i: usize| -> KeraRef { Kera::Str(Name::from(format!("s{i}"))).rc() };
+        let mut low = Lowerer::new().with_action_names();
+        for i in 0..64 {
+            low.mark_inlined(&node(i), Inlined::Whole(Name::from("vars")));
+            low.mark_disjunction(&node(i));
+        }
+        let kept = node(64);
+        low.mark_inlined(&kept, Inlined::Whole(Name::from("Kept")));
+        let later: Vec<KeraRef> = (65..256).map(node).collect();
+        let mut all = later;
+        all.push(Rc::clone(&kept));
+        let marks = low.take_action_marks(&Kera::Or(all).rc());
+        assert_eq!(marks.len(), 1);
+        assert_eq!(
+            marks[&Rc::as_ptr(&kept)].inlined,
+            Some(Inlined::Whole(Name::from("Kept")))
+        );
+        // It marks nothing further.
+        low.mark_disjunction(&kept);
+        assert!(low.take_action_marks(&kept).is_empty());
     }
 }

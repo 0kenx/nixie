@@ -224,6 +224,11 @@ impl Actions {
         self.roles.len()
     }
 
+    /// The nodes that have a role, by their identity.
+    pub(crate) fn nodes(&self) -> Set<*const Kera> {
+        self.roles.keys().copied().collect()
+    }
+
     pub(crate) fn role(&self, t: &KeraRef) -> Option<&Role> {
         self.roles.get(&Rc::as_ptr(t))
     }

@@ -638,7 +638,11 @@ impl<'a> Lowerer<'a> {
                 name: Name::from(name),
                 args: args.to_vec(),
                 module: target,
-                bound: self.bound_surface_names(),
+                bound: if args.is_empty() {
+                    Rc::from([])
+                } else {
+                    self.bound_surface_names()
+                },
             }),
         };
         stack.push(Frame::PushInstanceCtx {

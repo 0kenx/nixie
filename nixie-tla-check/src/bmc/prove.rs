@@ -68,7 +68,6 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use nixie_core::{TermId, TermManager};
 use nixie_solver::{Model, Solver, SolverResult};
@@ -76,6 +75,7 @@ use nixie_tla::Value;
 use nixie_tla::kera::{Kera, KeraRef, Name, Temporal};
 
 use super::{Bmc, Outcome, SetupError, Verification};
+use crate::compact::{Bits, Rows};
 use crate::fairness::{self, Instance, Kind};
 use crate::trace::{State, Trace};
 
@@ -147,9 +147,9 @@ pub(crate) struct Collapsed {
     /// The variables, in row order.
     pub(crate) vars: Vec<nixie_tla::Name>,
     /// Per variable: its distinct values.
-    pub(crate) tables: Vec<Vec<Arc<Value>>>,
+    pub(crate) tables: Vec<Vec<Value>>,
     /// Per state: the index of each variable's value in its table.
-    pub(crate) rows: Vec<Arc<[u32]>>,
+    pub(crate) rows: Rows,
 }
 
 impl Default for States {
@@ -173,7 +173,7 @@ impl States {
             Self::Collapsed(c) => c
                 .vars
                 .iter()
-                .zip(c.rows[i].iter())
+                .zip(c.rows.row(i))
                 .zip(&c.tables)
                 .map(|((name, &ix), table)| (name.to_string(), Value::clone(&table[ix as usize])))
                 .collect(),
@@ -202,7 +202,7 @@ impl States {
                     .map(|(k, x)| (nixie_tla::Name::from(k), x.clone())),
             ),
             Self::Collapsed(c) => {
-                for ((name, &ix), table) in c.vars.iter().zip(c.rows[i].iter()).zip(&c.tables) {
+                for ((name, &ix), table) in c.vars.iter().zip(c.rows.row(i)).zip(&c.tables) {
                     if wanted(name.as_str()) {
                         env.insert(name.clone(), Value::clone(&table[ix as usize]));
                     }
@@ -315,6 +315,22 @@ impl<'g> Envs<'g> {
     }
 }
 
+/// The ids of each state's outgoing edges, in order.
+#[derive(Debug)]
+pub(crate) enum Out {
+    /// A list per state: the edges of a graph built an edge at a time.
+    Lists(Vec<Vec<u32>>),
+    /// The edges stand state by state: where each state's begin, and past
+    /// the last state where they end.
+    Ranges(Vec<u32>),
+}
+
+impl Default for Out {
+    fn default() -> Self {
+        Self::Lists(Vec::new())
+    }
+}
+
 /// The explicit state graph.
 #[derive(Debug, Default)]
 pub(crate) struct Graph {
@@ -325,13 +341,13 @@ pub(crate) struct Graph {
     /// The initial states, in discovery order.
     pub(crate) initial: Vec<usize>,
     /// The edges, in discovery order: `(from, to)`.
-    pub(crate) edges: Vec<(usize, usize)>,
+    pub(crate) edges: Vec<(u32, u32)>,
     /// For each state, the ids of its outgoing edges, in order.
-    pub(crate) out: Vec<Vec<usize>>,
-    /// Per edge: the skolem witnesses' values on the step it was read from
+    pub(crate) out: Out,
+    /// Per edge that has any: the skolem witnesses' values on the step it was read from
     /// – "some member at the step the quantifier is evaluated", which the
     /// transition relation names and the evaluator must be told.
-    pub(crate) edge_witness: Vec<Node>,
+    pub(crate) edge_witness: BTreeMap<usize, Node>,
     /// Per initial state: the witnesses `Init` was read with.
     pub(crate) init_witness: BTreeMap<usize, Node>,
 }
@@ -344,20 +360,41 @@ impl Graph {
         let i = self.states.len();
         self.index.insert(node.clone(), i);
         self.states.push_node(node);
-        self.out.push(Vec::new());
+        if let Out::Lists(out) = &mut self.out {
+            out.push(Vec::new());
+        }
         i
     }
 
-    /// The edge `from -> to`, its id.
-    pub(crate) fn edge(&mut self, from: usize, to: usize) -> usize {
-        if let Some(&e) = self.out[from].iter().find(|&&e| self.edges[e].1 == to) {
-            return e;
+    /// The ids of the edges out of `s`, in order.
+    pub(crate) fn out(&self, s: usize) -> impl Iterator<Item = usize> + '_ {
+        let (range, list): (std::ops::Range<usize>, &[u32]) = match &self.out {
+            Out::Lists(out) => (0..0, &out[s]),
+            Out::Ranges(at) => (at[s] as usize..at[s + 1] as usize, &[]),
+        };
+        range.chain(list.iter().map(|&e| e as usize))
+    }
+
+    /// Edge `e`: from, to.
+    pub(crate) fn ends(&self, e: usize) -> (usize, usize) {
+        let (s, t) = self.edges[e];
+        (s as usize, t as usize)
+    }
+
+    /// The edge `from -> to`, its id, in a graph built an edge at a time.
+    pub(crate) fn edge(&mut self, from: usize, to: usize) -> Res<usize> {
+        if let Some(e) = self.out(from).find(|&e| self.ends(e).1 == to) {
+            return Ok(e);
         }
-        self.edges.push((from, to));
-        self.edge_witness.push(Node::new());
-        let e = self.edges.len() - 1;
-        self.out[from].push(e);
-        e
+        let e = self.edges.len();
+        let small = |x: usize| u32::try_from(x).map_err(|_| "more than 2^32 states or edges");
+        let edge = (small(from)?, small(to)?);
+        match &mut self.out {
+            Out::Lists(out) => out[from].push(small(e)?),
+            Out::Ranges(_) => return Err("internal: an edge added to a finished graph".into()),
+        }
+        self.edges.push(edge);
+        Ok(e)
     }
 }
 
@@ -366,13 +403,13 @@ impl Graph {
 pub(crate) struct Facts {
     pub(crate) kind: Kind,
     /// Per state: whether the instance is assumed there (its guards).
-    pub(crate) assumed: Vec<bool>,
+    pub(crate) assumed: Bits,
     /// Per state: whether its step is enabled there (meaningful where
     /// assumed).
-    pub(crate) enabled: Vec<bool>,
+    pub(crate) enabled: Bits,
     /// Per edge: whether its step is taken (meaningful where the source
     /// state assumes the instance).
-    pub(crate) taken: Vec<bool>,
+    pub(crate) taken: Bits,
 }
 
 /// Everything the enumeration needs that is not the graph.
@@ -1014,8 +1051,8 @@ fn enumerate_successors(
             // transition relation, evaluated at the pinned state's step.
             let witness = ctx.witnesses(0, &model)?;
             let target = graph.intern(to.clone());
-            let e = graph.edge(i, target);
-            graph.edge_witness[e] = witness;
+            let e = graph.edge(i, target)?;
+            graph.edge_witness.insert(e, witness);
             solver.assert(ctx.block(&to, 1)?, ctx.tm);
         }
         i += 1;
@@ -1120,8 +1157,8 @@ fn fairness_facts(
     let mut out: Vec<Facts> = Vec::with_capacity(instances.len());
     for inst in instances {
         let one = [inst.clone()];
-        let mut assumed = Vec::with_capacity(graph.states.len());
-        let mut enabled = Vec::with_capacity(graph.states.len());
+        let mut assumed = Bits::default();
+        let mut enabled = Bits::default();
         for (s, env) in envs.iter().enumerate() {
             let a = fairness::assumed(&one, env)?[0];
             assumed.push(a);
@@ -1134,8 +1171,8 @@ fn fairness_facts(
             let solver_enabled = fairness::enabled(ctx.encoder, &inst.step, env, &query, ctx.tm)?;
             // The same question over the explicit successors, by the evaluator.
             let mut eval_enabled = false;
-            for &e in &graph.out[s] {
-                let t = graph.edges[e].1;
+            for e in graph.out(s) {
+                let t = graph.ends(e).1;
                 if fairness::taken_on(&one, env, &envs[t])?[0] {
                     eval_enabled = true;
                     break;
@@ -1189,10 +1226,11 @@ fn fairness_facts(
             };
             enabled.push(enabled_here);
         }
-        let mut taken = vec![false; graph.edges.len()];
-        for (e, &(s, t)) in graph.edges.iter().enumerate() {
-            if assumed[s] {
-                taken[e] = fairness::taken_on(&one, &envs[s], &envs[t])?[0];
+        let mut taken = Bits::zeros(graph.edges.len());
+        for e in 0..graph.edges.len() {
+            let (s, t) = graph.ends(e);
+            if assumed[s] && fairness::taken_on(&one, &envs[s], &envs[t])?[0] {
+                taken.set(e);
             }
         }
         out.push(Facts {
@@ -1287,11 +1325,29 @@ struct Step {
 /// row (see `ObsNode`).
 struct Product {
     m: usize,
-    /// `fwd[e][next]`.
-    fwd: Vec<Arc<[Step]>>,
-    succ: Vec<Vec<(usize, u32)>>,
+    /// The distinct rows, end to end: `2^m` steps each.
+    rows: Vec<Step>,
+    /// Per edge: its row in `rows`.
+    row_of: Vec<u32>,
+    /// The product edges, by source position: those of `p` are
+    /// `succ[succ_at[p]..succ_at[p + 1]]`, each its target state and bits.
+    succ_at: Vec<usize>,
+    succ: Vec<(u32, u32)>,
     /// What the build did, for the measurement behind issue #119.
     stats: ProductStats,
+}
+
+impl Product {
+    /// What edge `e` says with the temporal nodes' next values `next`.
+    fn step(&self, e: usize, next: u32) -> Step {
+        self.rows[((self.row_of[e] as usize) << self.m) + next as usize]
+    }
+
+    /// The product edges out of `(s, bits)`.
+    fn succ(&self, s: usize, bits: u32) -> &[(u32, u32)] {
+        let p = (s << self.m) + bits as usize;
+        &self.succ[self.succ_at[p]..self.succ_at[p + 1]]
+    }
 }
 
 /// The rows built so far, keyed by the leaf observations their construction
@@ -1314,7 +1370,8 @@ struct ObsNode {
     leaf: Option<KeraRef>,
     yes: Option<Box<ObsNode>>,
     no: Option<Box<ObsNode>>,
-    row: Option<Arc<[Step]>>,
+    /// The number of the row, in the product's.
+    row: Option<u32>,
 }
 
 impl ObsNode {
@@ -1329,11 +1386,11 @@ impl ObsNode {
 
     /// Probe an edge, evaluating each leaf on the path through `leaf`: the
     /// row the path ends at, if it ends at one.
-    fn probe(&self, leaf: &mut dyn FnMut(&KeraRef) -> Res<bool>) -> Res<Option<Arc<[Step]>>> {
+    fn probe(&self, leaf: &mut dyn FnMut(&KeraRef) -> Res<bool>) -> Res<Option<u32>> {
         let mut node = self;
         loop {
-            if let Some(row) = &node.row {
-                return Ok(Some(row.clone()));
+            if let Some(row) = node.row {
+                return Ok(Some(row));
             }
             let Some(k) = &node.leaf else {
                 return Ok(None);
@@ -1356,7 +1413,7 @@ impl ObsNode {
     /// memo's, the one the probe saw – and each new leaf's answer opens the
     /// branch to the next; the last leaves `row`.  The prefix the probe
     /// walked already exists; the walk below it is created.
-    fn extend(&mut self, demands: &[(KeraRef, bool)], row: Arc<[Step]>) {
+    fn extend(&mut self, demands: &[(KeraRef, bool)], row: u32) {
         let mut node = self;
         let mut asked: Vec<*const Kera> = Vec::new();
         for (k, v) in demands {
@@ -1461,15 +1518,19 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
     let walks = Cell::new(0u64);
     let mut envs = Envs::for_property(graph, consts, prop);
     let mut ev = nixie_tla::Evaluator::new();
-    let mut leaf_memo: nixie_tla::Map<(*const Kera, usize), bool> = Default::default();
+    // The current edge's leaves: an edge asks for its own alone.
+    let mut leaf_memo: nixie_tla::Map<*const Kera, bool> = Default::default();
     let mut trie = ObsNode::root();
-    let mut fwd: Vec<Arc<[Step]>> = Vec::with_capacity(graph.edges.len());
-    for (e, &(s, t)) in graph.edges.iter().enumerate() {
+    let mut rows: Vec<Step> = Vec::new();
+    let mut row_of: Vec<u32> = Vec::with_capacity(graph.edges.len());
+    for e in 0..graph.edges.len() {
+        let (s, t) = graph.ends(e);
+        leaf_memo.clear();
         // The leaves this edge's walk demands, in order, recorded whether
         // evaluated or served from the memo.
         let mut demands: Vec<(KeraRef, bool)> = Vec::new();
         let mut leaf = |k: &KeraRef, record: bool| -> Res<bool> {
-            let key = (Rc::as_ptr(k), e);
+            let key = Rc::as_ptr(k);
             let v = if let Some(&v) = leaf_memo.get(&key) {
                 v
             } else {
@@ -1495,7 +1556,8 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
         let row = if let Some(row) = trie.probe(&mut |k| leaf(k, false))? {
             row
         } else {
-            let mut row = Vec::with_capacity(nb as usize);
+            // Fewer rows than edges, whose ids are `u32`s.
+            let row = (rows.len() >> m) as u32;
             for next in 0..nb {
                 let mut child = 0u32;
                 for id in 0..m {
@@ -1532,38 +1594,54 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
                         prev |= 1 << id;
                     }
                 }
-                row.push(Step { root, prev, child });
+                rows.push(Step { root, prev, child });
             }
-            let row: Arc<[Step]> = row.into();
             // The demands behind the probed path are this node's to ask.
-            trie.extend(&demands, row.clone());
+            trie.extend(&demands, row);
             row
         };
-        fwd.push(row);
+        row_of.push(row);
     }
-    let mut succ: Vec<Vec<(usize, u32)>> = vec![Vec::new(); graph.states.len() * nb as usize];
-    for (e, &(s, t)) in graph.edges.iter().enumerate() {
-        for next in 0..nb {
-            let step = fwd[e][next as usize];
-            succ[s * nb as usize + step.prev as usize].push((t, next));
+    // The product edges, sorted by source position by counting them, the
+    // edges' order kept within one: per position, how many; then where each
+    // position's end; then each put before those put there already.
+    let positions = graph.states.len() << m;
+    let mut succ_at = vec![0usize; positions + 1];
+    let row = |e: usize| &rows[(row_of[e] as usize) << m..][..nb as usize];
+    for e in 0..row_of.len() {
+        let s = graph.ends(e).0;
+        for step in row(e) {
+            succ_at[(s << m) + step.prev as usize] += 1;
         }
     }
-    let distinct = fwd
-        .iter()
-        .map(|row| row.to_vec())
-        .collect::<HashSet<_>>()
-        .len();
+    let mut end = 0;
+    for at in &mut succ_at {
+        end += *at;
+        *at = end;
+    }
+    let mut succ = vec![(0u32, 0u32); end];
+    for e in (0..row_of.len()).rev() {
+        let (s, t) = graph.edges[e];
+        for (next, step) in row(e).iter().enumerate().rev() {
+            let at = &mut succ_at[((s as usize) << m) + step.prev as usize];
+            *at -= 1;
+            succ[*at] = (t, next as u32);
+        }
+    }
+    let distinct = rows.chunks_exact(nb as usize).collect::<HashSet<_>>().len();
     let stats = ProductStats {
         edges: graph.edges.len() as u64,
         nodes: m as u64,
-        rows: (fwd.len() * nb as usize) as u64,
+        rows: (row_of.len() * nb as usize) as u64,
         distinct: distinct as u64,
         leaf_evals: leaf_evals.get(),
         walks: walks.get(),
     };
     Ok(Product {
         m,
-        fwd,
+        rows,
+        row_of,
+        succ_at,
         succ,
         stats,
     })
@@ -1572,34 +1650,75 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
 /// The product positions reachable from an initial position at which the
 /// property's root is false, each with the position it was reached from
 /// (`None` for the initial ones): the prefixes of the lassoes.
-fn reachable(graph: &Graph, prod: &Product) -> HashMap<(usize, u32), Option<(usize, u32)>> {
+fn reachable(graph: &Graph, prod: &Product) -> Reach {
     let nb = 1u32 << prod.m;
-    let mut seen: HashMap<(usize, u32), Option<(usize, u32)>> = HashMap::new();
-    let mut queue: VecDeque<(usize, u32)> = VecDeque::new();
+    let mut seen = Reach {
+        m: prod.m,
+        from: nixie_tla::Map::default(),
+    };
+    let mut queue: VecDeque<(u32, u32)> = VecDeque::new();
     for &s in &graph.initial {
-        for &e in &graph.out[s] {
+        for e in graph.out(s) {
             for next in 0..nb {
-                let step = prod.fwd[e][next as usize];
-                if step.root {
-                    continue;
-                }
-                if let std::collections::hash_map::Entry::Vacant(entry) = seen.entry((s, step.prev))
-                {
-                    entry.insert(None);
-                    queue.push_back((s, step.prev));
+                let step = prod.step(e, next);
+                if !step.root && seen.reach((s, step.prev), None) {
+                    queue.push_back((s as u32, step.prev));
                 }
             }
         }
     }
     while let Some((s, bits)) = queue.pop_front() {
-        for &(t, next) in &prod.succ[s * nb as usize + bits as usize] {
-            if let std::collections::hash_map::Entry::Vacant(entry) = seen.entry((t, next)) {
-                entry.insert(Some((s, bits)));
+        let s = s as usize;
+        for &(t, next) in prod.succ(s, bits) {
+            if seen.reach((t as usize, next), Some((s, bits))) {
                 queue.push_back((t, next));
             }
         }
     }
     seen
+}
+
+/// Product positions, each with the position it was reached from: a number
+/// each, a position being one of `states × 2^m`.
+struct Reach {
+    m: usize,
+    from: nixie_tla::Map<u64, u64>,
+}
+
+/// What an initial position was reached from.
+const NOWHERE: u64 = u64::MAX;
+
+impl Reach {
+    fn number(&self, (s, bits): (usize, u32)) -> u64 {
+        (s as u64) << self.m | u64::from(bits)
+    }
+
+    fn position(&self, p: u64) -> (usize, u32) {
+        ((p >> self.m) as usize, (p & ((1 << self.m) - 1)) as u32)
+    }
+
+    /// `at`, reached from `from`: whether it is new.
+    fn reach(&mut self, at: (usize, u32), from: Option<(usize, u32)>) -> bool {
+        let from = from.map_or(NOWHERE, |p| self.number(p));
+        match self.from.entry(self.number(at)) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(from);
+                true
+            }
+            std::collections::hash_map::Entry::Occupied(_) => false,
+        }
+    }
+
+    fn contains(&self, at: (usize, u32)) -> bool {
+        self.from.contains_key(&self.number(at))
+    }
+
+    /// What `at` was reached from, `None` within for an initial position;
+    /// `None` where it was not reached.
+    fn get(&self, at: (usize, u32)) -> Option<Option<(usize, u32)>> {
+        let &from = self.from.get(&self.number(at))?;
+        Some((from != NOWHERE).then(|| self.position(from)))
+    }
 }
 
 /// The strongly connected components of the states allowed by `allowed`,
@@ -1614,9 +1733,9 @@ fn components(graph: &Graph, prod: &Product, allowed: &[bool], bits: u32) -> Vec
     offsets.push(0);
     for s in 0..n {
         if allowed[s] {
-            for &e in &graph.out[s] {
-                let to = graph.edges[e].1;
-                if allowed[to] && prod.fwd[e][bits as usize].prev == bits {
+            for e in graph.out(s) {
+                let to = graph.ends(e).1;
+                if allowed[to] && prod.step(e, bits).prev == bits {
                     targets.push(to as u32);
                 }
             }
@@ -1628,14 +1747,14 @@ fn components(graph: &Graph, prod: &Product, allowed: &[bool], bits: u32) -> Vec
         v: usize,
         child: usize,
     }
-    let mut index = vec![usize::MAX; n];
-    let mut low = vec![0usize; n];
+    let mut index = vec![u32::MAX; n];
+    let mut low = vec![0u32; n];
     let mut on_stack = vec![false; n];
     let mut stack: Vec<usize> = Vec::new();
-    let mut next_index = 0usize;
+    let mut next_index = 0u32;
     let mut out: Vec<Vec<usize>> = Vec::new();
     for start in 0..n {
-        if !allowed[start] || index[start] != usize::MAX {
+        if !allowed[start] || index[start] != u32::MAX {
             continue;
         }
         let mut call: Vec<Frame> = vec![Frame {
@@ -1653,7 +1772,7 @@ fn components(graph: &Graph, prod: &Product, allowed: &[bool], bits: u32) -> Vec
             if call[top].child < offsets[v + 1] {
                 let w = targets[call[top].child] as usize;
                 call[top].child += 1;
-                if index[w] == usize::MAX {
+                if index[w] == u32::MAX {
                     index[w] = next_index;
                     low[w] = next_index;
                     next_index += 1;
@@ -1708,10 +1827,10 @@ fn components_of(
     let mut targets: Vec<u32> = Vec::new();
     offsets.push(0);
     for &s in states {
-        for &e in &graph.out[s] {
+        for e in graph.out(s) {
             if let Some(at) = scratch
-                .position(graph.edges[e].1)
-                .filter(|_| prod.fwd[e][bits as usize].prev == bits)
+                .position(graph.ends(e).1)
+                .filter(|_| prod.step(e, bits).prev == bits)
             {
                 targets.push(at);
             }
@@ -1723,14 +1842,14 @@ fn components_of(
         v: usize,
         child: usize,
     }
-    let mut index = vec![usize::MAX; k];
-    let mut low = vec![0usize; k];
+    let mut index = vec![u32::MAX; k];
+    let mut low = vec![0u32; k];
     let mut on_stack = vec![false; k];
     let mut stack: Vec<usize> = Vec::new();
-    let mut next_index = 0usize;
+    let mut next_index = 0u32;
     let mut out: Vec<Vec<usize>> = Vec::new();
     for start in 0..k {
-        if index[start] != usize::MAX {
+        if index[start] != u32::MAX {
             continue;
         }
         let mut call: Vec<Frame> = vec![Frame {
@@ -1748,7 +1867,7 @@ fn components_of(
             if call[top].child < offsets[v + 1] {
                 let w = targets[call[top].child] as usize;
                 call[top].child += 1;
-                if index[w] == usize::MAX {
+                if index[w] == u32::MAX {
                     index[w] = next_index;
                     low[w] = next_index;
                     next_index += 1;
@@ -1851,11 +1970,8 @@ fn inside_edges(
 ) -> Vec<usize> {
     scratch.mark(comp);
     comp.iter()
-        .flat_map(|&s| graph.out[s].iter().copied())
-        .filter(|&e| {
-            let (_, t) = graph.edges[e];
-            scratch.position(t).is_some() && prod.fwd[e][bits as usize].prev == bits
-        })
+        .flat_map(|&s| graph.out(s))
+        .filter(|&e| scratch.position(graph.ends(e).1).is_some() && prod.step(e, bits).prev == bits)
         .collect()
 }
 
@@ -1927,13 +2043,13 @@ fn fair_components(
 /// when none is.
 fn entry(
     comp: &[usize],
-    reach: &HashMap<(usize, u32), Option<(usize, u32)>>,
+    reach: &Reach,
     prefix_len: &dyn Fn((usize, u32)) -> usize,
     bits: u32,
 ) -> Option<usize> {
     comp.iter()
         .copied()
-        .filter(|&s| reach.contains_key(&(s, bits)))
+        .filter(|&s| reach.contains((s, bits)))
         .min_by_key(|&s| (prefix_len((s, bits)), s))
 }
 
@@ -1959,7 +2075,7 @@ fn obligations_met(
         match inside
             .iter()
             .copied()
-            .find(|e| ((prod.fwd[*e][bits as usize].child >> id) & 1 == 1) == wanted)
+            .find(|e| ((prod.step(*e, bits).child >> id) & 1 == 1) == wanted)
         {
             Some(e) => need.push(Visit::Edge(e)),
             None => ok = false,
@@ -2028,7 +2144,7 @@ pub(crate) fn search(
     let strong: Vec<usize> = facts
         .iter()
         .enumerate()
-        .filter(|(_, f)| f.kind == Kind::Strong && f.assumed.iter().any(|&a| a))
+        .filter(|(_, f)| f.kind == Kind::Strong && f.assumed.any())
         .map(|(i, _)| i)
         .collect();
     let mut counted = SearchStats::default();
@@ -2081,11 +2197,8 @@ pub(crate) fn search(
 /// reachability tree, memoised: a component's entry is picked by it for
 /// every assignment and every mask, and a walk of the chain per state was
 /// the component's size times the graph's depth, again and again.
-fn prefix_len_of(
-    reach: &HashMap<(usize, u32), Option<(usize, u32)>>,
-) -> impl Fn((usize, u32)) -> usize + use<'_> {
-    let memo: std::cell::RefCell<HashMap<(usize, u32), usize>> =
-        std::cell::RefCell::new(HashMap::new());
+fn prefix_len_of(reach: &Reach) -> impl Fn((usize, u32)) -> usize + use<'_> {
+    let memo: std::cell::RefCell<nixie_tla::Map<(usize, u32), usize>> = Default::default();
     move |key| {
         if let Some(&len) = memo.borrow().get(&key) {
             return len;
@@ -2095,14 +2208,14 @@ fn prefix_len_of(
         let mut path = vec![key];
         let mut at = key;
         let mut known: Option<usize> = None;
-        while let Some(Some(parent)) = reach.get(&at) {
-            if let Some(&len) = memo.borrow().get(parent) {
+        while let Some(Some(parent)) = reach.get(at) {
+            if let Some(&len) = memo.borrow().get(&parent) {
                 // `at` is the parent's child: one further than the parent.
                 known = Some(len + 1);
                 break;
             }
-            path.push(*parent);
-            at = *parent;
+            path.push(parent);
+            at = parent;
         }
         let mut len = known.unwrap_or(0);
         for position in path.into_iter().rev() {
@@ -2115,10 +2228,10 @@ fn prefix_len_of(
 
 /// The temporal assignments a position is reachable at: a lasso is entered
 /// at one of them, and no other carries one.
-fn entered(reach: &HashMap<(usize, u32), Option<(usize, u32)>>, nb: u32) -> Vec<bool> {
+fn entered(reach: &Reach, nb: u32) -> Vec<bool> {
     let mut entered = vec![false; nb as usize];
-    for (_, bits) in reach.keys() {
-        entered[*bits as usize] = true;
+    for &p in reach.from.keys() {
+        entered[reach.position(p).1 as usize] = true;
     }
     entered
 }
@@ -2133,7 +2246,7 @@ fn pruned_search(
     strong: &[usize],
     prod: &Product,
     tp: &Temporals,
-    reach: &HashMap<(usize, u32), Option<(usize, u32)>>,
+    reach: &Reach,
     nb: u32,
     stats: &mut SearchStats,
 ) -> Res<Option<Walk>> {
@@ -2185,7 +2298,7 @@ fn restriction_search(
     strong: &[usize],
     prod: &Product,
     tp: &Temporals,
-    reach: &HashMap<(usize, u32), Option<(usize, u32)>>,
+    reach: &Reach,
     nb: u32,
     n: usize,
     viable: &[bool],
@@ -2243,7 +2356,7 @@ fn restriction_search(
                     let found = inside
                         .iter()
                         .copied()
-                        .find(|e| ((prod.fwd[*e][bits as usize].child >> id) & 1 == 1) == wanted);
+                        .find(|e| ((prod.step(*e, bits).child >> id) & 1 == 1) == wanted);
                     match found {
                         Some(e) => need.push(Visit::Edge(e)),
                         None => ok = false,
@@ -2308,7 +2421,7 @@ impl Bmc {
         let strong: Vec<usize> = facts
             .iter()
             .enumerate()
-            .filter(|(_, f)| f.kind == Kind::Strong && f.assumed.iter().any(|&a| a))
+            .filter(|(_, f)| f.kind == Kind::Strong && f.assumed.any())
             .map(|(i, _)| i)
             .collect();
         if strong.len() > 16 {
@@ -2341,17 +2454,16 @@ impl Bmc {
 /// taken, for the witnesses the evaluator reads.
 fn assemble(
     graph: &Graph,
-    reach: &HashMap<(usize, u32), Option<(usize, u32)>>,
+    reach: &Reach,
     inside: &[usize],
     w: usize,
     bits: u32,
     need: &[Visit],
 ) -> Res<Walk> {
     let edge_id = |from: usize, to: usize| -> Res<usize> {
-        graph.out[from]
-            .iter()
-            .copied()
-            .find(|&e| graph.edges[e].1 == to)
+        graph
+            .out(from)
+            .find(|&e| graph.ends(e).1 == to)
             .ok_or_else(|| {
                 Stop::Unknown("two consecutive positions are not joined by an edge".to_string())
             })
@@ -2361,8 +2473,8 @@ fn assemble(
     let mut cur = (w, bits);
     loop {
         prefix.push(cur.0);
-        match reach.get(&cur) {
-            Some(Some(p)) => cur = *p,
+        match reach.get(cur) {
+            Some(Some(p)) => cur = p,
             Some(None) => break,
             None => return Err("a cycle position is not reachable".into()),
         }
@@ -2382,7 +2494,7 @@ fn assemble(
         let mut queue: VecDeque<usize> = VecDeque::from([from]);
         'bfs: while let Some(v) = queue.pop_front() {
             for &e in inside {
-                let (s, u) = graph.edges[e];
+                let (s, u) = graph.ends(e);
                 if s != v || u == from || parent.contains_key(&u) {
                     continue;
                 }
@@ -2414,14 +2526,14 @@ fn assemble(
     for visit in need {
         let target = match *visit {
             Visit::Node(s) => s,
-            Visit::Edge(e) => graph.edges[e].0,
+            Visit::Edge(e) => graph.ends(e).0,
         };
         for (u, e) in path(at, target)? {
             cycle.push(u);
             cycle_steps.push(e);
         }
         if let Visit::Edge(e) = *visit {
-            cycle.push(graph.edges[e].1);
+            cycle.push(graph.ends(e).1);
             cycle_steps.push(e);
         }
         at = *cycle.last().unwrap_or(&w);
@@ -2436,7 +2548,7 @@ fn assemble(
         let e = inside
             .iter()
             .copied()
-            .find(|&e| graph.edges[e] == (w, w))
+            .find(|&e| graph.ends(e) == (w, w))
             .ok_or_else(|| {
                 Stop::Unknown("a cycle with one position needs a self-loop".to_string())
             })?;
@@ -2473,7 +2585,7 @@ pub(crate) fn explicit_trace(graph: &Graph, walk: &Walk, consts: &Constants) -> 
             st.extend(w.iter().map(|(k, v)| (nixie_tla::Name::from(k), v.clone())));
         }
         if let Some(&e) = walk.steps.get(i)
-            && let Some(w) = graph.edge_witness.get(e)
+            && let Some(w) = graph.edge_witness.get(&e)
         {
             st.extend(w.iter().map(|(k, v)| (nixie_tla::Name::from(k), v.clone())));
         }

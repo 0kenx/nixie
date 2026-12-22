@@ -197,19 +197,70 @@ impl Drop for EnabledScope {
     }
 }
 
-/// Which subterms are **ground** – no free variable, no `'` below a state
-/// variable, no recursive call, no `ENABLED` – for [`Folder`].
+/// What a [`Folder`] knows of the nodes it has met: the free names of each,
+/// which say whether it is **ground** – no free variable, no `'` below a
+/// state variable, no recursive call, no `ENABLED` – and what it folded to.
 ///
-/// Keyed by node, holding the node and its free names: a node freed
-/// meanwhile cannot have its address reused by another term while the
-/// table keeps it. The names are interned ([`Name`]), sorted by index, so
-/// that a child's are copied into its parent's and a binder's are removed
+/// Keyed by the node's address, read back off the node each entry holds: a
+/// node freed meanwhile cannot have its address reused by another term while
+/// the table keeps it. The names are interned ([`Name`]), sorted by index,
+/// so that a child's are merged into its parent's and a binder's are removed
 /// by a compare of indices; a node that reads the state whatever its
-/// arguments has [`STATE`] free, and is never ground.
+/// arguments has [`STATE`] free, and is never ground. A leaf
+/// ([`is_leaf`]) folds to itself and has no entry, unless the folder is to
+/// answer for it ([`Folder::answering`]).
 #[derive(Default)]
-struct GroundCache {
-    /// Per node: the node, and its free names – empty when it is ground.
-    ground: HashMap<*const Kera, (KeraRef, std::rc::Rc<[Name]>)>,
+struct Nodes(hashbrown::HashTable<NodeFacts>);
+
+/// One node of a [`Folder`]'s.
+struct NodeFacts {
+    /// The node.
+    node: KeraRef,
+    /// Its free names – empty when it is ground.
+    names: std::rc::Rc<[Name]>,
+    /// The node that stands for it folded, once it is.
+    folded: Option<KeraRef>,
+}
+
+impl Nodes {
+    fn hash(at: *const Kera) -> u64 {
+        use std::hash::BuildHasher as _;
+        BuildHasher::default().hash_one(at)
+    }
+
+    /// The entry of the node at `at`.
+    fn get(&self, at: *const Kera) -> Option<&NodeFacts> {
+        self.0
+            .find(Self::hash(at), |f| std::rc::Rc::as_ptr(&f.node) == at)
+    }
+
+    /// What the node at `at` folded to, if it was folded.
+    fn folded(&self, at: *const Kera) -> Option<&KeraRef> {
+        self.get(at)?.folded.as_ref()
+    }
+
+    /// Record the free names of a node not in the table.
+    fn insert(&mut self, node: &KeraRef, names: std::rc::Rc<[Name]>) {
+        self.0.insert_unique(
+            Self::hash(std::rc::Rc::as_ptr(node)),
+            NodeFacts {
+                node: std::rc::Rc::clone(node),
+                names,
+                folded: None,
+            },
+            |f| Self::hash(std::rc::Rc::as_ptr(&f.node)),
+        );
+    }
+
+    /// Record what a node of the table folded to.
+    fn fold(&mut self, at: *const Kera, to: KeraRef) {
+        if let Some(f) = self
+            .0
+            .find_mut(Self::hash(at), |f| std::rc::Rc::as_ptr(&f.node) == at)
+        {
+            f.folded = Some(to);
+        }
+    }
 }
 
 /// The name a node that reads the state whatever its arguments – a
@@ -227,10 +278,25 @@ pub(crate) fn no_names() -> std::rc::Rc<[Name]> {
     NO_NAMES.with(std::rc::Rc::clone)
 }
 
+/// Whether `t` is a name or a literal: what a pass over a term knows of it
+/// is read off the node, and a table of the nodes needs no entry for it –
+/// half the nodes of a lowered term and more.
+pub(crate) fn is_leaf(t: &Kera) -> bool {
+    matches!(
+        t,
+        Kera::Bool(_) | Kera::Int(_) | Kera::Str(_) | Kera::Var(_) | Kera::Value(_)
+    )
+}
+
 /// Two lists of names, each sorted by [`Name`]'s order and without a
 /// repeat, as one such list: the free names of a node whose children's are
-/// known, without a re-sort.
-pub(crate) fn merged(a: &[Name], b: &[Name]) -> std::rc::Rc<[Name]> {
+/// known, without a re-sort. One of the two itself where it holds the
+/// other's names already – most nodes read what their widest child reads –
+/// so a list is kept once, not once per node.
+pub(crate) fn merged(a: &std::rc::Rc<[Name]>, b: &std::rc::Rc<[Name]>) -> std::rc::Rc<[Name]> {
+    if std::rc::Rc::ptr_eq(a, b) {
+        return std::rc::Rc::clone(a);
+    }
     let mut out: Vec<Name> = Vec::with_capacity(a.len() + b.len());
     let (mut i, mut j) = (0, 0);
     while i < a.len() && j < b.len() {
@@ -251,68 +317,103 @@ pub(crate) fn merged(a: &[Name], b: &[Name]) -> std::rc::Rc<[Name]> {
         }
     }
     out.extend(a[i..].iter().chain(b[j..].iter()).cloned());
-    out.into()
+    if out.len() == a.len() {
+        std::rc::Rc::clone(a)
+    } else if out.len() == b.len() {
+        std::rc::Rc::clone(b)
+    } else {
+        out.into()
+    }
 }
 
-/// Whether `term` is ground, by the cache's memo: post-order over the
+/// `names` and `n`: the list itself where it holds the name already.
+pub(crate) fn with_name(names: std::rc::Rc<[Name]>, n: &Name) -> std::rc::Rc<[Name]> {
+    match names.binary_search(n) {
+        Ok(_) => names,
+        Err(at) => names[..at]
+            .iter()
+            .chain(std::iter::once(n))
+            .chain(&names[at..])
+            .cloned()
+            .collect(),
+    }
+}
+
+/// `names` without those a node binds: the list itself where it holds none
+/// of them.
+pub(crate) fn without(names: std::rc::Rc<[Name]>, bound: &[&Name]) -> std::rc::Rc<[Name]> {
+    if names.iter().any(|n| bound.contains(&n)) {
+        names
+            .iter()
+            .filter(|n| !bound.contains(n))
+            .cloned()
+            .collect()
+    } else {
+        names
+    }
+}
+
+/// Whether `term` is ground, by the table's memo: post-order over the
 /// nodes not yet known, with an explicit stack. A node's free names are its
 /// children's minus the names it binds (binders are unique, so the
 /// difference is exact), plus its own if it is a name; a recursive call
-/// and `ENABLED` read the state whatever their arguments.
-fn is_ground(cache: &mut GroundCache, term: &KeraRef) -> bool {
+/// and `ENABLED` read the state whatever their arguments. Every node of
+/// `term` that is no leaf is in the table afterwards.
+fn is_ground(nodes: &mut Nodes, term: &KeraRef) -> bool {
     let of = |t: &KeraRef| std::rc::Rc::as_ptr(t);
-    if let Some((_, names)) = cache.ground.get(&of(term)) {
-        return names.is_empty();
+    if is_leaf(term) {
+        return !matches!(term.as_ref(), Kera::Var(_));
     }
+    if let Some(f) = nodes.get(of(term)) {
+        return f.names.is_empty();
+    }
+    let mut ground = false;
     let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
     while let Some((t, expanded)) = stack.pop() {
-        let key = of(t);
-        if cache.ground.contains_key(&key) {
+        if nodes.get(of(t)).is_some() {
             continue;
         }
         let kids = t.as_ref().children();
         if !expanded {
             stack.push((t, true));
             for c in kids {
-                stack.push((c, false));
+                if !is_leaf(c) {
+                    stack.push((c, false));
+                }
             }
             continue;
         }
-        // Post-order: every child is in the cache by now, expanded before
+        // Post-order: every child is in the table by now, expanded before
         // the parent however many parents share it.
         // A node's names are its children's and its own minus the names it
         // binds, each list sorted; a list is built where two sources meet
         // or a binder removes a name, and one source alone is its list.
         let mut names: std::rc::Rc<[Name]> = match t.as_ref() {
-            Kera::Var(n) => vec![n.clone()].into(),
             Kera::RecCall { .. } | Kera::Enabled(_) => vec![STATE.clone()].into(),
             _ => no_names(),
         };
         for c in kids {
-            if let Some((_, f)) = cache.ground.get(&of(c))
-                && !f.is_empty()
+            if let Kera::Var(n) = c.as_ref() {
+                names = with_name(names, n);
+            } else if let Some(f) = nodes.get(of(c))
+                && !f.names.is_empty()
             {
                 names = if names.is_empty() {
-                    std::rc::Rc::clone(f)
+                    std::rc::Rc::clone(&f.names)
                 } else {
-                    merged(&names, f)
+                    merged(&names, &f.names)
                 };
             }
         }
         let bound = t.as_ref().binders();
-        if !bound.is_empty() && !names.is_empty() {
-            names = names
-                .iter()
-                .filter(|n| !bound.contains(n))
-                .cloned()
-                .collect();
+        if !bound.is_empty() {
+            names = without(names, &bound);
         }
-        cache.ground.insert(key, (std::rc::Rc::clone(t), names));
+        // The root is the last node popped.
+        ground = names.is_empty();
+        nodes.insert(t, names);
     }
-    cache
-        .ground
-        .get(&of(term))
-        .is_some_and(|(_, names)| names.is_empty())
+    ground
 }
 
 /// Ground subterms folded to their values, once: each subterm with no free
@@ -328,8 +429,10 @@ fn is_ground(cache: &mut GroundCache, term: &KeraRef) -> bool {
 /// in a branch never taken must not fail). Shared subterms are folded once.
 #[derive(Default)]
 pub struct Folder {
-    ground: GroundCache,
-    done: HashMap<*const Kera, (KeraRef, KeraRef)>,
+    nodes: Nodes,
+    /// The nodes [`Self::rewritten`] is to answer for even where they are
+    /// leaves.
+    asked: Set<*const Kera>,
 }
 
 impl Folder {
@@ -339,38 +442,52 @@ impl Folder {
         Self::default()
     }
 
+    /// A folder that answers [`Self::rewritten`] for every node of `asked`
+    /// it meets: of the other nodes, not for a name or a literal, which
+    /// stands for itself.
+    #[must_use]
+    pub fn answering(asked: Set<*const Kera>) -> Self {
+        Self {
+            asked,
+            ..Self::default()
+        }
+    }
+
     /// `term` with its ground subterms folded.
     pub fn fold(&mut self, term: &KeraRef) -> KeraRef {
+        let of = |t: &KeraRef| std::rc::Rc::as_ptr(t);
         let mut ev = Evaluator::new();
-        let mut stack: Vec<(KeraRef, bool)> = vec![(std::rc::Rc::clone(term), false)];
+        let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
         while let Some((t, expanded)) = stack.pop() {
-            let key = std::rc::Rc::as_ptr(&t);
-            if self.done.contains_key(&key) {
+            let key = of(t);
+            if self.nodes.folded(key).is_some() {
+                continue;
+            }
+            if is_leaf(t) {
+                if self.asked.contains(&key) {
+                    self.nodes.insert(t, no_names());
+                    self.nodes.fold(key, std::rc::Rc::clone(t));
+                }
                 continue;
             }
             if !expanded {
-                let worth = !matches!(
-                    t.as_ref(),
-                    Kera::Bool(_) | Kera::Int(_) | Kera::Str(_) | Kera::Var(_) | Kera::Value(_)
-                );
-                if worth
-                    && is_ground(&mut self.ground, &t)
-                    && let Ok(v) = ev.eval(&t)
+                if is_ground(&mut self.nodes, t)
+                    && let Ok(v) = ev.eval(t)
                 {
                     let lit = match v {
                         Value::Bool(b) => Kera::Bool(b),
                         other => Kera::Value(other),
                     }
                     .rc();
-                    self.done.insert(key, (std::rc::Rc::clone(&t), lit));
+                    self.nodes.fold(key, lit);
                     continue;
                 }
-                stack.push((std::rc::Rc::clone(&t), true));
+                stack.push((t, true));
                 // A child already folded – one built below this node was –
                 // is not walked again.
                 for c in t.as_ref().children() {
-                    if !self.done.contains_key(&std::rc::Rc::as_ptr(c)) {
-                        stack.push((std::rc::Rc::clone(c), false));
+                    if self.nodes.folded(of(c)).is_none() {
+                        stack.push((c, false));
                     }
                 }
                 continue;
@@ -380,37 +497,32 @@ impl Folder {
             // then, and the list of its children is built only then – most
             // nodes have nothing folded below them.
             let changed = t.children().clone().any(|c| {
-                self.done
-                    .get(&std::rc::Rc::as_ptr(c))
-                    .is_some_and(|(_, f)| !std::rc::Rc::ptr_eq(f, c))
+                self.nodes
+                    .folded(of(c))
+                    .is_some_and(|f| !std::rc::Rc::ptr_eq(f, c))
             });
             let out = if !changed {
-                std::rc::Rc::clone(&t)
+                std::rc::Rc::clone(t)
             } else {
                 let kids: Vec<KeraRef> = t
                     .children()
-                    .map(|c| {
-                        self.done
-                            .get(&std::rc::Rc::as_ptr(c))
-                            .map_or_else(|| std::rc::Rc::clone(c), |(_, f)| std::rc::Rc::clone(f))
-                    })
+                    .map(|c| std::rc::Rc::clone(self.nodes.folded(of(c)).unwrap_or(c)))
                     .collect();
-                crate::lower::rebuild(&t, true, &kids)
+                crate::lower::rebuild(t, true, &kids)
             };
-            self.done.insert(key, (std::rc::Rc::clone(&t), out));
+            self.nodes.fold(key, out);
         }
-        self.done
-            .get(&std::rc::Rc::as_ptr(term))
-            .map_or_else(|| std::rc::Rc::clone(term), |(_, f)| std::rc::Rc::clone(f))
+        std::rc::Rc::clone(self.nodes.folded(of(term)).unwrap_or(term))
     }
 
     /// The node that stands, in the folded terms, for the one whose identity
     /// was `at`: itself when nothing at or below it was folded. A consumer
     /// that keyed something by a node's identity before folding reads it back
-    /// through this; `None` for a node this folder never saw.
+    /// through this; `None` for a node this folder never folded, and for a
+    /// name or a literal it was not to answer for ([`Self::answering`]).
     #[must_use]
     pub fn rewritten(&self, at: *const Kera) -> Option<KeraRef> {
-        self.done.get(&at).map(|(_, f)| std::rc::Rc::clone(f))
+        self.nodes.folded(at).map(std::rc::Rc::clone)
     }
 }
 
@@ -536,23 +648,17 @@ impl Evaluator {
         table: &crate::memo::MemoTable,
         env: &mut Env,
     ) -> Result<Value> {
-        use crate::memo::Ident;
         if self.primed {
             return self.go(body, env);
         }
-        let mut key = [Ident::None; crate::memo::MAX_INPUTS];
-        for (slot, n) in key.iter_mut().zip(vars) {
-            match env.get(n).and_then(Ident::of) {
-                Some(id) => *slot = id,
-                None => return self.go(body, env),
-            }
-        }
+        let Some(key) = crate::memo::Key::of(vars, env) else {
+            return self.go(body, env);
+        };
         if let Some(v) = table.get(&key) {
             return Ok(v);
         }
         let v = self.go(body, env)?;
-        let inputs: Box<[Value]> = vars.iter().filter_map(|n| env.get(n).cloned()).collect();
-        table.put(key, inputs, v.clone());
+        table.put(&key, crate::memo::entry(vars, env, &v));
         Ok(v)
     }
 
@@ -2515,5 +2621,69 @@ fn standard_infinite_set(term: &KeraRef) -> Option<&'static str> {
             _ => "STRING",
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::{Folder, Name};
+    use crate::kera::{ArithOp, Kera, KeraRef};
+    use crate::value::Value;
+    use std::rc::Rc;
+
+    fn var(n: &str) -> KeraRef {
+        Kera::Var(Name::from(n)).rc()
+    }
+
+    fn sum(a: KeraRef, b: KeraRef) -> KeraRef {
+        Kera::Arith(ArithOp::Add, a, b).rc()
+    }
+
+    /// A ground subterm is its value, one that names something is not, and
+    /// a binder's own name is bound: `{1 + v : v \in {3}}` is ground, and
+    /// `{(1 + 2) + x : v \in {3}}` keeps its `x`.
+    #[test]
+    fn what_names_nothing_is_folded() {
+        let int = |n: i64| Kera::Int(n.to_string()).rc();
+        let mut folder = Folder::new();
+        let map = |body: KeraRef| {
+            Kera::Map {
+                var: Name::from("v"),
+                set: Kera::SetEnum(vec![int(3)]).rc(),
+                expr: body,
+            }
+            .rc()
+        };
+        let ground = folder.fold(&map(sum(int(1), var("v"))));
+        assert!(matches!(ground.as_ref(), Kera::Value(v) if *v == Value::set([Value::Int(4)])));
+        let open = folder.fold(&map(sum(sum(int(1), int(2)), var("x"))));
+        let Kera::Map { set, expr, .. } = open.as_ref() else {
+            panic!("folded away: {open:?}");
+        };
+        assert!(matches!(set.as_ref(), Kera::Value(_)));
+        let Kera::Arith(_, a, b) = expr.as_ref() else {
+            panic!("not the sum");
+        };
+        assert!(matches!(a.as_ref(), Kera::Value(Value::Int(3))));
+        assert!(matches!(b.as_ref(), Kera::Var(_)));
+    }
+
+    /// A leaf stands for itself, and is answered for only where asked.
+    #[test]
+    fn a_leaf_is_answered_for_where_asked() {
+        let (x, y) = (var("x"), var("y"));
+        let term = sum(Rc::clone(&x), Rc::clone(&y));
+        let mut folder = Folder::answering([Rc::as_ptr(&x)].into_iter().collect());
+        let folded = folder.fold(&term);
+        assert!(Rc::ptr_eq(&folded, &term));
+        assert!(
+            folder
+                .rewritten(Rc::as_ptr(&x))
+                .is_some_and(|f| Rc::ptr_eq(&f, &x))
+        );
+        assert!(folder.rewritten(Rc::as_ptr(&y)).is_none());
+        assert!(folder.rewritten(Rc::as_ptr(&term)).is_some());
+        // A leaf folded alone.
+        assert!(Rc::ptr_eq(&folder.fold(&y), &y));
     }
 }

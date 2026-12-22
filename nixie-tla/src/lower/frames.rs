@@ -276,16 +276,21 @@ impl<'a> Lowerer<'a> {
                     // body is lowered (`Frame::PopInline`): what the
                     // explicit-state engine names a step by. A lowerer not
                     // built to mark collects nothing.
-                    self.inline_open.push(if self.action_marks.is_some() {
+                    let inlined = if self.action_marks.is_some() {
                         applied.1.map(|module| ActionInlined::Applied {
                             name: Name::from(name.as_str()),
                             args: applied.0.iter().collect(),
                             module,
-                            bound: self.bound_surface_names(),
+                            bound: if applied.0.is_empty() {
+                                Rc::from([])
+                            } else {
+                                self.bound_surface_names()
+                            },
                         })
                     } else {
                         None
-                    });
+                    };
+                    self.inline_open.push(inlined);
                     // After the mark and the share cache, which read the
                     // body's root as it stands.
                     if !bound.is_empty() {

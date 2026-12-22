@@ -1585,7 +1585,7 @@ pub struct Lowerer<'a> {
     /// The marks the explicit-state engine names a step by
     /// ([`Self::with_action_names`]), by the identity of the lowered node:
     /// `None` for a lowerer not built to mark.
-    action_marks: Option<ActionMarks<'a>>,
+    action_marks: Option<actions::Recorded<'a>>,
     /// One entry per inlined body being lowered and not yet left: the
     /// application it inlines, to mark the body's root with when it is done
     /// ([`Frame::PopInline`]).
@@ -1593,6 +1593,9 @@ pub struct Lowerer<'a> {
     /// One entry per instance member being lowered and not yet left: what to
     /// mark its body's root as ([`Frame::PopInstanceCtx`]).
     instance_action: Vec<Option<ActionInlined<'a>>>,
+    /// The lists of names bound around the applications marked, each once
+    /// ([`Self::bound_surface_names`]).
+    bound_names: hashbrown::HashTable<Rc<[String]>>,
     /// Lowered forms of nullary module-level definitions.
     ///
     /// Inlining re-lowers a body at every use, so `A == B + B` with
@@ -1944,6 +1947,7 @@ impl<'a> Lowerer<'a> {
             action_marks: None,
             inline_open: Vec::new(),
             instance_action: Vec::new(),
+            bound_names: hashbrown::HashTable::new(),
             cache: HashMap::default(),
             modules: HashMap::default(),
             pending_ops: HashMap::default(),

@@ -14,13 +14,13 @@
 //! variant added to [`Kera`] stops the build here until it crosses, which
 //! is the point of a closed kernel.
 
-use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp, Temporal};
+use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp};
 use crate::memo::{MemoTable, SharedMemo};
 use crate::value::Value;
 use std::rc::Rc;
 
 /// One node of a lowered term, its children by their index in the array.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Flat {
     /// A variable.
     Var(Name),
@@ -244,12 +244,23 @@ pub struct FlatTerm {
 /// Appends to a [`FlatTerm`], remembering what it holds by the node's
 /// address: on one thread, the one that lowers, and dropped before the
 /// array crosses.
+///
+/// Two nodes that say the same are one entry: a definition with parameters
+/// is lowered at every application, and what does not read the parameters
+/// comes out alike each time. A thread builds a copy of the array, and
+/// evaluates every copy of a memoised subterm into a table of its own, so
+/// one entry for them saves each thread the rest. What a consumer tells
+/// apart by its identity is kept apart ([`Self::keeping`]).
 #[derive(Debug, Default)]
 pub struct Encoder {
     /// What it has appended.
     term: FlatTerm,
     /// Per node it holds, by its address: its index.
     seen: crate::eval::Map<*const Kera, u32>,
+    /// The entries another node may stand for, by what they say.
+    alike: hashbrown::HashTable<u32>,
+    /// The nodes with an entry of their own, by their addresses.
+    apart: crate::eval::Set<*const Kera>,
 }
 
 /// What became of a lowered term at an index: itself when nothing below
@@ -265,6 +276,36 @@ impl Encoder {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An encoder that keeps the nodes at the addresses in `apart` apart:
+    /// each is an entry of its own, whatever others say the same. The nodes
+    /// must outlive the encoder's use of them.
+    #[must_use]
+    pub fn keeping(apart: crate::eval::Set<*const Kera>) -> Self {
+        Self {
+            apart,
+            ..Self::default()
+        }
+    }
+
+    /// The index of `flat`: of the entry that says the same, or of a new one.
+    fn entry(&mut self, flat: Flat, apart: bool) -> Result<u32, String> {
+        use std::hash::BuildHasher as _;
+        let hash = |f: &Flat| crate::eval::BuildHasher::default().hash_one(f);
+        let nodes = &mut self.term.nodes;
+        let i = u32::try_from(nodes.len())
+            .map_err(|_| "more than 2^32 nodes in the lowered terms".to_string())?;
+        if !apart {
+            let h = hash(&flat);
+            if let Some(&at) = self.alike.find(h, |&j| nodes[j as usize] == flat) {
+                return Ok(at);
+            }
+            self.alike
+                .insert_unique(h, i, |&j| hash(&nodes[j as usize]));
+        }
+        nodes.push(flat);
+        Ok(i)
     }
 
     /// `t`'s index, appending what of it the array does not hold yet.
@@ -425,9 +466,7 @@ impl Encoder {
                 },
                 Kera::Enabled(a) => Flat::Enabled(at(a)),
             };
-            let i = u32::try_from(self.term.nodes.len())
-                .map_err(|_| "more than 2^32 nodes in the lowered terms".to_string())?;
-            self.term.nodes.push(flat);
+            let i = self.entry(flat, self.apart.contains(&key))?;
             self.seen.insert(key, i);
         }
         Ok(self.seen[&Rc::as_ptr(t)])
@@ -652,128 +691,10 @@ impl Decoded {
     }
 }
 
-/// One node of a temporal property, its children by their index in the
-/// array, as [`Flat`] is for a term.
-#[derive(Debug, Clone, PartialEq)]
-pub enum FlatTemporal {
-    /// A term.
-    Node(u32),
-    /// `[]P`.
-    Always(u32),
-    /// `<>P`.
-    Eventually(u32),
-    /// Negation.
-    Not(u32),
-    /// A conjunction.
-    And(u32, u32),
-    /// A disjunction.
-    Or(u32, u32),
-    /// `P => Q`.
-    Implies(u32, u32),
-    /// `P <=> Q`.
-    Equiv(u32, u32),
-    /// `IF P THEN Q ELSE R`.
-    Ite(u32, u32, u32),
-}
-
-/// A temporal property as a flat array, every node after its children.
-#[derive(Debug, Default, Clone, PartialEq)]
-pub struct FlatTemporals {
-    /// The nodes, each after its children.
-    nodes: Vec<FlatTemporal>,
-}
-
-impl FlatTemporals {
-    /// `t`'s index, appending what of it the array does not hold; the
-    /// property's terms go to `terms`. A temporal property is a small
-    /// tree of a user's writing: post-order with an explicit stack.
-    pub fn push(&mut self, t: &Temporal, terms: &mut Encoder) -> Result<u32, String> {
-        let mut stack: Vec<(&Temporal, bool)> = vec![(t, false)];
-        // Each popped node's index, for its parent; a node is built once.
-        let mut index: crate::eval::Map<*const Temporal, u32> = crate::eval::Map::default();
-        while let Some((x, expanded)) = stack.pop() {
-            let key = std::ptr::from_ref(x);
-            if index.contains_key(&key) {
-                continue;
-            }
-            if !expanded {
-                stack.push((x, true));
-                for c in temporal_children(x) {
-                    if !index.contains_key(&std::ptr::from_ref(c)) {
-                        stack.push((c, false));
-                    }
-                }
-                continue;
-            }
-            let at = |c: &Temporal| index[&std::ptr::from_ref(c)];
-            let flat = match x {
-                Temporal::Node(k) => FlatTemporal::Node(terms.push(k)?),
-                Temporal::Always(a) => FlatTemporal::Always(at(a)),
-                Temporal::Eventually(a) => FlatTemporal::Eventually(at(a)),
-                Temporal::Not(a) => FlatTemporal::Not(at(a)),
-                Temporal::And(a, b) => FlatTemporal::And(at(a), at(b)),
-                Temporal::Or(a, b) => FlatTemporal::Or(at(a), at(b)),
-                Temporal::Implies(a, b) => FlatTemporal::Implies(at(a), at(b)),
-                Temporal::Equiv(a, b) => FlatTemporal::Equiv(at(a), at(b)),
-                Temporal::Ite(a, b, c) => FlatTemporal::Ite(at(a), at(b), at(c)),
-            };
-            let i = u32::try_from(self.nodes.len())
-                .map_err(|_| "more than 2^32 nodes in the temporal properties".to_string())?;
-            self.nodes.push(flat);
-            index.insert(key, i);
-        }
-        Ok(index[&std::ptr::from_ref(t)])
-    }
-
-    /// The array's nodes as a thread's own properties, in index order.
-    pub fn build(&self, terms: &Decoded) -> Result<Vec<Temporal>, String> {
-        let mut nodes: Vec<Temporal> = Vec::with_capacity(self.nodes.len());
-        for f in &self.nodes {
-            let at = |i: u32| -> Result<Box<Temporal>, String> {
-                nodes.get(i as usize).cloned().map(Box::new).ok_or_else(|| {
-                    format!("a temporal node points at {i}, which the array does not hold")
-                })
-            };
-            nodes.push(match f {
-                FlatTemporal::Node(i) => Temporal::Node(terms.get(*i)?),
-                FlatTemporal::Always(a) => Temporal::Always(at(*a)?),
-                FlatTemporal::Eventually(a) => Temporal::Eventually(at(*a)?),
-                FlatTemporal::Not(a) => Temporal::Not(at(*a)?),
-                FlatTemporal::And(a, b) => Temporal::And(at(*a)?, at(*b)?),
-                FlatTemporal::Or(a, b) => Temporal::Or(at(*a)?, at(*b)?),
-                FlatTemporal::Implies(a, b) => Temporal::Implies(at(*a)?, at(*b)?),
-                FlatTemporal::Equiv(a, b) => Temporal::Equiv(at(*a)?, at(*b)?),
-                FlatTemporal::Ite(a, b, c) => Temporal::Ite(at(*a)?, at(*b)?, at(*c)?),
-            });
-        }
-        Ok(nodes)
-    }
-
-    /// The thread's property for the array's index.
-    pub fn get(nodes: &[Temporal], i: u32) -> Result<Temporal, String> {
-        nodes.get(i as usize).cloned().ok_or_else(|| {
-            format!("a temporal property points at {i}, which the array does not hold")
-        })
-    }
-}
-
-/// The children of a temporal node, in source order.
-fn temporal_children(t: &Temporal) -> Vec<&Temporal> {
-    match t {
-        Temporal::Node(_) => Vec::new(),
-        Temporal::Always(a) | Temporal::Eventually(a) | Temporal::Not(a) => vec![a],
-        Temporal::And(a, b)
-        | Temporal::Or(a, b)
-        | Temporal::Implies(a, b)
-        | Temporal::Equiv(a, b) => vec![a, b],
-        Temporal::Ite(a, b, c) => vec![a, b, c],
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Encoder, FlatTemporals};
-    use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp, Temporal};
+    use super::Encoder;
+    use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp};
     use crate::value::Value;
     use std::rc::Rc;
 
@@ -982,29 +903,33 @@ mod tests {
         assert!(Rc::ptr_eq(&xs[2], &own.nodes[0]));
     }
 
+    /// Two nodes that say the same are one entry, their parents with them –
+    /// but not a node kept apart, nor what stands above it.
+    #[test]
+    fn nodes_alike_are_one_entry_unless_kept_apart() {
+        let not = || Kera::Not(var("x")).rc();
+        let (a, b) = (not(), not());
+        let mut enc = Encoder::new();
+        assert_eq!(enc.push(&a).unwrap(), enc.push(&b).unwrap());
+        assert_eq!(enc.finish().nodes.len(), 2);
+
+        let mut enc = Encoder::keeping([Rc::as_ptr(&b)].into_iter().collect());
+        let (i, j) = (enc.push(&a).unwrap(), enc.push(&b).unwrap());
+        assert_ne!(i, j);
+        let over = |t: &KeraRef| Kera::Prime(Rc::clone(t)).rc();
+        let (over_a, over_b, like) = (over(&a), over(&b), not());
+        assert_ne!(enc.push(&over_a).unwrap(), enc.push(&over_b).unwrap());
+        // Another node like it is the one that was not kept apart.
+        assert_eq!(enc.push(&like).unwrap(), i);
+        // `x` once, the two negations, a `'` over each.
+        assert_eq!(enc.finish().nodes.len(), 5);
+    }
+
     /// The arrays cross a thread: nothing in them is an `Rc`.
     #[test]
     fn the_arrays_are_send_and_sync() {
         fn crosses<T: Send + Sync>() {}
         crosses::<super::FlatTerm>();
-        crosses::<super::FlatTemporals>();
         crosses::<super::Flat>();
-    }
-
-    /// A temporal property crosses with its terms and comes back the same.
-    #[test]
-    fn a_temporal_property_crosses() {
-        let t = Temporal::Always(Box::new(Temporal::Implies(
-            Box::new(Temporal::Node(var("x"))),
-            Box::new(Temporal::Not(Box::new(Temporal::Node(var("y"))))),
-        )));
-        let mut enc = Encoder::new();
-        let mut ft = FlatTemporals::default();
-        let i = ft.push(&t, &mut enc).unwrap();
-        let flat = enc.finish();
-        let own = flat.build().unwrap();
-        let nodes = ft.build(&own).unwrap();
-        let back = FlatTemporals::get(&nodes, i).unwrap();
-        assert_eq!(format!("{back:?}"), format!("{t:?}"));
     }
 }
