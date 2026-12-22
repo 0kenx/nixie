@@ -195,7 +195,7 @@ behind compound `cfg`s); 123 became assertions.
 | `nixie-theories` | `src/euf/solver.rs` | `EufSolver` | 0 | 1 | R | `debug_app_nodes`, a diagnostic accessor |
 | `nixie-theories` | `src/euf/solver.rs` | `pop` | 1 | 0 | D | a pop restores the term-to-node map; the check clones the map and compares. Kept debug-only at the cost of a clone per pop |
 | `nixie-theories` | `src/euf/solver/congruence.rs` | `insert_signature` | 1 | 0 | D | a signature is not inserted twice; the second would overwrite the first's node and merge classes wrongly. Kept debug-only: the probe hashes a cloned argument list per insertion |
-| `nixie-theories` | `src/euf/solver/explain.rs` | `try_explain_equality` | 5 | 0 | S | a failure of the proof-forest walk marks the explanation incomplete (`complete = false`) in every build, which the caller treats as no explanation |
+| `nixie-theories` | `src/euf/solver/explain.rs` | `try_explain_equality` | 4 | 0 | S | a failure of the proof-forest walk marks the explanation incomplete (`complete = false`) in every build, which the caller treats as no explanation |
 | `nixie-theories` | `src/graph/mod.rs` | `bits_from_members` | 1 | 0 | S | a member indexes the vertex count; an out-of-range index or shift panics in every build |
 | `nixie-theories` | `src/graph/mod.rs` | `run_graph` | 1 | 0 | D | a reach the backward pass reports impossible is impossible; otherwise a graph constraint is accepted or rejected wrongly. Kept debug-only: a reachability query per reach |
 | `nixie-theories` | `src/trans/mod.rs` | `push_node` | 1 | 0 | S | a node is pushed at the end of the term array: the slot is the array's length by construction |
