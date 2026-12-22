@@ -259,6 +259,25 @@ The generator had to be told on a known-broken build: its first form, whose
 guards stopped most steps and whose bound names were seldom read, found 1 in
 3,000.
 
+## A property's verdict kept by too little
+
+Older than this work, and on `main` since 0.4.1: a step property's verdict is
+kept by what the property reads, and an equation `x' = e` counted as a write
+of `x`. `[][g => x' = c]_v` was then kept by `g`'s variables alone, and a step
+that broke it was passed over: a false proof. The corpus's mutants found it,
+five of 1,961, each with the name of the property that must fail. Comparing
+two builds could not: both were wrong.
+
+Every state variable a property names now counts, outside `ENABLED`. This
+costs what had been skipped: at 5,000 states the largest model goes from 100.4
+to 112.0 G, and its full run on 8 threads from 767 to 888 G, where `main`
+takes 948. By property, the invariants
+cost the same and nearly each step property a little more.
+
+Tried and dropped: keeping apart what is read of the state a step is from and
+of the one it is to. The key is narrower and the count was the same to 0.1 G
+on four models.
+
 ## What was left
 
 - **Folding holds the terms twice**, as named and as folded: for the model
