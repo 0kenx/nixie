@@ -18,7 +18,7 @@ use super::names::{Actions, Role};
 use nixie_tla::{EvalErrorKind, Evaluator, Kera, KeraRef, Name, Value};
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// An assignment of the state variables, complete or not.
 pub(crate) type Assignment = nixie_tla::Env;
@@ -44,12 +44,13 @@ impl From<EvalErrorKind> for Stuck {
     }
 }
 
-/// Whether each node met mentions `'`, for the enumerator's asking: every
-/// thread keeps one for a term of a million nodes, so an entry is one word
-/// – the node's address, whose lowest bit an aligned node leaves free, and
-/// the answer in it – and a node that answers for itself has none.
+/// Whether each node of a specification's terms mentions `'`, for the
+/// enumerator's asking: read once off the prepared terms ([`Self::of`]) and
+/// by every thread. An entry is one word – the node's address, whose lowest
+/// bit an aligned node leaves free, and the answer in it – and a node that
+/// answers for itself has none.
 #[derive(Default)]
-struct Primes(hashbrown::HashTable<usize>);
+pub(crate) struct Primes(hashbrown::HashTable<usize>);
 
 impl Primes {
     fn hash(at: usize) -> u64 {
@@ -65,16 +66,48 @@ impl Primes {
         if t.children().next().is_none() {
             return Some(false);
         }
-        let at = Rc::as_ptr(t) as usize;
+        let at = Arc::as_ptr(t) as usize;
         self.0
             .find(Self::hash(at), |e| e & !1 == at)
             .map(|e| e & 1 == 1)
     }
 
+    /// The answers for every node of `terms`.
+    pub(crate) fn of<'a>(terms: impl IntoIterator<Item = &'a KeraRef>) -> Self {
+        let mut primes = Self::default();
+        for t in terms {
+            primes.read(t, &Self::default());
+        }
+        primes.0.shrink_to_fit(|e| Self::hash(e & !1));
+        primes
+    }
+
+    /// Record the answers for `t` and the nodes below it that neither this
+    /// nor `known` has, and give `t`'s.
+    fn read(&mut self, t: &KeraRef, known: &Self) -> bool {
+        // Post-order with an explicit stack: a lowered term is
+        // user-controlled, and its depth is not this function's to bound.
+        let mut stack: Vec<(&KeraRef, bool)> = vec![(t, false)];
+        while let Some((x, expanded)) = stack.pop() {
+            if known.get(x).or_else(|| self.get(x)).is_some() {
+                continue;
+            }
+            let mut kids = x.as_ref().children();
+            if expanded {
+                let b = kids.any(|c| known.get(c).or_else(|| self.get(c)).unwrap_or(false));
+                self.insert(x, b);
+            } else {
+                stack.push((x, true));
+                stack.extend(kids.map(|c| (c, false)));
+            }
+        }
+        known.get(t).or_else(|| self.get(t)).unwrap_or(false)
+    }
+
     /// Record the answer for `t`, of which nothing is known.
     fn insert(&mut self, t: &KeraRef, mentions: bool) {
         const { assert!(std::mem::align_of::<Kera>() > 1) };
-        let at = Rc::as_ptr(t) as usize;
+        let at = Arc::as_ptr(t) as usize;
         self.0
             .insert_unique(Self::hash(at), at | usize::from(mentions), |e| {
                 Self::hash(e & !1)
@@ -90,13 +123,15 @@ const MAX_NESTING: usize = 10_000;
 pub(crate) struct Gen {
     ev: Evaluator,
     /// The state variables, by name.
-    vars: Rc<HashSet<Name>>,
+    vars: Arc<HashSet<Name>>,
     nesting: usize,
     /// The variables assigned on the current branch, in the order they
     /// were: a branch point remembers the length and, when the branch is
     /// done, unassigns what was added after it – a SAT solver's trail.
     trail: Vec<Name>,
-    /// Whether a (shared, immutable) node mentions `'` anywhere below it.
+    /// Whether a node of the specification mentions `'` anywhere below it.
+    known: Arc<Primes>,
+    /// The same of the nodes the walk makes itself.
     primes: Primes,
     /// Whether the walk stops at the first branch instead of taking it:
     /// enabledness only, no successor built. Set by [`Gen::enabled`].
@@ -108,7 +143,7 @@ pub(crate) struct Gen {
     complete: bool,
     /// TLC's split of `Next` into actions, when the search names its steps
     /// ([`Gen::with_actions`]); `None` when it does not.
-    actions: Option<Rc<Actions>>,
+    actions: Option<Arc<Actions>>,
     /// The action in force: the name TLC gives the step, set as each pending
     /// conjunct is taken, and read when a successor is emitted.
     action: Option<Name>,
@@ -157,12 +192,13 @@ type Todo = Vec<Pending>;
 pub(crate) type Emit<'e> = dyn FnMut(&Assignment, Option<&Name>) -> bool + 'e;
 
 impl Gen {
-    pub(crate) fn new(vars: Rc<HashSet<Name>>) -> Self {
+    pub(crate) fn new(vars: Arc<HashSet<Name>>, known: Arc<Primes>) -> Self {
         Self {
             ev: Evaluator::new().with_max_depth(100_000),
             vars,
             nesting: 0,
             trail: Vec::new(),
+            known,
             primes: Primes::default(),
             probe: false,
             complete: true,
@@ -182,20 +218,24 @@ impl Gen {
     /// of the hub's action on its own, as TLC reads it. A guard that reads
     /// a variable before the action assigns it is still refused: that is
     /// the order of the action, not a free variable.
-    pub(crate) fn for_enabled(vars: Rc<HashSet<Name>>) -> Self {
+    pub(crate) fn for_enabled(vars: Arc<HashSet<Name>>, known: Arc<Primes>) -> Self {
         Self {
             complete: false,
-            ..Self::new(vars)
+            ..Self::new(vars, known)
         }
     }
 
     /// The enumerator with TLC's split of `Next` into actions
     /// ([`Actions`]): every successor is handed to `emit` under the name
     /// TLC gives its step. Without it, under `None`.
-    pub(crate) fn with_actions(vars: Rc<HashSet<Name>>, actions: Rc<Actions>) -> Self {
+    pub(crate) fn with_actions(
+        vars: Arc<HashSet<Name>>,
+        known: Arc<Primes>,
+        actions: Arc<Actions>,
+    ) -> Self {
         Self {
             actions: Some(actions),
-            ..Self::new(vars)
+            ..Self::new(vars, known)
         }
     }
 
@@ -232,33 +272,12 @@ impl Gen {
         })
     }
 
-    /// Whether `t` mentions `'`: cached per node, the terms being shared
-    /// and fixed for the run.
+    /// Whether `t` mentions `'`.
     fn has_prime(&mut self, t: &KeraRef) -> bool {
-        if let Some(b) = self.primes.get(t) {
-            return b;
+        match self.known.get(t).or_else(|| self.primes.get(t)) {
+            Some(b) => b,
+            None => self.primes.read(t, &self.known),
         }
-        // Post-order with an explicit stack: a lowered term is
-        // user-controlled, and its depth is not this function's to bound.
-        let mut stack: Vec<(&KeraRef, bool)> = vec![(t, false)];
-        while let Some((x, expanded)) = stack.pop() {
-            if self.primes.get(x).is_some() {
-                continue;
-            }
-            let mut kids = x.as_ref().children();
-            if expanded {
-                let b = kids.any(|c| self.primes.get(c).unwrap_or(false));
-                self.primes.insert(x, b);
-            } else {
-                stack.push((x, true));
-                for c in kids {
-                    if self.primes.get(c).is_none() {
-                        stack.push((c, false));
-                    }
-                }
-            }
-        }
-        self.primes.get(t).unwrap_or(false)
     }
 
     /// Whether a disjunction or an existential is first read as a guard:
@@ -284,7 +303,7 @@ impl Gen {
     ) -> Result<bool, Stuck> {
         let mut next = Assignment::default();
         let todo: Todo = vec![Pending {
-            t: Rc::clone(action),
+            t: Arc::clone(action),
             action: None,
             inside: false,
             above: None,
@@ -390,7 +409,7 @@ impl Gen {
                     // Source order: the first conjunct is processed first, so
                     // it goes on top.
                     todo.extend(xs.iter().rev().map(|x| Pending {
-                        t: Rc::clone(x),
+                        t: Arc::clone(x),
                         action: self.action.clone(),
                         inside,
                         above: None,
@@ -420,7 +439,7 @@ impl Gen {
                     for x in xs {
                         let mut branch = todo.clone();
                         branch.push(Pending {
-                            t: Rc::clone(x),
+                            t: Arc::clone(x),
                             action: self.action.clone(),
                             inside,
                             above: None,
@@ -440,7 +459,7 @@ impl Gen {
                 Kera::Let { var, value, body } => {
                     self.ev.bind_lazy(var, value, env, mode == Mode::Action);
                     todo.push(Pending {
-                        t: Rc::clone(body),
+                        t: Arc::clone(body),
                         action: self.action.clone(),
                         inside,
                         above: None,
@@ -498,7 +517,7 @@ impl Gen {
                     // a new node, and the role read at the term as it was
                     // lowered would be lost with it.
                     let Some((body, decided)) = (if members.is_empty() || self.actions.is_some() {
-                        Some((Rc::clone(body), None))
+                        Some((Arc::clone(body), None))
                     } else {
                         self.hoist(var, body, mode, env, next, p.above)?
                     }) else {
@@ -507,7 +526,7 @@ impl Gen {
                     for m in members.iter().cloned() {
                         let mut branch = todo.clone();
                         branch.push(Pending {
-                            t: Rc::clone(&body),
+                            t: Arc::clone(&body),
                             action: self.action.clone(),
                             inside,
                             above: decided,
@@ -528,13 +547,13 @@ impl Gen {
                 }
                 Kera::Ite(c, a, b) => match self.eval(mode, c, env, next)? {
                     Some(Value::Bool(true)) => todo.push(Pending {
-                        t: Rc::clone(a),
+                        t: Arc::clone(a),
                         action: self.action.clone(),
                         inside,
                         above: None,
                     }),
                     Some(Value::Bool(false)) => todo.push(Pending {
-                        t: Rc::clone(b),
+                        t: Arc::clone(b),
                         action: self.action.clone(),
                         inside,
                         above: None,
@@ -552,9 +571,9 @@ impl Gen {
                         if self.probe {
                             return Ok(emit(next, self.action.as_ref()));
                         }
-                        let left = Kera::And(vec![Rc::clone(c), Rc::clone(a)]).rc();
+                        let left = Kera::And(vec![Arc::clone(c), Arc::clone(a)]).rc();
                         let right =
-                            Kera::And(vec![Kera::Not(Rc::clone(c)).rc(), Rc::clone(b)]).rc();
+                            Kera::And(vec![Kera::Not(Arc::clone(c)).rc(), Arc::clone(b)]).rc();
                         todo.push(Pending {
                             t: Kera::Or(vec![left, right]).rc(),
                             action: self.action.clone(),
@@ -645,7 +664,7 @@ impl Gen {
         above: Option<usize>,
     ) -> Result<Option<(KeraRef, Option<usize>)>, Stuck> {
         if mode != Mode::Action {
-            return Ok(Some((Rc::clone(body), None)));
+            return Ok(Some((Arc::clone(body), None)));
         }
         // The quantifiers from this one down to the conjunction.
         let mut chain = vec![var.clone()];
@@ -658,7 +677,7 @@ impl Gen {
             inner = b;
         }
         let Kera::And(xs) = inner.as_ref() else {
-            return Ok(Some((Rc::clone(body), None)));
+            return Ok(Some((Arc::clone(body), None)));
         };
         let mut skip = above.unwrap_or(0);
         while skip < xs.len() {
@@ -679,11 +698,11 @@ impl Gen {
             }
         }
         if skip == 0 {
-            return Ok(Some((Rc::clone(body), None)));
+            return Ok(Some((Arc::clone(body), None)));
         }
         if std::ptr::eq(inner.as_ref(), body.as_ref()) {
             // This quantifier's own conjunction: its members walk the rest.
-            let key = (Rc::as_ptr(body), skip);
+            let key = (Arc::as_ptr(body), skip);
             let rest = self.rest.entry(key).or_insert_with(|| {
                 if skip == xs.len() {
                     Kera::Bool(true).rc()
@@ -691,18 +710,18 @@ impl Gen {
                     Kera::And(xs[skip..].to_vec()).rc()
                 }
             });
-            Ok(Some((Rc::clone(rest), None)))
+            Ok(Some((Arc::clone(rest), None)))
         } else {
             // A quantifier inside: its members are told, per member, what
             // was decided here.
-            Ok(Some((Rc::clone(body), Some(skip))))
+            Ok(Some((Arc::clone(body), Some(skip))))
         }
     }
 
     /// Whether `t` reads the name `n`: cached per node and name. A
     /// recursive call reads what its body reads, which is not known here.
     fn mentions(&mut self, t: &KeraRef, n: &Name) -> bool {
-        let key = (Rc::as_ptr(t), n.index());
+        let key = (Arc::as_ptr(t), n.index());
         if let Some(&b) = self.mentions.get(&key) {
             return b;
         }
@@ -1038,7 +1057,7 @@ impl Gen {
 
 #[cfg(test)]
 mod tests {
-    use super::{Primes, Rc};
+    use super::{Arc, Primes};
     use nixie_tla::{Kera, KeraRef, Name};
 
     /// An answer is the node's own, either way, and a node that answers for
@@ -1046,12 +1065,12 @@ mod tests {
     #[test]
     fn a_node_s_answer_is_its_own() {
         let x = Kera::Var(Name::from("x")).rc();
-        let primed = Kera::Prime(Rc::clone(&x)).rc();
+        let primed = Kera::Prime(Arc::clone(&x)).rc();
         let mut primes = Primes::default();
         assert_eq!(primes.get(&x), Some(false));
         assert_eq!(primes.get(&primed), Some(true));
         let nodes: Vec<KeraRef> = (0..200)
-            .map(|i| Kera::Not(Rc::clone(if i % 3 == 0 { &primed } else { &x })).rc())
+            .map(|i| Kera::Not(Arc::clone(if i % 3 == 0 { &primed } else { &x })).rc())
             .collect();
         for (i, t) in nodes.iter().enumerate() {
             assert_eq!(primes.get(t), None);

@@ -13,6 +13,9 @@ none for a leaf), `flat.rs` (nodes alike are one entry), `lower/actions.rs`
 (marks for one term, each holding its node), `Spec::prepare` freeing as it
 goes, `bmc/prove.rs` on flat arrays.
 
+The follow-up is `perf/tla-explicit-speed`: the study's second and third
+rounds, which replace `flat.rs` and the memo tables above.
+
 ## Verified
 
 See the study's numbers and the PR.
@@ -21,4 +24,5 @@ See the study's numbers and the PR.
 
 - Before a release: the corpus on eight threads against `main`, the LTO
   profile's memory and instructions, and the large graphs to their end.
-- The size of a thread's copy (the study's last section).
+- The second round (`perf/tla-explicit-speed`; the study's section of that
+  name) has had none of the above either, nor the corpus on one thread.

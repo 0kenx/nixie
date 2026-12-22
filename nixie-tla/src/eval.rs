@@ -30,6 +30,7 @@
 
 use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp};
 use crate::value::{Fields, Value};
+use smallvec::SmallVec;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -128,11 +129,11 @@ pub struct Evaluator {
     /// The recursive operators a [`Kera::RecCall`] names, by name: the
     /// table of the lowerer that produced the terms
     /// ([`crate::lower::Lowerer::recursive_definitions`]).
-    recursive: Option<std::rc::Rc<HashMap<String, crate::kera::RecDef>>>,
+    recursive: Option<std::sync::Arc<HashMap<String, crate::kera::RecDef>>>,
     /// The state variables, when the successor map may be partial
     /// ([`Self::eval_in`]): a primed one missing from it is
     /// [`EvalErrorKind::Unassigned`], never the current value.
-    strict_next: Option<std::rc::Rc<Set<Name>>>,
+    strict_next: Option<std::sync::Arc<Set<Name>>>,
     /// The values of recursive calls in the current state, when the owner
     /// asked for them to be kept ([`Self::set_call_memo`]): a call outside
     /// any `'`, of an operator whose body has none, is a function of its
@@ -209,18 +210,40 @@ impl Drop for EnabledScope {
 /// arguments has [`STATE`] free, and is never ground. A leaf
 /// ([`is_leaf`]) folds to itself and has no entry, unless the folder is to
 /// answer for it ([`Folder::answering`]).
+///
+/// A large specification has millions of nodes, so an entry is two words in
+/// an array that grows by a chunk, and the hash table is of the entries'
+/// indices: a table of the entries themselves is half empty, and holds two
+/// of itself while it grows.
 #[derive(Default)]
-struct Nodes(hashbrown::HashTable<NodeFacts>);
+struct Nodes {
+    /// The entries, by the address of the node.
+    index: hashbrown::HashTable<u32>,
+    entries: Vec<Vec<NodeFacts>>,
+    /// The distinct lists of free names, and the index of each.
+    lists: Vec<std::sync::Arc<[Name]>>,
+    by_list: HashMap<std::sync::Arc<[Name]>, u32>,
+    /// The nodes that stand for another than themselves.
+    others: Vec<KeraRef>,
+}
 
 /// One node of a [`Folder`]'s.
 struct NodeFacts {
     /// The node.
     node: KeraRef,
-    /// Its free names – empty when it is ground.
-    names: std::rc::Rc<[Name]>,
-    /// The node that stands for it folded, once it is.
-    folded: Option<KeraRef>,
+    /// Its free names, in [`Nodes::lists`] – the empty list when it is ground.
+    names: u32,
+    /// The node that stands for it folded, in [`Nodes::others`], or one of
+    /// [`UNFOLDED`] and [`ITSELF`].
+    folded: u32,
 }
+
+/// Not folded yet.
+const UNFOLDED: u32 = u32::MAX;
+/// Folded, and as it was.
+const ITSELF: u32 = u32::MAX - 1;
+/// Entries per chunk of [`Nodes::entries`].
+const NODES_CHUNK: usize = 1 << 12;
 
 impl Nodes {
     fn hash(at: *const Kera) -> u64 {
@@ -228,39 +251,86 @@ impl Nodes {
         BuildHasher::default().hash_one(at)
     }
 
-    /// The entry of the node at `at`.
-    fn get(&self, at: *const Kera) -> Option<&NodeFacts> {
-        self.0
-            .find(Self::hash(at), |f| std::rc::Rc::as_ptr(&f.node) == at)
+    fn entry(&self, i: u32) -> &NodeFacts {
+        &self.entries[i as usize / NODES_CHUNK][i as usize % NODES_CHUNK]
+    }
+
+    /// The index of the entry of the node at `at`.
+    fn find(&self, at: *const Kera) -> Option<u32> {
+        self.index
+            .find(Self::hash(at), |&i| {
+                std::sync::Arc::as_ptr(&self.entry(i).node) == at
+            })
+            .copied()
+    }
+
+    fn contains(&self, at: *const Kera) -> bool {
+        self.find(at).is_some()
+    }
+
+    /// The free names of the node at `at`, if it is in the table.
+    fn names(&self, at: *const Kera) -> Option<&std::sync::Arc<[Name]>> {
+        Some(&self.lists[self.entry(self.find(at)?).names as usize])
     }
 
     /// What the node at `at` folded to, if it was folded.
     fn folded(&self, at: *const Kera) -> Option<&KeraRef> {
-        self.get(at)?.folded.as_ref()
+        let f = self.entry(self.find(at)?);
+        match f.folded {
+            UNFOLDED => None,
+            ITSELF => Some(&f.node),
+            i => Some(&self.others[i as usize]),
+        }
     }
 
     /// Record the free names of a node not in the table.
-    fn insert(&mut self, node: &KeraRef, names: std::rc::Rc<[Name]>) {
-        self.0.insert_unique(
-            Self::hash(std::rc::Rc::as_ptr(node)),
-            NodeFacts {
-                node: std::rc::Rc::clone(node),
+    fn insert(&mut self, node: &KeraRef, names: std::sync::Arc<[Name]>) {
+        let names = match self.by_list.get(&names) {
+            Some(&i) => i,
+            None => {
+                let i = index(self.lists.len());
+                self.lists.push(std::sync::Arc::clone(&names));
+                self.by_list.insert(names, i);
+                i
+            }
+        };
+        if self.entries.last().is_none_or(|c| c.len() == NODES_CHUNK) {
+            self.entries.push(Vec::with_capacity(NODES_CHUNK));
+        }
+        let mut at = (self.entries.len() - 1) * NODES_CHUNK;
+        if let Some(chunk) = self.entries.last_mut() {
+            at += chunk.len();
+            chunk.push(NodeFacts {
+                node: std::sync::Arc::clone(node),
                 names,
-                folded: None,
-            },
-            |f| Self::hash(std::rc::Rc::as_ptr(&f.node)),
-        );
+                folded: UNFOLDED,
+            });
+        }
+        let entries = &self.entries;
+        self.index
+            .insert_unique(Self::hash(std::sync::Arc::as_ptr(node)), index(at), |&i| {
+                let f = &entries[i as usize / NODES_CHUNK][i as usize % NODES_CHUNK];
+                Self::hash(std::sync::Arc::as_ptr(&f.node))
+            });
     }
 
     /// Record what a node of the table folded to.
     fn fold(&mut self, at: *const Kera, to: KeraRef) {
-        if let Some(f) = self
-            .0
-            .find_mut(Self::hash(at), |f| std::rc::Rc::as_ptr(&f.node) == at)
-        {
-            f.folded = Some(to);
-        }
+        let Some(i) = self.find(at) else { return };
+        let folded = if std::sync::Arc::as_ptr(&to) == at {
+            ITSELF
+        } else {
+            self.others.push(to);
+            index(self.others.len() - 1)
+        };
+        self.entries[i as usize / NODES_CHUNK][i as usize % NODES_CHUNK].folded = folded;
     }
+}
+
+/// An index of a table of nodes, of which four billion do not fit in memory.
+fn index(i: usize) -> u32 {
+    debug_assert!(i < ITSELF as usize, "more nodes than a `u32` indexes");
+    i as u32
 }
 
 /// The name a node that reads the state whatever its arguments – a
@@ -270,12 +340,12 @@ static STATE: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::new(
 std::thread_local! {
     /// No free names, shared: a node whose children have none takes a
     /// count of this one, not an allocation of its own.
-    static NO_NAMES: std::rc::Rc<[Name]> = std::rc::Rc::from(Vec::new());
+    static NO_NAMES: std::sync::Arc<[Name]> = std::sync::Arc::from(Vec::new());
 }
 
 /// No free names ([`is_ground`], and the memo planner's facts).
-pub(crate) fn no_names() -> std::rc::Rc<[Name]> {
-    NO_NAMES.with(std::rc::Rc::clone)
+pub(crate) fn no_names() -> std::sync::Arc<[Name]> {
+    NO_NAMES.with(std::sync::Arc::clone)
 }
 
 /// Whether `t` is a name or a literal: what a pass over a term knows of it
@@ -293,9 +363,12 @@ pub(crate) fn is_leaf(t: &Kera) -> bool {
 /// known, without a re-sort. One of the two itself where it holds the
 /// other's names already – most nodes read what their widest child reads –
 /// so a list is kept once, not once per node.
-pub(crate) fn merged(a: &std::rc::Rc<[Name]>, b: &std::rc::Rc<[Name]>) -> std::rc::Rc<[Name]> {
-    if std::rc::Rc::ptr_eq(a, b) {
-        return std::rc::Rc::clone(a);
+pub(crate) fn merged(
+    a: &std::sync::Arc<[Name]>,
+    b: &std::sync::Arc<[Name]>,
+) -> std::sync::Arc<[Name]> {
+    if std::sync::Arc::ptr_eq(a, b) {
+        return std::sync::Arc::clone(a);
     }
     let mut out: Vec<Name> = Vec::with_capacity(a.len() + b.len());
     let (mut i, mut j) = (0, 0);
@@ -318,16 +391,16 @@ pub(crate) fn merged(a: &std::rc::Rc<[Name]>, b: &std::rc::Rc<[Name]>) -> std::r
     }
     out.extend(a[i..].iter().chain(b[j..].iter()).cloned());
     if out.len() == a.len() {
-        std::rc::Rc::clone(a)
+        std::sync::Arc::clone(a)
     } else if out.len() == b.len() {
-        std::rc::Rc::clone(b)
+        std::sync::Arc::clone(b)
     } else {
         out.into()
     }
 }
 
 /// `names` and `n`: the list itself where it holds the name already.
-pub(crate) fn with_name(names: std::rc::Rc<[Name]>, n: &Name) -> std::rc::Rc<[Name]> {
+pub(crate) fn with_name(names: std::sync::Arc<[Name]>, n: &Name) -> std::sync::Arc<[Name]> {
     match names.binary_search(n) {
         Ok(_) => names,
         Err(at) => names[..at]
@@ -341,7 +414,7 @@ pub(crate) fn with_name(names: std::rc::Rc<[Name]>, n: &Name) -> std::rc::Rc<[Na
 
 /// `names` without those a node binds: the list itself where it holds none
 /// of them.
-pub(crate) fn without(names: std::rc::Rc<[Name]>, bound: &[&Name]) -> std::rc::Rc<[Name]> {
+pub(crate) fn without(names: std::sync::Arc<[Name]>, bound: &[&Name]) -> std::sync::Arc<[Name]> {
     if names.iter().any(|n| bound.contains(&n)) {
         names
             .iter()
@@ -360,17 +433,17 @@ pub(crate) fn without(names: std::rc::Rc<[Name]>, bound: &[&Name]) -> std::rc::R
 /// and `ENABLED` read the state whatever their arguments. Every node of
 /// `term` that is no leaf is in the table afterwards.
 fn is_ground(nodes: &mut Nodes, term: &KeraRef) -> bool {
-    let of = |t: &KeraRef| std::rc::Rc::as_ptr(t);
+    let of = |t: &KeraRef| std::sync::Arc::as_ptr(t);
     if is_leaf(term) {
         return !matches!(term.as_ref(), Kera::Var(_));
     }
-    if let Some(f) = nodes.get(of(term)) {
-        return f.names.is_empty();
+    if let Some(names) = nodes.names(of(term)) {
+        return names.is_empty();
     }
     let mut ground = false;
     let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
     while let Some((t, expanded)) = stack.pop() {
-        if nodes.get(of(t)).is_some() {
+        if nodes.contains(of(t)) {
             continue;
         }
         let kids = t.as_ref().children();
@@ -388,20 +461,20 @@ fn is_ground(nodes: &mut Nodes, term: &KeraRef) -> bool {
         // A node's names are its children's and its own minus the names it
         // binds, each list sorted; a list is built where two sources meet
         // or a binder removes a name, and one source alone is its list.
-        let mut names: std::rc::Rc<[Name]> = match t.as_ref() {
+        let mut names: std::sync::Arc<[Name]> = match t.as_ref() {
             Kera::RecCall { .. } | Kera::Enabled(_) => vec![STATE.clone()].into(),
             _ => no_names(),
         };
         for c in kids {
             if let Kera::Var(n) = c.as_ref() {
                 names = with_name(names, n);
-            } else if let Some(f) = nodes.get(of(c))
-                && !f.names.is_empty()
+            } else if let Some(its) = nodes.names(of(c))
+                && !its.is_empty()
             {
                 names = if names.is_empty() {
-                    std::rc::Rc::clone(&f.names)
+                    std::sync::Arc::clone(its)
                 } else {
-                    merged(&names, &f.names)
+                    merged(&names, its)
                 };
             }
         }
@@ -455,7 +528,7 @@ impl Folder {
 
     /// `term` with its ground subterms folded.
     pub fn fold(&mut self, term: &KeraRef) -> KeraRef {
-        let of = |t: &KeraRef| std::rc::Rc::as_ptr(t);
+        let of = |t: &KeraRef| std::sync::Arc::as_ptr(t);
         let mut ev = Evaluator::new();
         let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
         while let Some((t, expanded)) = stack.pop() {
@@ -466,7 +539,7 @@ impl Folder {
             if is_leaf(t) {
                 if self.asked.contains(&key) {
                     self.nodes.insert(t, no_names());
-                    self.nodes.fold(key, std::rc::Rc::clone(t));
+                    self.nodes.fold(key, std::sync::Arc::clone(t));
                 }
                 continue;
             }
@@ -476,7 +549,7 @@ impl Folder {
                 {
                     let lit = match v {
                         Value::Bool(b) => Kera::Bool(b),
-                        other => Kera::Value(other),
+                        other => Kera::Value(Box::new(other)),
                     }
                     .rc();
                     self.nodes.fold(key, lit);
@@ -499,20 +572,20 @@ impl Folder {
             let changed = t.children().clone().any(|c| {
                 self.nodes
                     .folded(of(c))
-                    .is_some_and(|f| !std::rc::Rc::ptr_eq(f, c))
+                    .is_some_and(|f| !std::sync::Arc::ptr_eq(f, c))
             });
             let out = if !changed {
-                std::rc::Rc::clone(t)
+                std::sync::Arc::clone(t)
             } else {
                 let kids: Vec<KeraRef> = t
                     .children()
-                    .map(|c| std::rc::Rc::clone(self.nodes.folded(of(c)).unwrap_or(c)))
+                    .map(|c| std::sync::Arc::clone(self.nodes.folded(of(c)).unwrap_or(c)))
                     .collect();
                 crate::lower::rebuild(t, true, &kids)
             };
             self.nodes.fold(key, out);
         }
-        std::rc::Rc::clone(self.nodes.folded(of(term)).unwrap_or(term))
+        std::sync::Arc::clone(self.nodes.folded(of(term)).unwrap_or(term))
     }
 
     /// The node that stands, in the folded terms, for the one whose identity
@@ -522,14 +595,14 @@ impl Folder {
     /// name or a literal it was not to answer for ([`Self::answering`]).
     #[must_use]
     pub fn rewritten(&self, at: *const Kera) -> Option<KeraRef> {
-        self.nodes.folded(at).map(std::rc::Rc::clone)
+        self.nodes.folded(at).map(std::sync::Arc::clone)
     }
 }
 
 std::thread_local! {
     /// The recursive operators in force for evaluators that were given none
     /// ([`RecursiveScope`]).
-    static IN_FORCE: std::cell::RefCell<Option<std::rc::Rc<HashMap<String, crate::kera::RecDef>>>> =
+    static IN_FORCE: std::cell::RefCell<Option<std::sync::Arc<HashMap<String, crate::kera::RecDef>>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -545,13 +618,13 @@ std::thread_local! {
 /// search – read the calls its terms carry. Outside any scope a call is an
 /// error naming it, as before.
 pub struct RecursiveScope {
-    previous: Option<std::rc::Rc<HashMap<String, crate::kera::RecDef>>>,
+    previous: Option<std::sync::Arc<HashMap<String, crate::kera::RecDef>>>,
 }
 
 impl RecursiveScope {
     /// Put `defs` in force until the returned value is dropped.
     #[must_use]
-    pub fn enter(defs: std::rc::Rc<HashMap<String, crate::kera::RecDef>>) -> Self {
+    pub fn enter(defs: std::sync::Arc<HashMap<String, crate::kera::RecDef>>) -> Self {
         let previous = IN_FORCE.with(|t| t.borrow_mut().replace(defs));
         Self { previous }
     }
@@ -602,7 +675,7 @@ impl Evaluator {
         self.lets.insert(
             var.clone(),
             LetEntry {
-                value: std::rc::Rc::clone(value),
+                value: std::sync::Arc::clone(value),
                 primed: false,
                 keep,
             },
@@ -610,13 +683,25 @@ impl Evaluator {
     }
 
     fn let_mentions_prime(&mut self, value: &KeraRef) -> bool {
-        if let Some((_, b)) = self.let_primed.get(&std::rc::Rc::as_ptr(value)) {
+        if let Some((_, b)) = self.let_primed.get(&std::sync::Arc::as_ptr(value)) {
             return *b;
         }
         let b = mentions_prime(value);
-        self.let_primed
-            .insert(std::rc::Rc::as_ptr(value), (std::rc::Rc::clone(value), b));
+        self.let_primed.insert(
+            std::sync::Arc::as_ptr(value),
+            (std::sync::Arc::clone(value), b),
+        );
         b
+    }
+
+    /// The `LET` binding `n` is, read under a `'` that it was declared
+    /// outside of. A name by height is never one: no binder over a `'` has
+    /// such a name ([`crate::lower::Canonical`]), so what reads it is under a
+    /// binder that is itself under the `'`, and an entry of that name is
+    /// another binder's – a guard's before, or one around the read of a
+    /// binding whose value has the `'`.
+    fn declared_outside(&self, n: &Name) -> Option<&LetEntry> {
+        self.lets.get(n).filter(|e| !e.primed && !n.is_by_height())
     }
 
     /// The value of a `LET` binding not yet in the environment: evaluated
@@ -645,20 +730,20 @@ impl Evaluator {
         &mut self,
         vars: &[Name],
         body: &KeraRef,
-        table: &crate::memo::MemoTable,
+        node: crate::memo::MemoId,
         env: &mut Env,
     ) -> Result<Value> {
         if self.primed {
             return self.go(body, env);
         }
-        let Some(key) = crate::memo::Key::of(vars, env) else {
+        let Some(key) = crate::memo::Key::of(node, vars, env) else {
             return self.go(body, env);
         };
-        if let Some(v) = table.get(&key) {
+        if let Some(v) = crate::memo::get(&key) {
             return Ok(v);
         }
         let v = self.go(body, env)?;
-        table.put(&key, crate::memo::entry(vars, env, &v));
+        crate::memo::put(&key, crate::memo::entry(vars, env, &v));
         Ok(v)
     }
 
@@ -694,11 +779,11 @@ impl Evaluator {
         term: &KeraRef,
         env: &mut Env,
         next: Option<&mut Env>,
-        state_vars: &std::rc::Rc<Set<Name>>,
+        state_vars: &std::sync::Arc<Set<Name>>,
     ) -> Result<Value> {
         self.depth = 0;
         self.primed = false;
-        self.strict_next = Some(std::rc::Rc::clone(state_vars));
+        self.strict_next = Some(std::sync::Arc::clone(state_vars));
         // The successor is lent, not copied: moved in for the evaluation and
         // back out after it, whatever its outcome. A copy per conjunct was
         // the engine's largest cost – the successor holds whole functions.
@@ -725,7 +810,7 @@ impl Evaluator {
     #[must_use]
     pub fn with_recursive(
         mut self,
-        defs: std::rc::Rc<HashMap<String, crate::kera::RecDef>>,
+        defs: std::sync::Arc<HashMap<String, crate::kera::RecDef>>,
     ) -> Self {
         self.recursive = Some(defs);
         self
@@ -822,6 +907,10 @@ impl Evaluator {
         match term.as_ref() {
             Kera::Bool(b) => Ok(Value::Bool(*b)),
             Kera::Str(s) => Ok(Value::Str(s.clone())),
+            // One digit, as most are.
+            Kera::Int(d) if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => {
+                Ok(Value::Int(i128::from(d.as_bytes()[0] - b'0')))
+            }
             Kera::Int(d) => d
                 .parse::<i128>()
                 .map(Value::Int)
@@ -858,7 +947,7 @@ impl Evaluator {
                 // unprimed read. One declared under the `'` is forced there,
                 // and what it keeps is already the successor's.
                 if self.primed
-                    && let Some(entry) = self.lets.get(n).filter(|e| !e.primed).cloned()
+                    && let Some(entry) = self.declared_outside(n).cloned()
                 {
                     return self.go(&entry.value, env);
                 }
@@ -1013,7 +1102,7 @@ impl Evaluator {
             // branches, walks a conjunct-level `LET` by `bind_lazy`).
             Kera::Let { var, value, body } => {
                 let entry = LetEntry {
-                    value: std::rc::Rc::clone(value),
+                    value: std::sync::Arc::clone(value),
                     primed: self.primed,
                     keep: true,
                 };
@@ -1034,7 +1123,7 @@ impl Evaluator {
                 }
                 out
             }
-            Kera::Value(v) => Ok(v.clone()),
+            Kera::Value(v) => Ok(Value::clone(v)),
             // `ENABLED A`: a state predicate – read in the current state,
             // never under a `'` – answered by the oracle in force.
             Kera::Enabled(a) => {
@@ -1151,7 +1240,21 @@ impl Evaluator {
                 self.go(other, env)?;
                 Ok(Value::Bool(true))
             }
-            Kera::Eq(a, b) => Ok(Value::Bool(self.go(a, env)? == self.go(b, env)?)),
+            // The left side first, as written – but a string or a Boolean
+            // has nothing to fail, and the other side is read in place.
+            Kera::Eq(a, b) => Ok(Value::Bool(match (a.as_ref(), b.as_ref()) {
+                (_, Kera::Str(n)) => {
+                    self.with_value(a, env, |v| matches!(v, Value::Str(x) if x == n))?
+                }
+                (_, Kera::Bool(n)) => {
+                    self.with_value(a, env, |v| matches!(v, Value::Bool(x) if x == n))?
+                }
+                (_, Kera::Value(w)) => self.with_value(a, env, |v| *v == **w)?,
+                _ => {
+                    let x = self.go(a, env)?;
+                    self.with_value(b, env, |y| x == *y)?
+                }
+            })),
             // `x \in Nat` is decidable even though `Nat` is not a value this
             // evaluator can build. The standard infinite sets have no finite
             // extension, so they are answered by the *kind* of the value
@@ -1195,7 +1298,7 @@ impl Evaluator {
                 let Kera::Opaque(_, xs) = s.as_ref() else {
                     return Err(EvalErrorKind::Unsupported("Seq".into()));
                 };
-                let inner = std::rc::Rc::clone(&xs[0]);
+                let inner = std::sync::Arc::clone(&xs[0]);
                 let v = self.go(a, env)?;
                 let Value::Tuple(parts) = &v else {
                     return Err(EvalErrorKind::Type {
@@ -1217,31 +1320,16 @@ impl Evaluator {
                     && standard_infinite_set(b).is_none() =>
             {
                 let x = self.go(a, env)?;
-                let mut indices: Vec<&KeraRef> = Vec::new();
-                let mut head = b;
-                while let Kera::FunApp(f, i) = head.as_ref() {
-                    indices.push(i);
-                    head = f;
-                }
-                if self.root_of(head).is_none() {
-                    return Ok(Value::Bool(value_in_set(self, x, b, env)?));
-                }
-                let mut args = Vec::with_capacity(indices.len());
-                for i in indices.iter().rev() {
-                    args.push(self.go(i, env)?);
-                }
-                let Some(mut at) = self.var_ref(head, env)? else {
-                    return Ok(Value::Bool(value_in_set(self, x, b, env)?));
-                };
-                for i in &args {
-                    at = apply_ref(at, i)?;
-                }
-                match at {
-                    Value::Set(m) => Ok(Value::Bool(m.contains(&x))),
+                let found = self.path_with(b, env, &|at| match at {
+                    Value::Set(m) => Ok(m.contains(&x)),
                     other => Err(EvalErrorKind::Type {
                         expected: "a set".into(),
                         found: other.kind().into(),
                     }),
+                })?;
+                match found {
+                    Some(answer) => Ok(Value::Bool(answer?)),
+                    None => Ok(Value::Bool(value_in_set(self, x, b, env)?)),
                 }
             }
             Kera::In(a, b) => {
@@ -1250,20 +1338,12 @@ impl Evaluator {
             }
 
             Kera::Forall { var, set, body } => {
-                for v in self.set_of(set, env)?.iter().cloned() {
-                    if !self.with_bound(var, v, env, |e, en| e.boolean(body, en))? {
-                        return Ok(Value::Bool(false));
-                    }
-                }
-                Ok(Value::Bool(true))
+                let set = self.set_of(set, env)?;
+                Ok(Value::Bool(!self.any_member(var, &set, body, false, env)?))
             }
             Kera::Exists { var, set, body } => {
-                for v in self.set_of(set, env)?.iter().cloned() {
-                    if self.with_bound(var, v, env, |e, en| e.boolean(body, en))? {
-                        return Ok(Value::Bool(true));
-                    }
-                }
-                Ok(Value::Bool(false))
+                let set = self.set_of(set, env)?;
+                Ok(Value::Bool(self.any_member(var, &set, body, true, env)?))
             }
 
             Kera::SetEnum(xs) => {
@@ -1331,14 +1411,15 @@ impl Evaluator {
             // because `Value` is ordered and the members come out of a
             // `BTreeSet`. An evaluator whose answer depended on hash order
             // would be useless as a differential oracle against TLC.
-            Kera::Fold {
-                over,
-                acc,
-                elem,
-                base,
-                collection,
-                body,
-            } => {
+            Kera::Fold(it) => {
+                let crate::kera::Fold {
+                    over,
+                    acc,
+                    elem,
+                    base,
+                    collection,
+                    body,
+                } = &**it;
                 let items: Vec<Value> = match over {
                     FoldOver::Set => self.set_of(collection, env)?.iter().cloned().collect(),
                     FoldOver::SeqLeft => match self.go(collection, env)? {
@@ -1370,12 +1451,13 @@ impl Evaluator {
             // stops, and there are finitely many points. A definition that is
             // not well founded – `f[x] == f[x] + 1` – defines nothing, and is
             // reported rather than looped on.
-            Kera::RecFun {
-                name,
-                var,
-                set,
-                body,
-            } => {
+            Kera::RecFun(it) => {
+                let crate::kera::RecFun {
+                    name,
+                    var,
+                    set,
+                    body,
+                } = &**it;
                 let domain: Vec<Value> = self.set_of(set, env)?.iter().cloned().collect();
                 let mut known: BTreeMap<Value, Value> = BTreeMap::new();
                 loop {
@@ -1508,9 +1590,10 @@ impl Evaluator {
                 }
                 Ok(Value::record(out))
             }
-            Kera::Variant { tag, value } => {
-                Ok(Value::Variant(tag.clone(), Box::new(self.go(value, env)?)))
-            }
+            Kera::Variant { tag, value } => Ok(Value::Variant(
+                tag.as_str().to_string(),
+                Box::new(self.go(value, env)?),
+            )),
             Kera::VariantTag(v) => match self.go(v, env)? {
                 Value::Variant(tag, _) => Ok(Value::str(tag)),
                 other => Err(EvalErrorKind::Type {
@@ -1524,7 +1607,7 @@ impl Evaluator {
                 or_else,
             } => match self.go(value, env)? {
                 Value::Variant(t, payload) => {
-                    if &t == tag {
+                    if t == tag.as_str() {
                         Ok(*payload)
                     } else if let Some(e) = or_else {
                         self.go(e, env)
@@ -1549,7 +1632,7 @@ impl Evaluator {
                 let mut out = Vec::new();
                 for m in members.iter().cloned() {
                     if let Value::Variant(t, payload) = m
-                        && &t == tag
+                        && t == tag.as_str()
                     {
                         out.push(*payload);
                     }
@@ -1597,7 +1680,7 @@ impl Evaluator {
                 // value, cloning only what the path reaches. Reading the
                 // whole function to take one entry of it made every
                 // `cap[c].rights` a copy of `cap`.
-                if let Some(out) = self.path(term, env)? {
+                if let Some(out) = self.path_with(term, env, &Value::clone)? {
                     return Ok(out);
                 }
                 let func = self.go(f, env)?;
@@ -1633,7 +1716,7 @@ impl Evaluator {
                     found: other.kind().into(),
                 }),
             },
-            Kera::Memo { vars, body, table } => self.memo(vars, body, table, env),
+            Kera::Memo { vars, body, node } => self.memo(vars, body, *node, env),
             Kera::Except { fun, index, value } => {
                 let base = self.go(fun, env)?;
                 let at = self.go(index, env)?;
@@ -1725,7 +1808,7 @@ impl Evaluator {
             // A `LET` binding declared outside a `'`, read primed: its
             // definition in the successor, which the general path
             // evaluates; what the environment keeps is its unprimed value.
-            if self.lets.get(n).is_some_and(|e| !e.primed) {
+            if self.declared_outside(n).is_some() {
                 return Ok(None);
             }
         }
@@ -1737,10 +1820,16 @@ impl Evaluator {
         }
     }
 
-    /// `v[a]…[k]` rooted at a variable term, by reference: `None` when the
-    /// chain is not rooted at one.
-    fn path(&mut self, term: &KeraRef, env: &mut Env) -> Result<Option<Value>> {
-        let mut indices: Vec<&KeraRef> = Vec::new();
+    /// `read` of the value `v[a]…[k]`, rooted at a variable term, by
+    /// reference: `None` when the chain is not rooted at one. A variable
+    /// term alone is a chain of none.
+    fn path_with<T>(
+        &mut self,
+        term: &KeraRef,
+        env: &mut Env,
+        read: &impl Fn(&Value) -> T,
+    ) -> Result<Option<T>> {
+        let mut indices: SmallVec<[&KeraRef; 4]> = SmallVec::new();
         let mut head = term;
         while let Kera::FunApp(f, a) = head.as_ref() {
             indices.push(a);
@@ -1750,9 +1839,12 @@ impl Evaluator {
             return Ok(None);
         }
         // Innermost first, as the general path evaluates them.
-        let mut args = Vec::with_capacity(indices.len());
+        let mut args: SmallVec<[Value; 3]> = SmallVec::new();
         for a in indices.iter().rev() {
-            args.push(self.go(a, env)?);
+            args.push(match a.as_ref() {
+                Kera::Str(s) => Value::Str(s.clone()),
+                _ => self.go(a, env)?,
+            });
         }
         // A `LET` binding not yet forced is forced here, as the general path
         // would, and kept: the head is then read from the environment, by
@@ -1775,7 +1867,59 @@ impl Evaluator {
         for a in &args {
             at = apply_ref(at, a)?;
         }
-        Ok(Some(at.clone()))
+        Ok(Some(read(at)))
+    }
+
+    /// `read` of `term`'s value: by reference where the term is a path into
+    /// a variable's value ([`Self::path_with`]) or a value itself, so that
+    /// comparing an entry with something does not count a reference to it,
+    /// an atomic operation each way.
+    fn with_value<T>(
+        &mut self,
+        term: &KeraRef,
+        env: &mut Env,
+        read: impl Fn(&Value) -> T,
+    ) -> Result<T> {
+        match term.as_ref() {
+            Kera::Value(v) => return Ok(read(v)),
+            Kera::FunApp(..) | Kera::Var(_) => {
+                if let Some(out) = self.path_with(term, env, &read)? {
+                    return Ok(out);
+                }
+            }
+            _ => {}
+        }
+        Ok(read(&self.go(term, env)?))
+    }
+
+    /// Whether `body` is `wanted` of some member of `set`, in order, up to
+    /// the first. The binder keeps its place in the environment from one
+    /// member to the next, where a binding apiece was an insertion and a
+    /// removal for each.
+    fn any_member(
+        &mut self,
+        var: &Name,
+        set: &crate::value::Members,
+        body: &KeraRef,
+        wanted: bool,
+        env: &mut Env,
+    ) -> Result<bool> {
+        let mut members = set.iter().cloned();
+        let Some(first) = members.next() else {
+            return Ok(false);
+        };
+        let previous = env.insert(var.clone(), first);
+        let mut out = self.boolean(body, env).map(|b| b == wanted);
+        while matches!(out, Ok(false)) {
+            let Some(v) = members.next() else { break };
+            env.insert(var.clone(), v);
+            out = self.boolean(body, env).map(|b| b == wanted);
+        }
+        match previous {
+            Some(p) => env.insert(var.clone(), p),
+            None => env.remove(var),
+        };
+        out
     }
 
     fn with_bound<T>(
@@ -1798,23 +1942,20 @@ impl Evaluator {
     }
 
     fn boolean(&mut self, t: &KeraRef, env: &mut Env) -> Result<bool> {
-        match self.go(t, env)? {
-            Value::Bool(b) => Ok(b),
-            other => Err(EvalErrorKind::Type {
-                expected: "a boolean".into(),
-                found: other.kind().into(),
-            }),
+        if matches!(t.as_ref(), Kera::FunApp(..)) {
+            return self.with_value(t, env, truth)?;
         }
+        truth(&self.go(t, env)?)
     }
 
     fn integer(&mut self, t: &KeraRef, env: &mut Env) -> Result<i128> {
-        match self.go(t, env)? {
-            Value::Int(i) => Ok(i),
+        self.with_value(t, env, |v| match v {
+            Value::Int(i) => Ok(*i),
             other => Err(EvalErrorKind::Type {
                 expected: "an integer".into(),
                 found: other.kind().into(),
             }),
-        }
+        })?
     }
 
     fn set_of(
@@ -2288,6 +2429,16 @@ fn arith(op: ArithOp, x: i128, y: i128) -> Result<Value> {
 }
 
 /// [`apply`], by reference.
+fn truth(v: &Value) -> Result<bool> {
+    match v {
+        Value::Bool(b) => Ok(*b),
+        other => Err(EvalErrorKind::Type {
+            expected: "a boolean".into(),
+            found: other.kind().into(),
+        }),
+    }
+}
+
 fn apply_ref<'v>(func: &'v Value, arg: &Value) -> Result<&'v Value> {
     match func {
         Value::Fun(m) => m
@@ -2328,7 +2479,7 @@ fn mentions_prime(term: &KeraRef) -> bool {
     let mut seen: Set<*const Kera> = Set::default();
     let mut stack = vec![term];
     while let Some(t) = stack.pop() {
-        if !seen.insert(std::rc::Rc::as_ptr(t)) {
+        if !seen.insert(std::sync::Arc::as_ptr(t)) {
             continue;
         }
         if matches!(t.as_ref(), Kera::Prime(_)) {
@@ -2629,7 +2780,7 @@ mod folder_tests {
     use super::{Folder, Name};
     use crate::kera::{ArithOp, Kera, KeraRef};
     use crate::value::Value;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     fn var(n: &str) -> KeraRef {
         Kera::Var(Name::from(n)).rc()
@@ -2655,7 +2806,7 @@ mod folder_tests {
             .rc()
         };
         let ground = folder.fold(&map(sum(int(1), var("v"))));
-        assert!(matches!(ground.as_ref(), Kera::Value(v) if *v == Value::set([Value::Int(4)])));
+        assert!(matches!(ground.as_ref(), Kera::Value(v) if **v == Value::set([Value::Int(4)])));
         let open = folder.fold(&map(sum(sum(int(1), int(2)), var("x"))));
         let Kera::Map { set, expr, .. } = open.as_ref() else {
             panic!("folded away: {open:?}");
@@ -2664,7 +2815,7 @@ mod folder_tests {
         let Kera::Arith(_, a, b) = expr.as_ref() else {
             panic!("not the sum");
         };
-        assert!(matches!(a.as_ref(), Kera::Value(Value::Int(3))));
+        assert!(matches!(a.as_ref(), Kera::Value(v) if **v == Value::Int(3)));
         assert!(matches!(b.as_ref(), Kera::Var(_)));
     }
 
@@ -2672,18 +2823,18 @@ mod folder_tests {
     #[test]
     fn a_leaf_is_answered_for_where_asked() {
         let (x, y) = (var("x"), var("y"));
-        let term = sum(Rc::clone(&x), Rc::clone(&y));
-        let mut folder = Folder::answering([Rc::as_ptr(&x)].into_iter().collect());
+        let term = sum(Arc::clone(&x), Arc::clone(&y));
+        let mut folder = Folder::answering([Arc::as_ptr(&x)].into_iter().collect());
         let folded = folder.fold(&term);
-        assert!(Rc::ptr_eq(&folded, &term));
+        assert!(Arc::ptr_eq(&folded, &term));
         assert!(
             folder
-                .rewritten(Rc::as_ptr(&x))
-                .is_some_and(|f| Rc::ptr_eq(&f, &x))
+                .rewritten(Arc::as_ptr(&x))
+                .is_some_and(|f| Arc::ptr_eq(&f, &x))
         );
-        assert!(folder.rewritten(Rc::as_ptr(&y)).is_none());
-        assert!(folder.rewritten(Rc::as_ptr(&term)).is_some());
+        assert!(folder.rewritten(Arc::as_ptr(&y)).is_none());
+        assert!(folder.rewritten(Arc::as_ptr(&term)).is_some());
         // A leaf folded alone.
-        assert!(Rc::ptr_eq(&folder.fold(&y), &y));
+        assert!(Arc::ptr_eq(&folder.fold(&y), &y));
     }
 }

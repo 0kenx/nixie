@@ -82,7 +82,7 @@
 //! where the instances do not all descend the same `δ` still has a proof.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use nixie_core::{SortId, TermId, TermManager};
 use nixie_spacer::chc::{ChcSystem, PredicateApp};
@@ -354,14 +354,14 @@ impl Bmc {
         // The initial states under every assumption and state constraint:
         // the conditions are claims about the specification as assumed.
         let init_k = Kera::And(
-            std::iter::once(Rc::clone(&lasso.plain_init))
+            std::iter::once(Arc::clone(&lasso.plain_init))
                 .chain(self.assumptions.iter().cloned())
                 .chain(self.state_constraints.iter().cloned())
                 .collect(),
         )
         .rc();
         let next_k = Kera::And(
-            std::iter::once(Rc::clone(&lasso.transition))
+            std::iter::once(Arc::clone(&lasso.transition))
                 .chain(self.action_constraints.iter().cloned())
                 .collect(),
         )
@@ -384,7 +384,7 @@ impl Bmc {
         formulas.extend([p0, q0, p1, q1]);
         let mut actions = Vec::with_capacity(sets.len());
         for set in &sets {
-            let action = Kera::Or(set.iter().map(|i| Rc::clone(&i.step)).collect()).rc();
+            let action = Kera::Or(set.iter().map(|i| Arc::clone(&i.step)).collect()).rc();
             let a = self.encode(&action, 0, tm)?;
             actions.push(a);
             formulas.push(a);
@@ -652,7 +652,7 @@ impl Bmc {
 /// `p` true) or `<>q` (the same, as a reachability claim).
 fn read_pending(prop: &Temporal) -> Option<Pending> {
     let node = |t: &Temporal| match t {
-        Temporal::Node(k) => Some(Rc::clone(k)),
+        Temporal::Node(k) => Some(Arc::clone(k)),
         _ => None,
     };
     match prop {

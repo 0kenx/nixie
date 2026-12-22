@@ -2,6 +2,7 @@
 //! [`Encoder::go_inner`].
 
 use super::*;
+use std::sync::Arc;
 
 impl Encoder {
     #[allow(clippy::too_many_arguments)]
@@ -248,10 +249,10 @@ impl Encoder {
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
         nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
-        let filter: KeraRef = Rc::new(Kera::Filter {
+        let filter: KeraRef = Arc::new(Kera::Filter {
             var: var.clone(),
-            set: Rc::clone(set),
-            pred: Rc::clone(body),
+            set: Arc::clone(set),
+            pred: Arc::clone(body),
         });
         let Value::Set(cell) = &*self.value(&filter, tm)? else {
             return Err(EncodeError::Unsupported(
@@ -264,7 +265,7 @@ impl Encoder {
         let elem_sort = match cell.members.first().map(|m| &*m.value) {
             Some(Value::Scalar(k)) => self.sort_of(*k, tm)?,
             _ => {
-                let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied() else {
+                let Some(sort) = self.node_sorts.get(&Arc::as_ptr(term)).copied() else {
                     return Err(EncodeError::Unsupported(
                         "`CHOOSE` over an empty filter, with no element sort to give it".into(),
                     ));

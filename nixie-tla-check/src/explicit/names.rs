@@ -39,9 +39,9 @@ use nixie_tla::kera::{Kera, KeraRef, Name};
 use nixie_tla::lower::ActionInlined;
 use nixie_tla::{Env, Evaluator, Set, Value};
 use nixie_tla_syntax::Level;
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::Mutex;
 
 type Marks<'a> = nixie_tla::Map<*const Kera, nixie_tla::lower::ActionMark<'a>>;
 
@@ -58,7 +58,7 @@ pub(crate) enum Role {
     /// it cannot (see the module docs).
     Binder {
         /// The free names of the bound that are not state variables.
-        binders: Rc<[Name]>,
+        binders: Arc<[Name]>,
         /// The name in force.
         name: Name,
     },
@@ -66,12 +66,14 @@ pub(crate) enum Role {
 
 /// The roles of one lowered `Next`, by the identity of its nodes.
 pub(crate) struct Actions {
-    roles: HashMap<*const Kera, Role>,
+    /// By address, which a table every thread reads can hold: the nodes
+    /// live in the specification beside it.
+    roles: Arc<HashMap<usize, Role>>,
     /// The state variables, which a bound is read without.
-    vars: Rc<Set<Name>>,
+    vars: Arc<Set<Name>>,
     /// Whether the `\E` at a node has a bound TLC can enumerate with no
     /// state, by the values of the binders it reads: asked once per binding.
-    enumerable: RefCell<HashMap<(*const Kera, Vec<Value>), bool>>,
+    enumerable: Mutex<HashMap<(usize, Vec<Value>), bool>>,
 }
 
 impl Actions {
@@ -86,10 +88,10 @@ impl Actions {
         next: &KeraRef,
         marks: &Marks<'_>,
         levels: &mut [(String, nixie_tla_syntax::ExprLevels)],
-        vars: &Rc<Set<Name>>,
+        vars: &Arc<Set<Name>>,
         root: Name,
     ) -> Self {
-        let mut roles: HashMap<*const Kera, Role> = HashMap::default();
+        let mut roles: HashMap<usize, Role> = HashMap::default();
         let mut ev = Evaluator::new();
         // Pre-order, each node's role decided by its own mark and the name in
         // force: a stack of (node, name, environment), with nothing to
@@ -98,13 +100,13 @@ impl Actions {
         // that reaches it through splits, and a second visit of a shared node
         // finds the role it was given.
         let mut stack: Vec<(KeraRef, Option<Name>, Env)> =
-            vec![(Rc::clone(next), None, Env::default())];
+            vec![(Arc::clone(next), None, Env::default())];
         while let Some((t, current, env)) = stack.pop() {
-            let key = Rc::as_ptr(&t);
+            let key = Arc::as_ptr(&t) as usize;
             if roles.contains_key(&key) {
                 continue;
             }
-            let mark = marks.get(&key);
+            let mark = marks.get(&Arc::as_ptr(&t));
             // The definition whose body this is: entered under its name when
             // every argument is constant-level, else one action of its own.
             let current = match mark.and_then(|m| m.inlined.as_ref()) {
@@ -138,7 +140,7 @@ impl Actions {
                 Kera::Or(_) if mark.is_some_and(|m| m.disjunction) => {
                     stack.extend(
                         t.children()
-                            .map(|x| (Rc::clone(x), current.clone(), env.clone())),
+                            .map(|x| (Arc::clone(x), current.clone(), env.clone())),
                     );
                     Role::Split(current)
                 }
@@ -153,13 +155,13 @@ impl Actions {
                         let mut bound = env.clone();
                         match ev.eval_in(set, &mut bound, None, vars) {
                             Ok(Value::Set(_)) => {
-                                stack.push((Rc::clone(body), current.clone(), env));
+                                stack.push((Arc::clone(body), current.clone(), env));
                                 Role::Split(current)
                             }
                             Ok(_) | Err(_) => Role::Leaf(here),
                         }
                     } else {
-                        stack.push((Rc::clone(body), current.clone(), env));
+                        stack.push((Arc::clone(body), current.clone(), env));
                         Role::Binder {
                             binders: binders.into(),
                             name: here,
@@ -169,7 +171,7 @@ impl Actions {
                 Kera::Let { var, value, body } => {
                     let mut inner = env;
                     ev.bind_lazy(var, value, &mut inner, true);
-                    stack.push((Rc::clone(body), current.clone(), inner));
+                    stack.push((Arc::clone(body), current.clone(), inner));
                     Role::Split(current)
                 }
                 _ => Role::Leaf(here),
@@ -177,60 +179,31 @@ impl Actions {
             roles.insert(key, role);
         }
         Self {
-            roles,
-            vars: Rc::clone(vars),
-            enumerable: RefCell::new(HashMap::default()),
+            roles: Arc::new(roles),
+            vars: Arc::clone(vars),
+            enumerable: Mutex::default(),
         }
     }
 
     /// The role of the node, if the walk reached it: `None` for a node below
     /// a leaf, or one the enumeration synthesises (an `IF` whose condition
     /// reads an unassigned variable becomes a disjunction of its own).
-    /// The roles of a packed specification's copy, each by the index of
-    /// its node in the copy's terms: the roles the calling thread resolved,
-    /// keyed by the copy's own nodes.
-    pub(crate) fn unpacked(
-        roles: &[(u32, super::packed::PackedRole)],
-        terms: &nixie_tla::flat::Decoded,
-        vars: Rc<Set<Name>>,
-    ) -> Result<Self, String> {
-        let mut map: HashMap<*const Kera, Role> = HashMap::with_capacity(roles.len());
-        for (at, role) in roles {
-            // The node lives in the copy's terms as long as the search runs.
-            let node = terms.get(*at)?;
-            map.insert(
-                Rc::as_ptr(&node),
-                match role {
-                    super::packed::PackedRole::Split(n) => Role::Split(n.clone()),
-                    super::packed::PackedRole::Leaf(n) => Role::Leaf(n.clone()),
-                    super::packed::PackedRole::Binder { binders, name } => Role::Binder {
-                        binders: Rc::from(binders.clone()),
-                        name: name.clone(),
-                    },
-                },
-            );
+    /// The same roles for another thread, with what it finds out of the
+    /// bounds kept for itself.
+    pub(crate) fn for_thread(&self, vars: &Arc<Set<Name>>) -> Self {
+        Self {
+            roles: Arc::clone(&self.roles),
+            vars: Arc::clone(vars),
+            enumerable: Mutex::default(),
         }
-        Ok(Self {
-            roles: map,
-            vars,
-            enumerable: RefCell::new(HashMap::default()),
-        })
     }
 
-    /// How many nodes of `Next` have a role: for the tests, which compare
-    /// a copy's roles with the lowering's.
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.roles.len()
-    }
-
-    /// The nodes that have a role, by their identity.
-    pub(crate) fn nodes(&self) -> Set<*const Kera> {
-        self.roles.keys().copied().collect()
+    fn found(&self) -> std::sync::MutexGuard<'_, HashMap<(usize, Vec<Value>), bool>> {
+        self.enumerable.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn role(&self, t: &KeraRef) -> Option<&Role> {
-        self.roles.get(&Rc::as_ptr(t))
+        self.roles.get(&(Arc::as_ptr(t) as usize))
     }
 
     /// Whether TLC can enumerate the bound `set` of the `\E` at `t` with no
@@ -249,8 +222,8 @@ impl Actions {
         else {
             return false;
         };
-        let key = (Rc::as_ptr(t), values);
-        if let Some(b) = self.enumerable.borrow().get(&key) {
+        let key = (Arc::as_ptr(t) as usize, values);
+        if let Some(b) = self.found().get(&key) {
             return *b;
         }
         let without_state: Env = env
@@ -263,7 +236,7 @@ impl Actions {
             Evaluator::new().eval_in(set, &mut bound, None, &self.vars),
             Ok(Value::Set(_))
         );
-        self.enumerable.borrow_mut().insert(key, can);
+        self.found().insert(key, can);
         can
     }
 }

@@ -80,7 +80,7 @@
 use crate::kera::{Kera, KeraRef, Name};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 use thiserror::Error;
 
 /// A node in the type arena.
@@ -355,7 +355,7 @@ pub struct Inference {
     /// Every root term inferred, kept alive.
     ///
     /// `memo` is keyed by raw pointer, which is only a stable identity while
-    /// the allocation lives: drop a term and a later `Rc` can land on the same
+    /// the allocation lives: drop a term and a later `Arc` can land on the same
     /// address, turning a memo hit into a silently wrong type. Holding the
     /// roots makes every child of every inferred term outlive the memo.
     roots: Vec<KeraRef>,
@@ -406,7 +406,7 @@ impl Inference {
     /// being the motivating case: its element type comes from context.
     #[must_use]
     pub fn node_ty(&self, node: &KeraRef) -> Option<TyId> {
-        self.memo.get(&Rc::as_ptr(node)).copied()
+        self.memo.get(&Arc::as_ptr(node)).copied()
     }
 
     /// The type assigned to a free name, if it appeared.
@@ -1110,13 +1110,13 @@ impl Inference {
     /// Returns the first type conflict, ambiguity or budget exhaustion. Never
     /// assigns a type it could not derive.
     pub fn infer(&mut self, term: &KeraRef) -> Result<TyId> {
-        self.roots.push(Rc::clone(term));
+        self.roots.push(Arc::clone(term));
         let mut stack = vec![Step::Visit(term)];
         while let Some(step) = stack.pop() {
             self.tick()?;
             match step {
                 Step::Visit(node) => {
-                    if self.memo.contains_key(&Rc::as_ptr(node)) {
+                    if self.memo.contains_key(&Arc::as_ptr(node)) {
                         continue;
                     }
                     // A binder's variable must have a type before its body is
@@ -1134,18 +1134,18 @@ impl Inference {
                     }
                 }
                 Step::Build(node) => {
-                    if self.memo.contains_key(&Rc::as_ptr(node)) {
+                    if self.memo.contains_key(&Arc::as_ptr(node)) {
                         continue;
                     }
-                    self.building = Some(Rc::clone(node));
+                    self.building = Some(Arc::clone(node));
                     let t = self.build(node)?;
-                    self.memo.insert(Rc::as_ptr(node), t);
+                    self.memo.insert(Arc::as_ptr(node), t);
                 }
             }
         }
         let root = self
             .memo
-            .get(&Rc::as_ptr(term))
+            .get(&Arc::as_ptr(term))
             .copied()
             .ok_or(TypeError::BudgetExhausted { limit: self.budget })?;
         self.solve_deferred()?;
@@ -1163,7 +1163,7 @@ impl Inference {
     /// The type already computed for a child.
     fn child(&self, node: &KeraRef) -> Result<TyId> {
         self.memo
-            .get(&Rc::as_ptr(node))
+            .get(&Arc::as_ptr(node))
             .copied()
             .ok_or(TypeError::BudgetExhausted { limit: self.budget })
     }
@@ -1297,14 +1297,15 @@ impl Inference {
             // what makes a fold typeable at all without an operator type: the
             // two parameters are ordinary names in the environment, unified
             // against the base and the collection's element.
-            Kera::Fold {
-                over,
-                acc,
-                elem,
-                base,
-                collection,
-                body,
-            } => {
+            Kera::Fold(it) => {
+                let crate::kera::Fold {
+                    over,
+                    acc,
+                    elem,
+                    base,
+                    collection,
+                    body,
+                } = &**it;
                 let ta = self.name_ty(acc)?;
                 let te = self.name_ty(elem)?;
                 let tbase = self.child(base)?;
@@ -1326,12 +1327,13 @@ impl Inference {
             // the *same* function, which is what the recursion means; the body
             // is the range. Typing it needs no fixpoint, only that the two are
             // one type.
-            Kera::RecFun {
-                name,
-                var,
-                set,
-                body,
-            } => {
+            Kera::RecFun(it) => {
+                let crate::kera::RecFun {
+                    name,
+                    var,
+                    set,
+                    body,
+                } = &**it;
                 let elem = self.name_ty(var)?;
                 let ts = self.child(set)?;
                 let want = self.set_of(elem)?;
@@ -1456,7 +1458,7 @@ impl Inference {
                 let payload = self.child(value)?;
                 let tail = self.fresh()?;
                 let mut tags = BTreeMap::new();
-                tags.insert(tag.clone(), payload);
+                tags.insert(tag.to_string(), payload);
                 Ok(self.mk(Ty::Variant {
                     tags,
                     tail: Some(tail),
@@ -1486,7 +1488,7 @@ impl Inference {
                 let got = self.child(value)?;
                 let tail = self.fresh()?;
                 let mut tags = BTreeMap::new();
-                tags.insert(tag.clone(), out);
+                tags.insert(tag.to_string(), out);
                 let row = self.mk(Ty::Variant {
                     tags,
                     tail: Some(tail),
@@ -1506,7 +1508,7 @@ impl Inference {
                 let got = self.child(set)?;
                 let tail = self.fresh()?;
                 let mut tags = BTreeMap::new();
-                tags.insert(tag.clone(), payload);
+                tags.insert(tag.to_string(), payload);
                 let row = self.mk(Ty::Variant {
                     tags,
                     tail: Some(tail),
@@ -2135,7 +2137,10 @@ fn head_of_kera(node: &Kera) -> String {
         Kera::FunApp(f, _) => format!("{}[...]", head_of(f)),
         Kera::Prime(a) => format!("{}'", head_of(a)),
         Kera::FunDef { var, .. } => format!("[{var} \\in ... |-> ...]"),
-        Kera::RecFun { name, .. } => name.as_str().to_string(),
+        Kera::RecFun(it) => {
+            let crate::kera::RecFun { name, .. } = &**it;
+            name.as_str().to_string()
+        }
         Kera::Except { fun, .. } => format!("[{} EXCEPT ...]", head_of(fun)),
         Kera::Filter { var, .. } => format!("{{{var} \\in ... : ...}}"),
         Kera::Map { var, .. } => format!("{{{var} \\in ... |-> ...}}"),

@@ -242,6 +242,16 @@ fn len_of(f: &Value) -> usize {
 /// a tuple being the one pair TLC refuses, ordered here as the pairs read.
 fn cmp_functions(a: &Value, b: &Value) -> std::cmp::Ordering {
     use std::cmp::Ordering;
+    // Two of one spelling, without a copy of each key: a tuple's keys are
+    // its positions, a record's the names in their order.
+    match (a, b) {
+        (Value::Tuple(x), Value::Tuple(y)) => {
+            return x.len().cmp(&y.len()).then_with(|| x.cmp(y));
+        }
+        (Value::Record(x), Value::Record(y)) => return x.cmp(y),
+        (Value::Fun(x), Value::Fun(y)) => return x.cmp(y),
+        _ => {}
+    }
     let n = len_of(a);
     let by_size = n.cmp(&len_of(b));
     if by_size != Ordering::Equal {
@@ -346,6 +356,18 @@ impl Ord for Value {
     /// `1..n`, but for the empty one.
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         use Value::*;
+        // One allocation is one value: values are shared, and most of what
+        // two states' values hold is.
+        let same = match (self, other) {
+            (Set(a), Set(b)) => Arc::ptr_eq(a, b),
+            (Tuple(a), Tuple(b)) => Arc::ptr_eq(a, b),
+            (Record(a), Record(b)) => Arc::ptr_eq(a, b),
+            (Fun(a), Fun(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        if same {
+            return std::cmp::Ordering::Equal;
+        }
         match (self, other) {
             (Bool(a), Bool(b)) => a.cmp(b),
             (Int(a), Int(b)) => a.cmp(b),
@@ -363,7 +385,7 @@ impl Ord for Value {
     }
 }
 // A value crosses a thread: the explicit-state search's threads hand a
-// successor's values to the table that keeps them. A `Rc` in here, or a
+// successor's values to the table that keeps them. A `Arc` in here, or a
 // name interned per thread, would fail here at compile time.
 const _: () = {
     const fn shared<T: Send + Sync>() {}

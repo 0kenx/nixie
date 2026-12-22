@@ -2,6 +2,7 @@
 //! encoding arms split out of [`Encoder::go_inner`].
 
 use super::*;
+use std::sync::Arc;
 
 impl Encoder {
     pub(super) fn encode_fun_set(
@@ -20,12 +21,12 @@ impl Encoder {
         if let Kera::Ite(c, a, b) = set.as_ref() {
             let cond = self.go(c, tm)?;
             let branch = |this: &mut Self, dom: &KeraRef, tm: &mut TermManager| {
-                let node: KeraRef = Rc::new(Kera::FunSet {
-                    set: Rc::clone(dom),
-                    cod: Rc::clone(cod),
+                let node: KeraRef = Arc::new(Kera::FunSet {
+                    set: Arc::clone(dom),
+                    cod: Arc::clone(cod),
                 });
-                if let Some(sort) = this.node_sorts.get(&Rc::as_ptr(term)).copied() {
-                    this.node_sorts.insert(Rc::as_ptr(&node), sort);
+                if let Some(sort) = this.node_sorts.get(&Arc::as_ptr(term)).copied() {
+                    this.node_sorts.insert(Arc::as_ptr(&node), sort);
                 }
                 this.value(&node, tm)
             };
@@ -64,7 +65,7 @@ impl Encoder {
         // gave the term (`Set(Fun(d, r))`).
         let node = self
             .node_sorts
-            .get(&Rc::as_ptr(term))
+            .get(&Arc::as_ptr(term))
             .copied()
             .and_then(|s| match tm.sorts.get(s).map(|k| k.kind.clone()) {
                 // A function as a set member is the `@fun` datatype
@@ -175,9 +176,9 @@ impl Encoder {
         let (dom_sort, rng_sort) = match entries.first() {
             Some((k, v, _)) => (self.sort_of(*k, tm)?, self.sort_of(*v, tm)?),
             None => {
-                let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied() else {
+                let Some(sort) = self.node_sorts.get(&Arc::as_ptr(term)).copied() else {
                     if std::env::var_os("NIXIE_TLA_DEBUG_SORT").is_some() {
-                        eprintln!("[fundef-sort-miss2] ptr={:?}", Rc::as_ptr(term));
+                        eprintln!("[fundef-sort-miss2] ptr={:?}", Arc::as_ptr(term));
                     }
                     return Err(EncodeError::Unsupported(
                         "a function over an empty domain, with no sort to give it".into(),
@@ -239,7 +240,7 @@ impl Encoder {
         tm: &mut TermManager,
     ) -> Result<Rc<Value>> {
         nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
-        let key = (Rc::as_ptr(term), self.step);
+        let key = (Arc::as_ptr(term), self.step);
         if let Some((domain, array)) = self.recfuns.get(&key).copied() {
             return Ok(Rc::new(Value::Fun { domain, array }));
         }
@@ -247,7 +248,7 @@ impl Encoder {
         // body is the only thing that would reveal it – so it comes
         // from the caller's type inference, exactly as an empty set's
         // does.
-        let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied() else {
+        let Some(sort) = self.node_sorts.get(&Arc::as_ptr(term)).copied() else {
             return Err(EncodeError::Unsupported(
                 "a recursive function whose sort was not supplied".into(),
             ));
@@ -376,7 +377,7 @@ impl Encoder {
                     }
                     let elem = match self
                         .node_sorts
-                        .get(&Rc::as_ptr(f))
+                        .get(&Arc::as_ptr(f))
                         .copied()
                         .and_then(|s| crate::sorts::seq_element(s, tm))
                     {

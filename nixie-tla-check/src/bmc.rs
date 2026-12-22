@@ -32,6 +32,7 @@
 //! "no violation".
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use nixie_core::{TermId, TermManager};
 use nixie_solver::{Solver, SolverResult};
@@ -1362,14 +1363,14 @@ impl Bmc {
                         why: e.to_string(),
                     })?;
                 let lasso = crate::temporal::encode(
-                    Rc::clone(&init_k),
-                    Rc::clone(&next_k),
+                    Arc::clone(&init_k),
+                    Arc::clone(&next_k),
                     &tree,
                     &all_state_variables(spec),
                     &fairness_instances,
                     unchanged.clone(),
                 );
-                invs.push(((*inv).to_string(), Rc::clone(&lasso.invariant)));
+                invs.push(((*inv).to_string(), Arc::clone(&lasso.invariant)));
                 lasso_box = Some(lasso);
             } else if let Some(def) = nixie_tla_syntax::visible_definition(spec, module, inv)
                 .filter(|d| d.params.len() == 1)
@@ -1477,12 +1478,12 @@ impl Bmc {
             if let Kera::And(xs) = init_k.as_ref()
                 && let Some(first) = xs.first()
             {
-                l.plain_init = Rc::clone(first);
+                l.plain_init = Arc::clone(first);
             }
             if let Kera::And(xs) = next_k.as_ref()
                 && let Some(first) = xs.first()
             {
-                l.transition = Rc::clone(first);
+                l.transition = Arc::clone(first);
             }
         }
         // The binder-uniqueness invariant, asserted on every lowered root: a
@@ -1552,7 +1553,7 @@ impl Bmc {
                         name: label.clone(),
                     });
                 }
-                Ok(_) | Err(_) => assertable.push(Rc::clone(a)),
+                Ok(_) | Err(_) => assertable.push(Arc::clone(a)),
             }
         }
 
@@ -2104,7 +2105,7 @@ impl Bmc {
         let sliced =
             if lasso_kept.is_none() && action_invariant_names.is_empty() && trace_params.is_empty()
             {
-                let props: Vec<KeraRef> = invs.iter().map(|(_, t)| Rc::clone(t)).collect();
+                let props: Vec<KeraRef> = invs.iter().map(|(_, t)| Arc::clone(t)).collect();
                 nixie_tla::slice::slice(&init_k, &next_k, &props, &state)
             } else {
                 None
@@ -2570,7 +2571,7 @@ impl Bmc {
                 .invs
                 .iter()
                 .filter(|(n, _)| !self.action_invariant_names.contains(n))
-                .map(|(n, t)| (n.clone(), Rc::clone(t)))
+                .map(|(n, t)| (n.clone(), Arc::clone(t)))
                 .collect();
             let mut negated = Vec::with_capacity(state_invs.len());
             for (name, inv) in &state_invs {
@@ -5300,7 +5301,7 @@ fn collect_unsortable(root: &KeraRef, out: &mut Vec<KeraRef>) {
     let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
     let mut stack = vec![root.clone()];
     while let Some(t) = stack.pop() {
-        if !seen.insert(std::rc::Rc::as_ptr(&t)) {
+        if !seen.insert(Arc::as_ptr(&t)) {
             continue;
         }
         // `{}` is the motivating case – an empty set literal has no element
@@ -5350,7 +5351,7 @@ fn collect_unsortable(root: &KeraRef, out: &mut Vec<KeraRef>) {
             || matches!(
                 t.as_ref(),
                 Kera::Tuple(_)
-                    | Kera::RecFun { .. }
+                    | Kera::RecFun(..)
                     | Kera::FunDef { .. }
                     // A `CHOOSE` whose filter came out empty has no member to
                     // take an element sort from; its own inferred type is the
@@ -5381,7 +5382,7 @@ fn quantifier_domain_names(roots: &[&KeraRef]) -> Vec<String> {
     let mut out: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut stack: Vec<&KeraRef> = roots.to_vec();
     while let Some(t) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(t)) {
+        if !seen.insert(Arc::as_ptr(t)) {
             continue;
         }
         if let Kera::Exists { set, .. } | Kera::Forall { set, .. } = t.as_ref()
@@ -5513,7 +5514,7 @@ pub(crate) fn stutter_step<'a>(
                     wanted: "a state-level formula".to_string(),
                 });
             }
-            kernel_eq(Rc::clone(&sub), Kera::Prime(sub).rc())
+            kernel_eq(Arc::clone(&sub), Kera::Prime(sub).rc())
         }
         None => {
             let vars = all_state_variables(spec);
@@ -5521,7 +5522,7 @@ pub(crate) fn stutter_step<'a>(
                 .iter()
                 .map(|name| {
                     let x = Kera::Var(Name::from(name.clone())).rc();
-                    kernel_eq(Rc::clone(&x), Kera::Prime(x).rc())
+                    kernel_eq(Arc::clone(&x), Kera::Prime(x).rc())
                 })
                 .collect();
             Kera::And(parts).rc()
@@ -5584,7 +5585,7 @@ pub fn mentions_prime(term: &KeraRef) -> bool {
     let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
     let mut stack = vec![term];
     while let Some(t) = stack.pop() {
-        if !seen.insert(std::rc::Rc::as_ptr(t)) {
+        if !seen.insert(Arc::as_ptr(t)) {
             continue;
         }
         if matches!(t.as_ref(), Kera::Prime(_)) {
@@ -5614,20 +5615,19 @@ pub fn mentions_prime(term: &KeraRef) -> bool {
 /// the string `"n1"`.
 pub(crate) fn config_value_to_kera(v: &ConfigValue) -> Option<KeraRef> {
     nixie_core::stack_guard!(None);
-    use std::rc::Rc;
     Some(match v {
-        ConfigValue::Int(digits) => Rc::new(Kera::Int(digits.clone())),
-        ConfigValue::Bool(b) => Rc::new(Kera::Bool(*b)),
-        ConfigValue::Str(text) => Rc::new(Kera::Str(Name::from(text))),
+        ConfigValue::Int(digits) => Arc::new(Kera::Int(digits.clone())),
+        ConfigValue::Bool(b) => Arc::new(Kera::Bool(*b)),
+        ConfigValue::Str(text) => Arc::new(Kera::Str(Name::from(text))),
         ConfigValue::ModelValue(name) => {
-            Rc::new(Kera::Str(format!("{MODEL_VALUE_PREFIX}{name}").into()))
+            Arc::new(Kera::Str(format!("{MODEL_VALUE_PREFIX}{name}").into()))
         }
         ConfigValue::Set(items) => {
             let mut out = Vec::with_capacity(items.len());
             for i in items {
                 out.push(config_value_to_kera(i)?);
             }
-            Rc::new(Kera::SetEnum(out))
+            Arc::new(Kera::SetEnum(out))
         }
         ConfigValue::ModuleQualified { .. } => return None,
     })
@@ -5702,10 +5702,10 @@ fn splitmix64(state: &mut u64) -> u64 {
 /// PRNG can answer.
 fn disjuncts_of(next: &KeraRef) -> Vec<KeraRef> {
     let mut out = Vec::new();
-    let mut work = vec![Rc::clone(next)];
+    let mut work = vec![Arc::clone(next)];
     while let Some(t) = work.pop() {
         if let Kera::Or(xs) = t.as_ref() {
-            work.extend(xs.iter().map(Rc::clone));
+            work.extend(xs.iter().map(Arc::clone));
         } else {
             out.push(t);
         }

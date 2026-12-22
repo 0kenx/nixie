@@ -2,6 +2,7 @@
 //! encoding arms split out of [`Encoder::go_inner`].
 
 use super::*;
+use std::sync::Arc;
 
 impl Encoder {
     pub(super) fn encode_tuple_record_variant(
@@ -14,12 +15,12 @@ impl Encoder {
             Kera::Tuple(xs)
                 if self
                     .node_sorts
-                    .get(&Rc::as_ptr(term))
+                    .get(&Arc::as_ptr(term))
                     .copied()
                     .and_then(|s| crate::sorts::seq_element(s, tm))
                     .is_some() =>
             {
-                let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied() else {
+                let Some(sort) = self.node_sorts.get(&Arc::as_ptr(term)).copied() else {
                     return Err(EncodeError::ShapeClash);
                 };
                 let Some(elem) = crate::sorts::seq_element(sort, tm) else {
@@ -58,15 +59,15 @@ impl Encoder {
                 let v = self.value(value, tm)?;
                 let sort = self
                     .node_sorts
-                    .get(&Rc::as_ptr(term))
+                    .get(&Arc::as_ptr(term))
                     .copied()
                     .ok_or_else(|| {
                         EncodeError::Unsupported(
                             "`Variant` whose variant row has no sort yet".into(),
                         )
                     })?;
-                let payload_sort =
-                    crate::sorts::variant_ctor_payload(sort, tag, tm).ok_or_else(|| {
+                let payload_sort = crate::sorts::variant_ctor_payload(sort, tag.as_str(), tm)
+                    .ok_or_else(|| {
                         EncodeError::Unsupported(format!(
                             "`Variant(\"{tag}\")` on a row that has no such tag"
                         ))
@@ -128,8 +129,8 @@ impl Encoder {
                 };
                 let t = *t;
                 let sort = self.sort_of(t, tm)?;
-                let payload_sort =
-                    crate::sorts::variant_ctor_payload(sort, tag, tm).ok_or_else(|| {
+                let payload_sort = crate::sorts::variant_ctor_payload(sort, tag.as_str(), tm)
+                    .ok_or_else(|| {
                         EncodeError::Unsupported(format!(
                             "`VariantGet` on a variant row without the tag `{tag}`"
                         ))
@@ -163,12 +164,12 @@ impl Encoder {
                     };
                     let t = *t;
                     let sort = self.sort_of(t, tm)?;
-                    let payload_sort = crate::sorts::variant_ctor_payload(sort, tag, tm)
+                    let payload_sort = crate::sorts::variant_ctor_payload(sort, tag.as_str(), tm)
                         .ok_or_else(|| {
-                            EncodeError::Unsupported(format!(
-                                "`VariantFilter` on a variant row without the tag `{tag}`"
-                            ))
-                        })?;
+                        EncodeError::Unsupported(format!(
+                            "`VariantFilter` on a variant row without the tag `{tag}`"
+                        ))
+                    })?;
                     let tester = tm.mk_dt_tester(&format!("@v_{tag}"), t);
                     let present = tm.mk_and([m.present, tester]);
                     members.push(Member {
