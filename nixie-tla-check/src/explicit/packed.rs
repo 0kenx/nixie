@@ -33,6 +33,11 @@ pub(crate) struct Packed {
     pub var_set: Set<Name>,
     /// Every lowered term of the specification, in one array.
     pub terms: FlatTerm,
+    /// Per memo node of `terms`, by index: the table the threads' copies
+    /// of the node share ([`nixie_tla::memo::SharedMemo`]). A copy's own
+    /// table is asked first; a key means the same in every copy, so one
+    /// thread's miss is often another's hit.
+    pub memos: Vec<(u32, std::sync::Arc<nixie_tla::memo::SharedMemo>)>,
     /// `Init`.
     pub init: u32,
     /// `Next`.
@@ -236,6 +241,11 @@ impl Spec {
             stack.extend(t.children());
         }
         let terms = enc.finish();
+        let memos = terms
+            .memo_nodes()
+            .into_iter()
+            .map(|i| (i, std::sync::Arc::new(nixie_tla::memo::SharedMemo::new())))
+            .collect();
         Ok(Packed {
             vars: self.vars.clone(),
             invariant_reads: self.invariant_reads.clone(),
@@ -248,6 +258,7 @@ impl Spec {
             step_names: self.step_names.clone(),
             var_set: self.var_set.iter().cloned().collect(),
             terms,
+            memos,
             init,
             next,
             invariants,
@@ -267,7 +278,7 @@ impl Spec {
     /// `Rc`s with memo tables of its own, as the lowering would have made
     /// them, without the lowering.
     pub(crate) fn unpacked(p: &Packed) -> Result<Spec, String> {
-        let terms: Decoded = p.terms.build()?;
+        let terms: Decoded = p.terms.build_shared(&p.memos)?;
         let temporals = p.temporals.build(&terms)?;
         let term = |i: u32| terms.get(i);
         let var_set: Rc<Set<Name>> = Rc::new(p.var_set.iter().cloned().collect());
@@ -393,6 +404,7 @@ VARIABLES x, y
 Init == x = 0 /\ y = {1}
 Next == \/ (x < 3 /\ x' = x + 1 /\ UNCHANGED y)
         \/ \E i \in 1..3: x' = i /\ y' = y \cup {i}
+        \/ \E j \in 1..2: x' = j /\ y' = y \cup {Cardinality(y) + j}
         \/ LET s == Cardinality(y) IN x' = s /\ UNCHANGED y
 Spec == Init /\ [][Next]_<<x, y>>
 FairSpec == Spec /\ WF_x(Next)
@@ -496,6 +508,160 @@ Visits == [](x = 0 ~> x = 1)
         }
         assert_eq!(roles, prepared.actions.len());
         assert!(roles > 0, "the cell has actions to name");
+    }
+
+    /// Every term a specification holds, its properties' leaves aside:
+    /// where a memo node may be.
+    fn roots(spec: &Spec) -> Vec<nixie_tla::KeraRef> {
+        let mut out = vec![Rc::clone(&spec.init), Rc::clone(&spec.next)];
+        out.extend(spec.invariants.iter().map(|(_, t)| Rc::clone(t)));
+        out.extend(spec.action_invariants.iter().map(|(_, t)| Rc::clone(t)));
+        out.extend(spec.state_constraints.iter().cloned());
+        out.extend(spec.action_constraints.iter().cloned());
+        for sp in &spec.split {
+            out.extend(sp.states.iter().cloned());
+            out.extend(sp.steps.iter().cloned());
+        }
+        // The properties' leaves: a temporal property is a small tree.
+        for (_, t) in &spec.properties {
+            let mut stack = vec![t];
+            while let Some(node) = stack.pop() {
+                if let nixie_tla::Temporal::Node(k) = node {
+                    out.push(Rc::clone(k));
+                }
+                match node {
+                    nixie_tla::Temporal::Node(_) => {}
+                    nixie_tla::Temporal::Always(a)
+                    | nixie_tla::Temporal::Eventually(a)
+                    | nixie_tla::Temporal::Not(a) => stack.push(a),
+                    nixie_tla::Temporal::And(a, b)
+                    | nixie_tla::Temporal::Or(a, b)
+                    | nixie_tla::Temporal::Implies(a, b)
+                    | nixie_tla::Temporal::Equiv(a, b) => {
+                        stack.push(a);
+                        stack.push(b);
+                    }
+                    nixie_tla::Temporal::Ite(a, b, c) => {
+                        stack.push(a);
+                        stack.push(b);
+                        stack.push(c);
+                    }
+                }
+            }
+        }
+        for inst in &spec.fairness {
+            out.extend(inst.guards.iter().cloned());
+            out.push(Rc::clone(&inst.action));
+            out.push(Rc::clone(&inst.subscript));
+            out.push(Rc::clone(&inst.step));
+        }
+        out
+    }
+
+    /// A specification with a loop-invariant heavy subterm has a memo node
+    /// in its plan; the pack holds one shared table apiece for them, and a
+    /// copy's node asks it: two copies evaluate the node, and the second
+    /// finds the first's entry without keeping one of its own.
+    #[test]
+    fn a_copys_memo_node_asks_the_threads_table() {
+        let spec =
+            nixie_tla_syntax::LoadedSpec::single(nixie_tla_syntax::parse_file(SPEC).unwrap());
+        let module = spec.root_module().unwrap();
+        let config = nixie_tla_syntax::parse_config(CFG).unwrap();
+        let BehaviorSpec::Temporal(name) = &config.behavior else {
+            panic!("the configuration names a SPECIFICATION");
+        };
+        let form = nixie_tla_syntax::safety_form_under(
+            &spec,
+            module,
+            &nixie_tla_syntax::check_spec(&spec),
+            name,
+            &|_| None,
+        )
+        .unwrap();
+        let roles = SpecRoles {
+            init: form.init.clone(),
+            next: form.next.clone(),
+            inv: &[],
+            constraints: &[],
+            subscript: None,
+        };
+        let prepared = Spec::prepare(
+            &spec,
+            module,
+            &roles,
+            &config.invariants,
+            &config.properties,
+            &form.fairness,
+            &config,
+        )
+        .unwrap();
+        let packed = prepared.packed().unwrap();
+        assert_eq!(packed.memos.len(), packed.terms.memo_nodes().len());
+        assert!(
+            !packed.memos.is_empty(),
+            "the plan memoises the loop-invariant subterm"
+        );
+        let first = Spec::unpacked(&packed).unwrap();
+        let second = Spec::unpacked(&packed).unwrap();
+        // The first memo node of the specification's terms, in both copies:
+        // the same plan, so the same node in each.
+        let mut seen = nixie_tla::Set::default();
+        let (here, there) = (roots(&first), roots(&second));
+        let mut stack: Vec<(&nixie_tla::KeraRef, &nixie_tla::KeraRef)> =
+            here.iter().zip(there.iter()).collect();
+        let (mut node, mut its_copy, mut table, mut copy_table) = (None, None, None, None);
+        while let Some((a, b)) = stack.pop() {
+            if !seen.insert(Rc::as_ptr(a)) {
+                continue;
+            }
+            if let (
+                nixie_tla::Kera::Memo { table: t, .. },
+                nixie_tla::Kera::Memo { table: u, .. },
+            ) = (a.as_ref(), b.as_ref())
+            {
+                node = Some(Rc::clone(a));
+                its_copy = Some(Rc::clone(b));
+                table = Some(Rc::clone(t));
+                copy_table = Some(Rc::clone(u));
+                break;
+            }
+            for (ca, cb) in a.children().zip(b.children()) {
+                stack.push((ca, cb));
+            }
+        }
+        let (node, its_copy, table, copy_table) = (
+            node.unwrap(),
+            its_copy.unwrap(),
+            table.unwrap(),
+            copy_table.unwrap(),
+        );
+        // What the node reads, bound: the state's variables as a state
+        // has them, a loop's binder as a member of its domain.
+        let nixie_tla::Kera::Memo { vars, .. } = node.as_ref() else {
+            panic!("not a memo node");
+        };
+        let mut env = nixie_tla::Env::default();
+        for name in vars.iter() {
+            let value = match name.as_str() {
+                "y" => nixie_tla::Value::set([nixie_tla::Value::Int(1)]),
+                _ => nixie_tla::Value::Int(1),
+            };
+            env.insert(name.clone(), value);
+        }
+        let mut ev = nixie_tla::Evaluator::new();
+        let here = ev.eval_in(&node, &mut env, None, &first.var_set).unwrap();
+        let mut ev = nixie_tla::Evaluator::new();
+        let there = ev
+            .eval_in(&its_copy, &mut env, None, &second.var_set)
+            .unwrap();
+        assert_eq!(here, there);
+        // The first copy's node kept the entry in its own table and in the
+        // threads'; the second's found it in the threads' and kept nothing.
+        assert_eq!(table.len(), 1);
+        assert_eq!(copy_table.len(), 0);
+        let kept: usize = packed.memos.iter().map(|(_, m)| m.len()).sum();
+        assert_eq!(kept, 1);
     }
 
     /// A packed specification crosses a thread: nothing in it is an `Rc`.
