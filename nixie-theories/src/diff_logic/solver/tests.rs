@@ -196,13 +196,24 @@ fn incremental_check_detects_cycle_over_stale_cache() {
         DiffLogicResult::Ok
     ));
     // Closing edge y→x (0): constraint x − y ≤ 0.  Cycle −1 + 0 < 0.
-    assert!(
-        matches!(
-            s.add_leq_check(x, y, Rational64::from_integer(0), term(13)),
-            DiffLogicResult::Conflict(_)
-        ),
-        "the absorption case must still detect the negative cycle"
-    );
+    let checks_before = s.stats().checks;
+    match s.add_leq_check(x, y, Rational64::from_integer(0), term(13)) {
+        DiffLogicResult::Conflict(conflict) => {
+            // The explanation is the cycle itself – the two edges that close it,
+            // and neither of the two the search was built on – from the seeded
+            // run's own forest, with no full run behind it.
+            let mut named = conflict;
+            named.sort();
+            assert_eq!(named, vec![term(12), term(13)]);
+            assert_eq!(
+                s.stats().checks,
+                checks_before,
+                "the seeded run explained it; no full check ran"
+            );
+        }
+        DiffLogicResult::Ok => panic!("the absorption case must still detect the negative cycle"),
+        DiffLogicResult::Propagation { .. } => panic!("a check propagates nothing"),
+    }
 }
 
 /// Regression (constraint wipe on routine backtrack): `ConstraintGraph::push`
@@ -247,13 +258,19 @@ fn incremental_check_detects_negative_cycle() {
         DiffLogicResult::Ok
     ));
     // a-b<=-1, b-c<=-1, c-a<=-1  =>  cycle sum -3 < 0
-    assert!(
-        matches!(
-            s.add_leq_check(c, a, Rational64::from_integer(-1), term(12)),
-            DiffLogicResult::Conflict(_)
-        ),
-        "incremental check must detect the negative cycle"
-    );
+    match s.add_leq_check(c, a, Rational64::from_integer(-1), term(12)) {
+        DiffLogicResult::Conflict(conflict) => {
+            let mut named = conflict;
+            named.sort();
+            assert_eq!(
+                named,
+                vec![term(10), term(11), term(12)],
+                "the three edges of the cycle, and only they"
+            );
+        }
+        DiffLogicResult::Ok => panic!("incremental check must detect the negative cycle"),
+        DiffLogicResult::Propagation { .. } => panic!("a check propagates nothing"),
+    }
 }
 
 #[test]
