@@ -265,7 +265,7 @@ OPTIONS:
     --output-traces     write example<k>.itf.json (simulate)
     --no-cfg            accepted, no effect (a .cfg is not read by default)
     -h, --help          this text
-    --version, -V       the version, `nixie-tla 0.4.3`
+    --version, -V       the version, `nixie-tla 0.4.4`
 
 A TLC configuration is read only when --config names it, which is Apalache's
 default since 0.25.0; a SPEC.cfg next to the spec produces a hint, nothing
