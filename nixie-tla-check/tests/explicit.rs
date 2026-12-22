@@ -711,6 +711,35 @@ Zero == x = 0
     }
 }
 
+/// A step conjunct's verdict is kept by what it reads, and it reads the
+/// `x'` it equates: the second step out of `s = 1` has the `s` of the first and
+/// another `x'`, and the property it breaks was reported proved. `Told` reads
+/// it through a field, which was seen.
+#[test]
+fn a_step_that_breaks_an_equation_of_a_primed_variable_is_found() {
+    let src = r#"---- MODULE Steps ----
+EXTENDS Integers
+VARIABLES s, x, other
+Init == s = 0 /\ x = [o |-> "none"] /\ other = 0
+Next == \/ s' = 1 /\ x' = [o |-> "none"] /\ UNCHANGED other
+        \/ s = 1 /\ s' = s /\ x' = [o |-> "file"] /\ UNCHANGED other
+Spec == Init /\ [][Next]_<<s, x, other>>
+Kept == [][s = 1 => x' = [o |-> "none"]]_<<s, x, other>>
+Not == [][s = 1 => x' # [o |-> "file"]]_<<s, x, other>>
+Same == [][s = 1 => UNCHANGED x]_<<s, x, other>>
+Told == [][s = 1 => x'.o = "none"]_<<s, x, other>>
+====
+"#;
+    for p in ["Kept", "Not", "Same", "Told"] {
+        let cfg = format!("SPECIFICATION Spec\nPROPERTY {p}\nCHECK_DEADLOCK FALSE\n");
+        let (v, _) = run(src, &cfg);
+        assert!(
+            matches!(v, Verdict::Safety { ref name, .. } if name == p),
+            "{p}: {v:?}"
+        );
+    }
+}
+
 /// A `LET RECURSIVE` operator reads what is bound around it: the names of the
 /// quantifier and of the `LET` its call is under, which the engine renames by
 /// height where nothing but evaluation reads them.

@@ -540,6 +540,14 @@ impl Actions {
 /// `sent`'s, and an action that writes `sent` is visible to the reduction.
 /// The monotone reading is for one action against another, where an
 /// addition is what the other does ([`Footprint::interferes_with`]).
+///
+/// Nor is `x' = e` a write there, or `UNCHANGED x` nothing at all: a step
+/// conjunct reads both states' `x`. So every state variable the term names
+/// is read as well, and those the recursive operators it calls name, but for
+/// what is under `ENABLED`, where `x'` is chosen and not read. One too many
+/// keeps a verdict for fewer states, and one missing keeps a wrong one: a
+/// step that broke `[](g => x' = c)` was passed over for an earlier step with
+/// the same `g`.
 pub(crate) fn reads_of(
     term: &KeraRef,
     vars: &Arc<HashSet<Name>>,
@@ -549,15 +557,34 @@ pub(crate) fn reads_of(
     if fp.unknown {
         return None;
     }
-    Some(
-        fp.reads
-            .iter()
-            .map(|k| match k {
-                Key::Whole(v) | Key::Cell(v, _) => v.clone(),
-            })
-            .chain(fp.mono.iter().cloned())
-            .collect(),
-    )
+    let mut read: HashSet<Name> = fp
+        .reads
+        .iter()
+        .map(|k| match k {
+            Key::Whole(v) | Key::Cell(v, _) => v.clone(),
+        })
+        .chain(fp.mono.iter().cloned())
+        .collect();
+    let mut called: HashSet<&Name> = HashSet::default();
+    let mut seen: HashSet<*const Kera> = HashSet::default();
+    let mut stack = vec![term];
+    while let Some(t) = stack.pop() {
+        if !seen.insert(Arc::as_ptr(t)) {
+            continue;
+        }
+        match t.as_ref() {
+            Kera::Var(n) if vars.contains(n) => {
+                read.insert(n.clone());
+            }
+            Kera::RecCall { name, .. } if called.insert(name) => {
+                stack.push(&recursive.get(name.as_str())?.body);
+            }
+            Kera::Enabled(_) => continue,
+            _ => {}
+        }
+        stack.extend(t.children());
+    }
+    Some(read)
 }
 
 /// The members a binder ranges over, under the binders before it: the
@@ -1684,6 +1711,25 @@ IsLast(p) == \A q \in {n1, n2} : q = p \/ pc[q] = "done""#,
             .collect();
         read.sort();
         Some(read)
+    }
+
+    /// Both states of a step are read: `x' = e` is no write of a predicate's,
+    /// and `UNCHANGED x` not nothing.
+    #[test]
+    fn a_step_conjunct_reads_what_it_primes() {
+        let all = ["a", "b", "s"];
+        for def in [
+            "s = n1 => a' = n2",
+            "s = n1 => a' # n2",
+            "s = n1 => a' \\in {n1, n2}",
+            "s = n1 => UNCHANGED a",
+        ] {
+            assert_eq!(
+                predicate_reads(&format!("Act == {def}"), "Act", &all),
+                Some(vec!["a".to_string(), "s".to_string()]),
+                "{def}"
+            );
+        }
     }
 
     #[test]
