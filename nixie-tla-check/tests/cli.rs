@@ -2213,6 +2213,32 @@ fn prove_without_a_property_is_refused_and_a_budget_is_unknown() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `--max-states` is what it says, the solver's default among them: 10,000
+/// was read as "not given" by the explicit engine, which then searched on to
+/// fifty million.
+#[test]
+fn a_budget_of_the_default_s_number_is_a_budget() {
+    let dir = scratch("explicit-budget");
+    let spec = write_spec(
+        &dir,
+        "Up",
+        "---- MODULE Up ----\nEXTENDS Integers\nVARIABLE x\nInit == x = 0\n\
+         Next == x' = (x + 1) % 10050\nSmall == x < 10050\n====\n",
+    );
+    let check = |budget: Option<&str>| {
+        let mut args = vec!["check", "--engine=explicit", "--inv=Small"];
+        args.extend(budget);
+        args.push(spec.to_str().expect("a path"));
+        run(&args)
+    };
+    let r = check(Some("--max-states=10000"));
+    assert_eq!(r.code, 255, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(r.out.contains("The outcome is: Unknown"), "{}", r.out);
+    let r = check(None);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A module that no text is found for is an error, as SANY's – not a silent
 /// gap. `OptionTests.tla` extends `Option`, and without `Option.tla` on the
 /// search path its operators were opaque: `OptionMap` was "no encoding yet"
