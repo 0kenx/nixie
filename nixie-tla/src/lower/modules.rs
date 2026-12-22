@@ -618,7 +618,7 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// Leave an instance entered by [`Self::enter_instance`].
+    /// Leave an instance entered by `enter_instance`.
     pub fn leave_instance(&mut self) {
         self.ctx.pop();
         self.scopes.pop();

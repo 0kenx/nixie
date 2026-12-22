@@ -28,7 +28,7 @@
 //! own before it is reported, or a proof that none exists. The fairness a
 //! lasso is held to is the specification's own and, for a property that
 //! assumes fairness in its antecedent (`Delivers => …`), that too
-//! ([`Spec::property_fairness`]).
+//! (`Spec::property_fairness`).
 //!
 //! `NoError` is therefore a **proof** for the configuration, as TLC's is:
 //! the reachable states were exhausted. What it rests on is the evaluator
@@ -2097,55 +2097,48 @@ fn fairness_clauses<'a>(
     reports: &[(String, nixie_tla_syntax::LevelReport)],
     low: &mut Lowerer<'a>,
 ) -> Option<Vec<FairnessClause<'a>>> {
-    let mut e = h;
-    let mut m = home;
-    // The conjuncts of `K!Fairness` are read through `K`, as it is.
-    let mut inner = through.to_vec();
-    while let ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } = &e.kind {
-        e = inner;
-    }
-    let expanded = match &e.kind {
-        ExprKind::Name(q) if q.is_qualified() => low.named_temporal_member(home, q),
-        ExprKind::Name(q) => q.base().and_then(|id| low.temporal_named(m, &id.name)),
-        _ => None,
-    };
-    let body = match expanded {
-        Some((module, body)) => {
-            m = module;
-            if let ExprKind::Name(q) = &e.kind
+    let mut clauses = Vec::new();
+    // The conjuncts still to read, the next one last, each with its module
+    // and the instances it is read through.
+    let mut pending = vec![(h, home, through.to_vec())];
+    while let Some((h, home, through)) = pending.pop() {
+        let mut e = h;
+        while let ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } = &e.kind {
+            e = inner;
+        }
+        let expanded = match &e.kind {
+            ExprKind::Name(q) if q.is_qualified() => low.named_temporal_member(home, q),
+            ExprKind::Name(q) => q.base().and_then(|id| low.temporal_named(home, &id.name)),
+            _ => None,
+        };
+        let (m, body) = expanded.unwrap_or((home, e));
+        if let ExprKind::Junction {
+            kind: Junct::And,
+            items,
+        } = &body.kind
+        {
+            // The conjuncts of `K!Fairness` are read through `K`, as it is.
+            let mut inner = through;
+            if expanded.is_some()
+                && let ExprKind::Name(q) = &e.kind
                 && q.is_qualified()
             {
                 inner.extend(q.path.first().map(|i| i.name.clone()));
             }
-            body
+            pending.extend(items.iter().rev().map(|item| (item, m, inner.clone())));
+            continue;
         }
-        None => e,
-    };
-    let (weak, quantified) = match &body.kind {
-        ExprKind::Junction {
-            kind: Junct::And,
-            items,
-        } => {
-            let mut clauses = Vec::new();
-            for item in items {
-                clauses.extend(fairness_clauses(item, m, &inner, spec, reports, low)?);
-            }
-            return Some(clauses);
-        }
-        _ => (
-            nixie_tla_syntax::fairness_only(spec, m, &level_in(spec, reports), body)?,
-            false,
-        ),
-    };
-    Some(vec![FairnessClause {
-        weak,
-        quantified,
-        rendered: nixie_tla_syntax::behavior::brief(h),
-        span: h.span,
-        expr: h,
-        home,
-        through: through.to_vec(),
-    }])
+        clauses.push(FairnessClause {
+            weak: nixie_tla_syntax::fairness_only(spec, m, &level_in(spec, reports), body)?,
+            quantified: false,
+            rendered: nixie_tla_syntax::behavior::brief(h),
+            span: h.span,
+            expr: h,
+            home,
+            through,
+        });
+    }
+    Some(clauses)
 }
 
 /// The property `body` as the tree the search reads, and its conjuncts at

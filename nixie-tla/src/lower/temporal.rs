@@ -367,7 +367,7 @@ impl<'a> Lowerer<'a> {
 
     /// The body of the temporal-level, zero-argument definition `name`
     /// stands for in `home`'s scope, and the module it was written in:
-    /// expanded as the temporal walk expands such a name ([`Self::temporal_body`]),
+    /// expanded as the temporal walk expands such a name (`temporal_body`),
     /// for a reader that walks a clause naming one (`Delivers`) itself.
     /// `None` where the name is no such definition: it is not defined
     /// there, takes arguments, or is below the temporal level.
