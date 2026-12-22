@@ -646,6 +646,36 @@ fn a_property_s_antecedent_fairness_is_assumed_of_its_own_search() {
     );
 }
 
+/// What follows a conjunct is walked inside it, once per member, so the
+/// `LET`s of two conjuncts that branch must not share a name: with every
+/// binder named by height they did, the second member of the first read the
+/// second's value, and one of three states was lost without a word.
+#[test]
+fn two_conjuncts_that_branch_under_a_let_keep_their_values() {
+    let src = r#"---- MODULE Lets ----
+EXTENDS Integers
+VARIABLES x, y
+Init == x = 0 /\ y = 0
+Next == /\ LET a == x + 10 IN \E m \in {1, 2} : a + m > 10 /\ y' = a + m
+        /\ LET b == x - 50 IN \E n \in {1, 2} : b + n < 0
+        /\ x' = x
+Spec == Init /\ [][Next]_<<x, y>>
+Seen == y \in {0, 11, 12}
+NotLast == y # 12
+====
+"#;
+    let (v, _) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT Seen\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    let (v, _) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT NotLast\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::Invariant { .. }), "{v:?}");
+}
+
 /// A `LET RECURSIVE` operator reads what is bound around it: the names of the
 /// quantifier and of the `LET` its call is under, which the engine renames by
 /// height where nothing but evaluation reads them.

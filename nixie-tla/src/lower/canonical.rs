@@ -15,10 +15,11 @@
 //!
 //! # What keeps its name
 //!
-//! * A binder over a `'` or an `ENABLED`, and in a next-state action one that
-//!   its splitting into instances crosses ([`Canonical::apart`]). That takes
-//!   a binder off its conjunct and puts it around the others, which is right
-//!   only while its name is its own; where two are alike it splits nothing.
+//! * A binder over a `'` or an `ENABLED`. The successor enumeration walks
+//!   what follows a conjunct inside it, once per member: a `LET` or an `\E`
+//!   there that took the name would be read by the next member.
+//! * In a next-state action, a quantifier that its splitting into instances
+//!   crosses ([`Canonical::apart`]): two alike, and it splits nothing.
 //! * A name free in the term, whoever binds it elsewhere.
 //! * What the body of a recursive operator reads beyond its parameters: the
 //!   names bound around the call, which the term with the call binds.

@@ -279,6 +279,9 @@ impl<'a> Lowerer<'a> {
     /// an application's argument is asked of it once per application it is
     /// an argument of.
     pub(crate) fn mentions_prime(&mut self, term: &KeraRef) -> bool {
+        if let Some(known) = self.known_prime(term) {
+            return known;
+        }
         let of = |t: &KeraRef| Arc::as_ptr(t);
         if let Some((_, b)) = self.primes.get(&of(term)) {
             return *b;

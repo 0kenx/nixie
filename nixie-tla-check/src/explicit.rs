@@ -551,6 +551,7 @@ impl<'a> Spec {
             1 => init_parts.pop().unwrap_or_else(Kera::t),
             _ => Kera::And(init_parts).rc(),
         };
+        low.name_binders_by_height(true);
         let next = crate::bmc::lower_role(&mut low, spec, root, &roles.next)?;
         // What names the steps of `next` ([`names`]), and nothing else's.
         let recorded = low.take_action_marks(&next);

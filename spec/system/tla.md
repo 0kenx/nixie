@@ -535,9 +535,9 @@ rather than slipping through a catch-all.
     thread lowers the specification once, each distinct node made once
     (`Lowerer::with_shared_terms`; not for the SMT encoder, which types a
     node by where it stands) and its binders named by height, so that the
-    copies inlining made are one (`lower::Canonical`), and every thread
-    reads those terms. What
-    their memo nodes were evaluated to is in one table of a fixed size for
+    copies inlining made are one (as each node is made, and by
+    `lower::Canonical` for what must wait for the whole), and every
+    thread reads those terms. What their memo nodes were evaluated to is in one table of a fixed size for
     all of them, behind a small one of each thread's; each thread
     keeps its own enumerator and evaluators, and reads the search's tables
     without a lock, nothing writing them meanwhile: a successor whose row

@@ -198,16 +198,52 @@ names bound around its call (`Sum(f, S)` reads `f`), which were gone. No cell
 showed it; a specification of twenty lines did
 (`a_recursive_operator_reads_the_binders_around_its_call`). The binders
 `--reduce` crosses keep their names as well: it splits nothing where two
-conjuncts share one. The enumerator itself would not mind, as it drains a
-conjunct before it takes the next.
+conjuncts share one. So do those over a `'`, and that is not a matter of
+`--reduce`: the enumerator walks what follows a conjunct inside it, once per
+member, so of two conjuncts that branch under a `LET` of one name the first's
+second member read the second's value, and one state of three was lost without
+a word (`two_conjuncts_that_branch_under_a_let_keep_their_values`). The ten
+cells did not show that either.
 
 `rebuild_renamed` had no case for a `LET`: its occurrences were renamed and
 the binder was not.
 
+## The fifth round: the lowering
+
+With the copies merged, a run of one state held as much as a full one: the
+peak was the lowering. A heap profile gave it to the hash-consing table, 82 MB
+of the 159 live for the model with the most properties, more than its terms.
+
+**A sweep freed one layer.** It forgot the nodes that only the table held, and
+a forgotten node's children were still held by it when they were looked at.
+It now follows each to its children, and the table never grows unswept.
+
+**Binders are named by height as their node is made** (`lower/shared.rs`),
+where the pass after the lowering could only merge copies already made. A name
+carries its number, and nothing bound inside a binder is older than it, so the
+occurrences are found by the newest free name of each node. The pass after
+stays, for what keeps its name until the whole is known. Off for `Init` and
+for recursive bodies.
+
+| 1 worker, 1,200 states | fourth round | table alone | both |
+|---|---:|---:|---:|
+| largest model | 145 MB, 33.5 G | 116 MB, 34.9 G | 95 MB, 35.7 G |
+| most properties | 203 MB, 40.2 G | 201 MB, 41.6 G | 156 MB, 38.8 G |
+
+| full run, 8 threads | fourth round | fifth |
+|---|---:|---:|
+| largest model | 142 MB, 764.4 G | **132 MB, 766.8 G** |
+| most properties | 202 MB, 99.1 G | **165 MB, 98.1 G** |
+
+One binary's peak varies by up to 15 % from run to run: a run of one state
+gave 80 to 109 MB for the largest model over five runs, and 157 to 186 MB
+over three for the one with the most properties. The first table is one run
+each, with a sweep that stopped early on a long chain; the second is the code
+as it is.
+
 ## What was left
 
-- **The lowering itself** makes every copy before the fourth round's pass
-  merges them: before that round, 86 MB live for the largest model's `Next`
-  and 186 MB for the one with the most properties. Naming binders by height
-  as terms are lowered would not make them. Where the peak is now was not
-  measured again.
+- **Folding holds the terms twice**, as named and as folded: for the model
+  with the most properties it is the peak now, 106 MB live.
+- **The table is still the largest item** of the largest model's lowering,
+  19 MB of 56 live.

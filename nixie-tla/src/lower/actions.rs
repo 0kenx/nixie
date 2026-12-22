@@ -129,6 +129,9 @@ impl<'a> Lowerer<'a> {
     /// name it first took is the definition's own (`B == A` is entered under
     /// `A`'s name, as TLC enters it).
     pub(crate) fn mark_disjunction(&mut self, t: &KeraRef) {
+        if self.action_marks.is_some() && !self.may_be_a_step(t) {
+            return;
+        }
         if let Some(marks) = self.action_marks.as_mut() {
             marks
                 .entry(Arc::as_ptr(t))
@@ -141,6 +144,9 @@ impl<'a> Lowerer<'a> {
     /// Mark `t` as the lowered body of `inlined` ([`Self::mark_disjunction`]
     /// for how two marks on one node stand).
     pub(crate) fn mark_inlined(&mut self, t: &KeraRef, inlined: Inlined<'a>) {
+        if self.action_marks.is_some() && !self.may_be_a_step(t) {
+            return;
+        }
         if let Some(marks) = self.action_marks.as_mut() {
             marks
                 .entry(Arc::as_ptr(t))

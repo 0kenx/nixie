@@ -2123,6 +2123,9 @@ impl<'a> Lowerer<'a> {
     pub fn recursive_definitions(
         &mut self,
     ) -> Result<std::collections::BTreeMap<String, crate::kera::RecDef>> {
+        // A `LET` around a call is evaluated inside the body, under its
+        // binders: their names are their own.
+        self.name_binders_by_height(false);
         while !self.rec_pending.is_empty() {
             let PendingRec { key, def, chain } = self.rec_pending.remove(0);
             let name = key;
