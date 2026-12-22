@@ -136,8 +136,53 @@ The generation of 2^10 costs 2.7 % of the instructions 2^14 does and saves
 13 % of the memory (largest model, 8 threads, 8,000 states, before the rest).
 Output was the same on the twelve cells measured. The corpus was not run.
 
+## The third round
+
+On the same branch, after #292. It replaces the memo tables of both rounds
+above.
+
+**One memo table for every node** (`memo::SharedMemo`). A table in each node
+for each thread was bounded by nodes × threads × 2,048 entries, which on a
+model of eighteen thousand memo nodes is no bound: at the end of its full run
+the tables and what they kept were at least 420 MB of a 639 MB heap. A
+decision-diagram package has one *computed table*, of a fixed size, for every
+operation; so has the search now, in sets of four with the last asked for
+first, a lock per set, and a small one of the same kind per thread before it.
+A node holds a number that is only its own.
+
+| shared sets (own 2^9) | full run, 8 threads | six small cells, 1 thread |
+|---|---:|---:|
+| 2^12 | 209 MB, 861.9 G | 136 MB, 73.6 G |
+| 2^13 | 197 MB, 853.7 G | 188 MB, 73.6 G |
+| 2^14 | 198 MB, 846.1 G | 255 MB, 73.5 G |
+| 2^15 | 218 MB, 840.1 G | 315 MB, 73.3 G |
+| 2^17 | 353 MB, 812.3 G | |
+| **2^13, own 2^7** | **181 MB, 855.0 G** | **166 MB, 73.6 G** |
+
+Before: 941 MB, 814.9 G; the small cells 212 MB, 73.0 G.
+
+**The planner's facts are four bytes a node** (`memo::FactTable`): the lists
+of free names are interned, as the folder's are. The table was the peak of
+the largest model's preparation: 177 MB before, 148 MB after.
+
+| after both | before | after |
+|---|---:|---:|
+| largest model, 8 threads, full run | 941 MB, 814.9 G | **188 MB, 855.4 G** |
+| largest model, 8 threads, 5,000 states | 345 MB, 105.1 G | **171 MB, 109.7 G** |
+| most properties, 8 threads, 5,000 | 268 MB, 62.4 G | 269 MB, 61.9 G |
+
+Output was the same as before on ten cells at one thread, four at eight, and
+the largest model's full run at eight. The corpus was not run, and these are
+builds without LTO.
+
+`--max-states=10000` is the option's default, and the explicit engine reads
+that very number as "not given" and does not stop there: measure with another.
+
 ## What was left
 
+- **Folding holds the terms twice**, as lowered and as folded, and is now the
+  peak: 133 MB live of the largest model's, 253 MB of the one with the most
+  properties. Folding as the terms are lowered would hold them once.
 - **Binders renamed apart** keep copies of one definition from being one
   entry. Numbering binders by depth would merge them, and would have to be
   right about capture.

@@ -675,8 +675,8 @@ pub enum Kera {
         vars: std::sync::Arc<Box<[Name]>>,
         /// The subterm.
         body: KeraRef,
-        /// Its values, per input.
-        table: std::sync::Arc<crate::memo::MemoTable>,
+        /// What its values are kept by, beside the inputs.
+        node: crate::memo::MemoId,
     },
     /// `ENABLED A`: whether the action `A` has a successor from the current
     /// state. Produced only by a lowerer built

@@ -720,20 +720,20 @@ impl Evaluator {
         &mut self,
         vars: &[Name],
         body: &KeraRef,
-        table: &crate::memo::MemoTable,
+        node: crate::memo::MemoId,
         env: &mut Env,
     ) -> Result<Value> {
         if self.primed {
             return self.go(body, env);
         }
-        let Some(key) = crate::memo::Key::of(vars, env) else {
+        let Some(key) = crate::memo::Key::of(node, vars, env) else {
             return self.go(body, env);
         };
-        if let Some(v) = table.get(&key) {
+        if let Some(v) = crate::memo::get(&key) {
             return Ok(v);
         }
         let v = self.go(body, env)?;
-        table.put(&key, crate::memo::entry(vars, env, &v));
+        crate::memo::put(&key, crate::memo::entry(vars, env, &v));
         Ok(v)
     }
 
@@ -1706,7 +1706,7 @@ impl Evaluator {
                     found: other.kind().into(),
                 }),
             },
-            Kera::Memo { vars, body, table } => self.memo(vars, body, table, env),
+            Kera::Memo { vars, body, node } => self.memo(vars, body, *node, env),
             Kera::Except { fun, index, value } => {
                 let base = self.go(fun, env)?;
                 let at = self.go(index, env)?;

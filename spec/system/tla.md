@@ -534,8 +534,9 @@ rather than slipping through a catch-all.
     thread's own, a wake-up costing more than its expansion. The calling
     thread lowers the specification once, each distinct node made once
     (`Lowerer::with_shared_terms`; not for the SMT encoder, which types a
-    node by where it stands), and every thread reads those terms, a memo
-    node holding a table for each thread; each thread
+    node by where it stands), and every thread reads those terms. What
+    their memo nodes were evaluated to is in one table of a fixed size for
+    all of them, behind a small one of each thread's; each thread
     keeps its own enumerator and evaluators, and reads the search's tables
     without a lock, nothing writing them meanwhile: a successor whose row
     the index holds is known at once, and any other is a candidate, its

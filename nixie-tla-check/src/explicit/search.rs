@@ -9,8 +9,9 @@
 //! it was given, which state it was first reached from. So a layer is
 //! expanded on several threads and **merged** when they are all done.
 //!
-//! The threads read one set of lowered terms, in which each has memo tables
-//! of its own ([`nixie_tla::memo::MemoTable`]); each keeps its own
+//! The threads read one set of lowered terms, and one table of what
+//! the memoised subterms were evaluated to, each behind a small one of its
+//! own ([`nixie_tla::memo::SharedMemo`]); each keeps its own
 //! enumerator and evaluators, and reads the search's tables of states and
 //! values without a lock: nothing writes them while a layer runs. A successor whose row the index holds is known
 //! at once; one it does not hold is a **candidate**, its values in the
@@ -57,7 +58,7 @@ use crate::bmc::prove::Facts;
 use crate::compact::{Bits, Candidates, Projections, Steps, Values, hash_value};
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
-use nixie_tla::memo::Ident;
+use nixie_tla::memo::{Ident, SharedMemo};
 use nixie_tla::{Evaluator, KeraRef, Name, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
@@ -1625,8 +1626,9 @@ fn pool_thread<'a>(
     ex: &RwLock<Explored>,
     memo: &RwLock<Memo>,
     whole: &Spec,
+    kept: Arc<SharedMemo>,
 ) {
-    nixie_tla::memo::enter_thread(w + 1);
+    let _memo = nixie_tla::memo::MemoScope::enter(kept);
     let spec = whole.for_thread();
     // The scopes the calling thread enters in `check`: each thread has its
     // own, a thread-local being what an evaluator reads.
@@ -1794,9 +1796,9 @@ pub(super) fn run(
     );
     let mut facts: Vec<StateFacts> = Vec::new();
     let mut fair_errors: Vec<FairError> = Vec::new();
-    if opts.workers > 1 {
-        nixie_tla::memo::share(spec.searched(), opts.workers);
-    }
+    // What the memoised subterms were evaluated to, for every thread.
+    let kept = Arc::new(SharedMemo::default());
+    let _memo = nixie_tla::memo::MemoScope::enter(Arc::clone(&kept));
     let mut main = Thread::new(spec, 0);
     // The threads, woken per layer. Their state outlives the scope they run
     // in, as what they borrow must.
@@ -1817,7 +1819,8 @@ pub(super) fn run(
         if let Some(p) = threads {
             let (ex, memo) = (&ex, &memo);
             for w in 0..opts.workers - 1 {
-                scope.spawn(move || pool_thread(w, p, ex, memo, spec));
+                let kept = Arc::clone(&kept);
+                scope.spawn(move || pool_thread(w, p, ex, memo, spec, kept));
             }
         }
         let mut frontier: Arc<[u32]> = Arc::from(Vec::new());

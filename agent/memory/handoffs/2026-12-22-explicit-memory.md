@@ -13,6 +13,9 @@ none for a leaf), `flat.rs` (nodes alike are one entry), `lower/actions.rs`
 (marks for one term, each holding its node), `Spec::prepare` freeing as it
 goes, `bmc/prove.rs` on flat arrays.
 
+The follow-up is `perf/tla-explicit-speed`: the study's second and third
+rounds, which replace `flat.rs` and the memo tables above.
+
 ## Verified
 
 See the study's numbers and the PR.

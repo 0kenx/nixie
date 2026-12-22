@@ -112,8 +112,8 @@ use successors::{Gen, Mode};
 /// A specification lowered for the explicit-state engine.
 ///
 /// The threads of the search (`search`) read one: its terms are as they
-/// were lowered, and what their memo nodes keep each thread keeps in a table
-/// of its own ([`nixie_tla::memo::MemoTable`]). See [`Spec::for_thread`].
+/// were lowered, and what their memo nodes were evaluated to is in tables
+/// beside them ([`nixie_tla::memo::SharedMemo`]). See [`Spec::for_thread`].
 pub struct Spec {
     /// The state variables, sorted: the order a state's values are kept in.
     vars: Vec<Name>,
