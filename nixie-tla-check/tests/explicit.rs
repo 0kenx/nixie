@@ -646,6 +646,41 @@ fn a_property_s_antecedent_fairness_is_assumed_of_its_own_search() {
     );
 }
 
+/// A `LET RECURSIVE` operator reads what is bound around it: the names of the
+/// quantifier and of the `LET` its call is under, which the engine renames by
+/// height where nothing but evaluation reads them.
+#[test]
+fn a_recursive_operator_reads_the_binders_around_its_call() {
+    let src = r#"---- MODULE Around ----
+EXTENDS Integers, FiniteSets
+VARIABLE x
+Init == x = {1, 2}
+Next == \E e \in {3, 4} : x' = x \cup {e}
+Spec == Init /\ [][Next]_x
+Sum(f, S) ==
+  LET RECURSIVE Add(_)
+      Add(T) == IF T = {} THEN 0
+                ELSE LET t == CHOOSE v \in T : \A w \in T : v <= w
+                     IN f[t] + Add(T \ {t})
+  IN Add(S)
+Right == \A k \in {2, 3} : LET g == [i \in x |-> i * k]
+                          IN Sum(g, x) = k * Sum([i \in x |-> i], x)
+Wrong == \A k \in {2, 3} : LET g == [i \in x |-> i * k]
+                          IN Sum(g, x) # 3 * 6
+====
+"#;
+    let (v, _) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT Right\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    let (v, _) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT Wrong\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::Invariant { .. }), "{v:?}");
+}
+
 /// A recursive operator reached through an instance with a `WITH` clause
 /// (mitos's `Rows`: `C == INSTANCE Capabilities WITH life <- c_life, …`, and
 /// Capabilities' `RECURSIVE Under(_)`, reached from `C!Revoke`). It is called

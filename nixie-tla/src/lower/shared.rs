@@ -105,6 +105,15 @@ impl Shared {
         } else {
             t
         };
+        self.one(t)
+    }
+
+    /// The node equal to `t` that the table holds, `t`'s children being of
+    /// the table already.
+    pub(crate) fn one(&mut self, t: KeraRef) -> KeraRef {
+        if matches!(t.as_ref(), Kera::Value(_)) {
+            return t;
+        }
         let hash = Self::hash(&t);
         if let Some(known) = self.nodes.find(hash, |k| Self::same(k, &t)) {
             return Arc::clone(known);

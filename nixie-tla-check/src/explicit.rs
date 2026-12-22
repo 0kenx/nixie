@@ -691,6 +691,63 @@ impl<'a> Spec {
         // per node, all kept to the end, were most of what its run held.
         drop(assumptions);
         drop(low);
+        // The copies that inlining made of one definition are one term from
+        // here on (`nixie_tla::lower::Canonical`), each term freed as its
+        // own is made. Not `Init`, whose binders are enumerated.
+        let mut one = nixie_tla::lower::Canonical::new(recursive.values());
+        let (next, recorded) = {
+            let lowered = next;
+            let asked = recorded.keys().copied().collect();
+            let (next, went) = one.apart(&lowered, &asked);
+            // A mark on a node with no `'` names no step.
+            let marks: nixie_tla::Map<*const Kera, nixie_tla::lower::ActionMark<'_>> = recorded
+                .into_iter()
+                .filter_map(|(at, mark)| Some((Arc::as_ptr(went.get(&at)?), mark)))
+                .collect();
+            (next, marks)
+        };
+        let recursive: Arc<HashMap<String, nixie_tla::kera::RecDef>> = Arc::new(
+            Arc::unwrap_or_clone(recursive)
+                .into_iter()
+                .map(|(n, mut d)| {
+                    d.body = one.share(&d.body);
+                    (n, d)
+                })
+                .collect(),
+        );
+        let mut name = |k: &KeraRef| one.name(k);
+        let mut named = |ks: Vec<(String, KeraRef)>| -> Vec<(String, KeraRef)> {
+            ks.into_iter().map(|(n, k)| (n, name(&k))).collect()
+        };
+        let invs = named(invs);
+        let action_invs = named(action_invs);
+        let props: Vec<(String, Temporal)> = props
+            .into_iter()
+            .map(|(n, t)| (n, fold_temporal(&t, &mut name)))
+            .collect();
+        let instances: Vec<Instance> = instances
+            .into_iter()
+            .map(|i| fold_instance(i, &mut name))
+            .collect();
+        let own_raw: Vec<Vec<(Temporal, Vec<Instance>)>> = own_raw
+            .into_iter()
+            .map(|parts| {
+                parts
+                    .into_iter()
+                    .map(|(t, inst)| {
+                        (
+                            fold_temporal(&t, &mut name),
+                            inst.into_iter()
+                                .map(|i| fold_instance(i, &mut name))
+                                .collect(),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let state_constraints: Vec<KeraRef> = state_constraints.iter().map(&mut name).collect();
+        let action_constraints: Vec<KeraRef> = action_constraints.iter().map(&mut name).collect();
+        drop(one);
         // Every term the run evaluates, its ground subterms folded once.
         let mut folder = nixie_tla::Folder::answering(recorded.keys().copied().collect());
         let mut f = |k: &KeraRef| folder.fold(k);

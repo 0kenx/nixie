@@ -51,14 +51,17 @@ type HashMap<K, V> = std::collections::HashMap<K, V, BuildHasher>;
 // The `impl Lowerer` halves, split out so this file holds the types, the
 // free rewriting helpers and construction only (issue #64).
 mod actions;
+mod canonical;
 mod frames;
 mod modules;
 mod operators;
 mod scope;
+
 mod shared;
 mod temporal;
 
 pub use actions::{ActionMark, ActionMarks, Inlined as ActionInlined};
+pub use canonical::Canonical;
 
 /// Default maximum inlining depth.
 ///
@@ -844,6 +847,12 @@ fn rebuild_renamed(t: &KeraRef, kids: &[KeraRef], renames: &HashMap<Name, Name>)
             var: mv(var),
             set: k(0),
             expr: k(1),
+        }
+        .rc(),
+        Kera::Let { var, .. } => Kera::Let {
+            var: mv(var),
+            value: k(0),
+            body: k(1),
         }
         .rc(),
         Kera::Fold(it) => {

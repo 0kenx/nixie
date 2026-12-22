@@ -175,14 +175,39 @@ Output was the same as before on ten cells at one thread, four at eight, and
 the largest model's full run at eight. The corpus was not run, and these are
 builds without LTO.
 
-`--max-states=10000` is the option's default, and the explicit engine reads
-that very number as "not given" and does not stop there: measure with another.
+## The fourth round: binders by height
+
+**Copies of a definition are one term** (`lower/canonical.rs`). Inlining
+names every binder apart, so hash-consing saw nothing equal in two copies of
+one body. After the lowering a binder is named by its height, one more than
+the highest binder it is over: de Bruijn's idea, with names that an
+environment by name can still look up. With every binder so named, the largest
+model's `Next` is 109,381 nodes of 660,684, and the properties and the rest of
+the model with the most of them 255,101 of 1,317,645.
+
+| full run, 8 threads | third round | fourth |
+|---|---:|---:|
+| largest model | 188 MB, 855.4 G | **142 MB, 764.4 G** |
+| most properties | 273 MB, 94.9 G | **202 MB, 99.1 G** |
+
+Six small cells hold 1 to 3 MB more or the same.
+
+**Not every binder can be.** Naming all of them gave the same output on ten
+cells and next to no less memory, and was wrong: a `LET RECURSIVE` body reads
+names bound around its call (`Sum(f, S)` reads `f`), which were gone. No cell
+showed it; a specification of twenty lines did
+(`a_recursive_operator_reads_the_binders_around_its_call`). The binders
+`--reduce` crosses keep their names as well: it splits nothing where two
+conjuncts share one. The enumerator itself would not mind, as it drains a
+conjunct before it takes the next.
+
+`rebuild_renamed` had no case for a `LET`: its occurrences were renamed and
+the binder was not.
 
 ## What was left
 
-- **Folding holds the terms twice**, as lowered and as folded, and is now the
-  peak: 133 MB live of the largest model's, 253 MB of the one with the most
-  properties. Folding as the terms are lowered would hold them once.
-- **Binders renamed apart** keep copies of one definition from being one
-  entry. Numbering binders by depth would merge them, and would have to be
-  right about capture.
+- **The lowering itself** makes every copy before the fourth round's pass
+  merges them: before that round, 86 MB live for the largest model's `Next`
+  and 186 MB for the one with the most properties. Naming binders by height
+  as terms are lowered would not make them. Where the peak is now was not
+  measured again.
