@@ -8,10 +8,11 @@ first "next") and records
 Row worked: #264, its second half. Not touched: #260's next cut, #261–#263,
 the rest of #215. Issues opened: none.
 
-**State at the end of this session: every gate is green on `main` as it
-stands and this tree on it – verify, 10,848 tests, the doc tests, the perf
-gate both ways, the differential with no disagreement – built in the shared
-slots. It is one rebase and one push from `main`.**
+**State at the end of this session: landed on `main` at `b31fe7cd`, on
+`148ab373` (the ledger row that made `main`'s own verify green). Every gate
+was green on that `main` and this tree on it – verify, 10,848 tests, the doc
+tests, the perf gate both ways, the differential with no disagreement –
+built in the shared slots.**
 
 ## Read this first
 
@@ -59,7 +60,7 @@ Eight things cost the most to learn.
    "190,000 decisions" was an extrapolation from the goal's size. All five
    say 10,643 and 27 s on a prefix, and 900 s with no answer on the whole.
 
-## What is in the branch (not yet on `main`)
+## What landed (`b31fe7cd`)
 
 * `nixie-sat/src/solver/mod.rs`: `TheoryCallback::search_must_stop`
   (default `false`): the callback has given up on this search, so its
@@ -132,26 +133,22 @@ over `main`'s (`f7a1f56ac4343438`).
 
 ## Next, in order
 
-1. **Land this** if it is not on `main` when you read this: `git fetch`;
-   if `main` moved, rebase and compare `.text` by a slot build (redo what
-   moved); `just` docs-only gates; push `perf/s264-distinct-hall-index` and
-   `HEAD:main`; comment on #264 (both halves closed) and #215; a line on
-   #283 for the ledger row. The suite at four threads, always.
-2. **#261**, the difference engine's cycle explanation – the engine is
-   about 35 % of `c7idw_s` natively. Start from its page.
-3. #260's next cut: the stores at the final check (a heuristic landing).
-4. #262 and #263.
-5. The previous handoff's item 3 (the root is still 100 K instructions an
+1. **#261**, the difference engine's cycle explanation – the engine is
+   about 35 % of `c7idw_s` natively. Start from its page. Build in the
+   slots, and run the suite at four test threads.
+2. #260's next cut: the stores at the final check (a heuristic landing).
+3. #262 and #263.
+4. The previous handoff's item 3 (the root is still 100 K instructions an
    assertion on `c87`), then its item 4.
-6. Not an issue yet, and worth one: the dense core grinds on a graph it has
+5. Not an issue yet, and worth one: the dense core grinds on a graph it has
    already refuted. It no longer matters on this path; it would on any
    other that keeps feeding an inconsistent theory.
-7. Not an issue yet: `pete_5s_family_instance_is_unsat` takes 128 s alone on
+6. Not an issue yet: `pete_5s_family_instance_is_unsat` takes 128 s alone on
    today's `main` against 79.5 s before the dependency bump, and the suite's
    180 s cap is at the edge of every run of it at nextest's default twenty
    threads on a loaded box. The config's own precedent is a wider budget for
    a known-slow test (`.config/nextest.toml`); worth an issue.
-8. Not an issue yet: `just verify`'s recursion audit leaves twelve gigabytes
+7. Not an issue yet: `just verify`'s recursion audit leaves twelve gigabytes
    of MIR checks in a checkout's `target/debug` (outside the pool, by the
    guide's §5). `just clean` "frees little" there; `rm -rf target/debug`
    frees it and deletes the binaries 147 tests spawn – rebuild before the
