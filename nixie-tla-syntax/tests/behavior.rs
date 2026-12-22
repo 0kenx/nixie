@@ -1026,6 +1026,47 @@ Spec == Init /\ [][Next]_x /\ Fairness
     // As parsed: both clauses.
     let f = safety_form(&spec, module, &reports, "Spec").expect("decomposes");
     assert_eq!(f.fairness.len(), 2);
+    // The name replaced reads as constant-level – its own body a member
+    // reached through a named instance – and the replacement is a `WF`
+    // node: classified by what the replacement visibly contains, not taken
+    // for an initial predicate and lowered into the node.
+    let s = Scratch::new(
+        "replaced-behind-an-instance",
+        &[
+            (
+                "Base.tla",
+                "---- MODULE Base ----\nVARIABLE x\nStep == x' = x + 1\nFairness == \
+                 WF_x(Step)\n====\n",
+            ),
+            (
+                "M.tla",
+                "---- MODULE M ----\nVARIABLE y\nK == INSTANCE Base WITH x <- y\nInit == y = 0\n\
+                 Next == K!Step\nFairness == K!Fairness\nMut_Fairness == WF_y(Next)\n\
+                 Spec == Init /\\ [][Next]_y /\\ Fairness\n====\n",
+            ),
+        ],
+    );
+    let spec = Loader::new().load(&s.path("M.tla")).expect("loads");
+    let module = spec.root_module().expect("a root module");
+    let reports = check_spec(&spec);
+    let replaced = |n: &str| {
+        (n == "Fairness")
+            .then(|| visible_definition(&spec, module, "Mut_Fairness"))
+            .flatten()
+            .map(|d| (d.module, d.body))
+    };
+    let f = nixie_tla_syntax::safety_form_configured(
+        &spec,
+        module,
+        &reports,
+        "Spec",
+        &|_| None,
+        &replaced,
+    )
+    .expect("decomposes");
+    assert_eq!(named(&f), ("Init", "Next"));
+    let rendered: Vec<&str> = f.fairness.iter().map(|c| c.rendered.as_str()).collect();
+    assert_eq!(rendered, ["WF_y(Next)"]);
 }
 
 #[test]
