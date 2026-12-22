@@ -227,7 +227,7 @@ impl Canonical {
             let free = read.free(term);
             for (n, h) in &read.heights {
                 if !read.kept.contains(n) && !free.contains(n) && !self.dynamic.contains(n) {
-                    renames.insert(n.clone(), Name::from(format!("%{h}")));
+                    renames.insert(n.clone(), Name::by_height(*h));
                 }
             }
         }

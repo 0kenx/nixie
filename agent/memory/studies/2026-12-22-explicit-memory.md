@@ -241,6 +241,24 @@ over three for the one with the most properties. The first table is one run
 each, with a sweep that stopped early on a long chain; the second is the code
 as it is.
 
+## What names by height broke
+
+Under a `'` the evaluator read a name in the `LET`s in force before the
+environment, which is right while no two binders share one. With names by
+height a `k` bound under the `'` was read as the `LET` of a guard before it, or
+of an operator given an argument with the `'` in it: steps were lost, and a
+violated invariant came back proved. Four of the corpus's cells showed it, as
+an error; none of the ten measured did. A name by height is never bound outside
+a `'` it is read under, so an entry of one is now passed over there
+(`Evaluator::declared_outside`).
+
+What finds this kind is random small specifications, `LET`s, quantifiers,
+primes, arguments and recursion nested at random, on two builds: the broken one
+differed on 13 of 1,500, the mended one on none of 6,000 that TLC would read.
+The generator had to be told on a known-broken build: its first form, whose
+guards stopped most steps and whose bound names were seldom read, found 1 in
+3,000.
+
 ## What was left
 
 - **Folding holds the terms twice**, as named and as folded: for the model

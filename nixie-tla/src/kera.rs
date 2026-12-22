@@ -116,6 +116,17 @@ fn publish(id: u32, e: Entry) {
 }
 
 impl Name {
+    /// The name of a binder that is `h` high ([`crate::lower::Canonical`]):
+    /// no identifier is spelled so.
+    pub(crate) fn by_height(h: u32) -> Self {
+        Self::from(format!("%{h}"))
+    }
+
+    /// Whether this is a name by height.
+    pub(crate) fn is_by_height(&self) -> bool {
+        self.as_str().starts_with('%')
+    }
+
     /// The name spelled `s`: the one entry every equal name shares.
     #[must_use]
     pub fn new(s: &str) -> Self {

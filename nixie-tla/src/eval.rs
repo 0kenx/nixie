@@ -694,6 +694,16 @@ impl Evaluator {
         b
     }
 
+    /// The `LET` binding `n` is, read under a `'` that it was declared
+    /// outside of. A name by height is never one: no binder over a `'` has
+    /// such a name ([`crate::lower::Canonical`]), so what reads it is under a
+    /// binder that is itself under the `'`, and an entry of that name is
+    /// another binder's – a guard's before, or one around the read of a
+    /// binding whose value has the `'`.
+    fn declared_outside(&self, n: &Name) -> Option<&LetEntry> {
+        self.lets.get(n).filter(|e| !e.primed && !n.is_by_height())
+    }
+
     /// The value of a `LET` binding not yet in the environment: evaluated
     /// as it is written – primed or not – and kept there when it may be.
     fn force_let(&mut self, n: &Name, env: &mut Env) -> Result<Option<Value>> {
@@ -937,7 +947,7 @@ impl Evaluator {
                 // unprimed read. One declared under the `'` is forced there,
                 // and what it keeps is already the successor's.
                 if self.primed
-                    && let Some(entry) = self.lets.get(n).filter(|e| !e.primed).cloned()
+                    && let Some(entry) = self.declared_outside(n).cloned()
                 {
                     return self.go(&entry.value, env);
                 }
@@ -1798,7 +1808,7 @@ impl Evaluator {
             // A `LET` binding declared outside a `'`, read primed: its
             // definition in the successor, which the general path
             // evaluates; what the environment keeps is its unprimed value.
-            if self.lets.get(n).is_some_and(|e| !e.primed) {
+            if self.declared_outside(n).is_some() {
                 return Ok(None);
             }
         }

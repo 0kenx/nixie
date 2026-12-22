@@ -160,7 +160,7 @@ impl Shared {
         let renames: super::HashMap<Name, Name> = bound
             .into_iter()
             .zip(below + 1..)
-            .map(|(b, h)| (b.clone(), Name::from(format!("%{h}"))))
+            .map(|(b, h)| (b.clone(), Name::by_height(h)))
             .collect();
         let mut went: crate::eval::Map<*const Kera, KeraRef> = crate::eval::Map::default();
         let mut stack: Vec<(&KeraRef, bool)> = t.children().map(|c| (c, false)).collect();
@@ -291,6 +291,7 @@ impl Shared {
 
     /// The node equal to `t` that the table holds: `t` itself if it is the
     /// first.
+    #[cfg(test)]
     pub(crate) fn share(&mut self, t: KeraRef) -> KeraRef {
         self.share_below(t, BUILT_WITH, false)
     }

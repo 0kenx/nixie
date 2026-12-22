@@ -676,6 +676,41 @@ NotLast == y # 12
     assert!(matches!(v, Verdict::Invariant { .. }), "{v:?}");
 }
 
+/// Binders named by height share names, and a `LET` read under a `'` that it
+/// was declared outside of is its definition, not what the environment has: a
+/// `k` bound under the `'` was read as the `LET` of a guard before it
+/// (`Stale`), or of the operator that reads an argument with the `'` in it
+/// (`Forced`, `Exact`). The step was lost, and what it violates "proved".
+#[test]
+fn a_binder_under_a_prime_is_not_read_as_a_let_of_its_name() {
+    let src = r#"---- MODULE Primed ----
+EXTENDS Integers
+VARIABLES x, y
+Init == x = 0 /\ y = {}
+Stale == /\ LET low == x - 1 IN low < 5
+         /\ x' = x + 1
+         /\ y' = {k \in {1, 2, 3} : k > 0}
+         /\ ({k \in {1, 2, 3} : k + x > 2})' = {k \in {1, 2, 3} : k + x + 1 > 2}
+Read(v) == LET low == x - 1 IN low < 5 /\ v # {}
+Forced == /\ x' = x + 1 /\ y' = y
+          /\ Read(({k \in {1, 2, 3} : k + x > 2})')
+Count(v) == LET low == 9 IN v = {2, 3} /\ low = 9
+Exact == /\ x = 0 /\ x' = 1 /\ y' = {9}
+         /\ Count(({k \in {1, 2, 3} : k + x > 2})')
+SpecS == Init /\ [][Stale]_<<x, y>>
+SpecF == Init /\ [][Forced]_<<x, y>>
+SpecE == Init /\ [][Exact]_<<x, y>>
+Low == x < 5
+Zero == x = 0
+====
+"#;
+    for (spec, inv) in [("SpecS", "Low"), ("SpecF", "Low"), ("SpecE", "Zero")] {
+        let cfg = format!("SPECIFICATION {spec}\nINVARIANT {inv}\nCHECK_DEADLOCK FALSE\n");
+        let (v, _) = run(src, &cfg);
+        assert!(matches!(v, Verdict::Invariant { .. }), "{spec}: {v:?}");
+    }
+}
+
 /// A `LET RECURSIVE` operator reads what is bound around it: the names of the
 /// quantifier and of the `LET` its call is under, which the engine renames by
 /// height where nothing but evaluation reads them.
