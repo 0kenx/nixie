@@ -109,6 +109,8 @@ mod certified_uf_sat;
 mod chained_let_conjunctions;
 #[path = "combined_theories_integration.rs"]
 mod combined_theories_integration;
+#[path = "conflict_budget_ends_the_search.rs"]
+mod conflict_budget_ends_the_search;
 #[path = "congruence_gap_printed_points.rs"]
 mod congruence_gap_printed_points;
 #[path = "const_array_and_rmw_regressions.rs"]

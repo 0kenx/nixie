@@ -184,7 +184,13 @@ impl Solver {
         'search: loop {
             // Resource budget / interrupt check: honor a configured conflict
             // limit or an external interrupt by returning Unknown.
-            if self.should_stop_search() {
+            //
+            // A callback that has given up ends the search here too. Its
+            // `Sat` answers are a signal (see `TheoryCallback::search_must_stop`):
+            // searching on would only walk a conflict-free descent to an
+            // assignment the theory has already refuted or stopped vouching
+            // for, and the owning solver answers `Unknown` over it anyway.
+            if self.should_stop_search() || theory.search_must_stop() {
                 if assumptions.is_some() && self.trail.decision_level() > 0 {
                     theory.on_backtrack(0);
                     self.backtrack_with_phase_saving(0);
@@ -392,7 +398,11 @@ impl Solver {
                     let trail = self.trail.assignments();
                     // Guard against stale theory_processed after backtracks/restarts.
                     let safe_start = theory_processed.min(trail.len());
+                    // Where a callback that gave up was left off, if it did.
+                    let mut left_off: Option<usize> = None;
+                    let mut processed = safe_start;
                     for &lit in &trail[safe_start..] {
+                        processed += 1;
                         match theory.on_assignment(lit) {
                             TheoryCheckResult::Sat => {}
                             TheoryCheckResult::Conflict(conflict_lits) => {
@@ -403,8 +413,17 @@ impl Solver {
                                 theory_propagations.extend(props);
                             }
                         }
+                        // A callback that has given up answers `Sat` to the rest
+                        // of the trail by construction; feeding it more is
+                        // work spent on an assignment it already refuted.
+                        // (The conflict break above keeps the count it always
+                        // had: this is not where unlimited searches move.)
+                        if theory.search_must_stop() {
+                            left_off = Some(processed);
+                            break;
+                        }
                     }
-                    trail.len()
+                    left_off.unwrap_or(trail.len())
                 };
                 // Update processed count
                 theory_processed = new_len;
@@ -601,6 +620,14 @@ impl Solver {
             // guard is the belt to that braces – one comparison, and it makes the
             // invariant hold no matter how the branches above are later edited.
             if self.trail.has_pending_propagation() {
+                continue 'search;
+            }
+
+            // Nor is a decision taken under a callback that has given up
+            // since the loop top: the feed above may be the moment it did,
+            // and the search that decides past it is the descent of issue
+            // #264. Back to the top, where that exit lives.
+            if theory.search_must_stop() {
                 continue 'search;
             }
 

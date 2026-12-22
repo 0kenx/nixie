@@ -496,12 +496,14 @@ pub(crate) struct TheoryManager<'a> {
     bool_true_node: Option<u32>,
     bool_false_node: Option<u32>,
     /// Set to `true` when a genuine theory conflict was detected but suppressed
-    /// because the conflict limit (`max_conflicts`) had been reached.  On
-    /// exhaustion the manager returns `TheoryCheckResult::Sat` to make the SAT
-    /// solver stop searching; that `Sat` is a resource signal, not a model.
-    /// The owning `Solver` reads this flag after `solve_with_theory` and, when
-    /// set, answers `Unknown` instead of trusting the `Sat` – so a dropped
-    /// conflict never turns into a fabricated satisfiability result.
+    /// because the conflict limit (`max_conflicts`) had been reached, or when
+    /// the theory stopped checking (its deadline, its bit-vector budget).  From
+    /// then on the manager answers `TheoryCheckResult::Sat` to everything:
+    /// a resource signal, not a model.  [`Self::search_must_stop`] has the
+    /// search end at its next loop top, and the owning `Solver` reads this
+    /// flag after `solve_with_theory` and answers `Unknown` instead of
+    /// trusting the `Sat` – so a dropped conflict never turns into a
+    /// fabricated satisfiability result.
     resource_exhausted: bool,
     bv_atom_unmodelled: bool,
     bv_relevant: bool,
@@ -811,6 +813,18 @@ impl TheoryCallback for TheoryManager<'_> {
         self.round.record_lemmas
     }
 
+    /// The search ends at its next loop top once a conflict has been
+    /// dropped here, for want of a budget or of a justification, or once
+    /// the theory has stopped checking. Until it did, the `Sat` returned in
+    /// those cases only silenced the theory: under a budget of one conflict
+    /// a 20,000-assertion prefix of `QF_IDL/vlsat3_c87` searched on for
+    /// 10,643 conflict-free decisions, 27 s, each fed to a difference-logic
+    /// graph that had already refuted the assignment, and the whole goal
+    /// gave no answer in 900 s (issue #264).
+    fn search_must_stop(&self) -> bool {
+        self.resource_exhausted() || self.unjustified_conflict()
+    }
+
     /// Record a candidate theory lemma. Recordable atoms: `Eq` over
     /// non-Bool operands, **Bool-sorted applications** `f(x…)` (a
     /// `(S…)->Bool` function's atom is the equality `f(x…) = true/false`, so
@@ -882,6 +896,8 @@ impl TheoryCallback for TheoryManager<'_> {
         let var = lit.var();
         let is_positive = !lit.is_neg();
 
+        // Stopped checking: every answer from here is `Sat` by construction,
+        // a signal that ends the search (`search_must_stop`), not a verdict.
         if self.timed_out() || self.bv_embedded_budget_spent() {
             self.resource_exhausted = true;
             return TheoryCheckResult::Sat;
@@ -1073,6 +1089,8 @@ impl TheoryCallback for TheoryManager<'_> {
                     if self.round.max_conflicts > 0
                         && self.accounting.statistics.conflicts >= self.round.max_conflicts
                     {
+                        // Dropped at the budget: a signal that ends the search
+                        // (`search_must_stop`), not a verdict.
                         self.resource_exhausted = true;
                         return TheoryCheckResult::Sat;
                     }
@@ -1120,8 +1138,10 @@ impl TheoryCallback for TheoryManager<'_> {
             {
                 // Resource exhaustion: we are dropping a real conflict to stop
                 // the search.  Flag it so the solver answers Unknown, not Sat.
+                // The `Sat` is that stop's signal: `search_must_stop` has the
+                // search end at its next loop top, before any further decision.
                 self.resource_exhausted = true;
-                return TheoryCheckResult::Sat; // Return Sat to signal resource exhaustion
+                return TheoryCheckResult::Sat;
             }
         }
 

@@ -523,6 +523,13 @@ impl<T: TheoryCallback> TheoryCallback for UserCallback<'_, T> {
     fn is_real_theory(&self) -> bool {
         true
     }
+    /// The wrapped theory's, or this wrapper's own: once a client's
+    /// fixations contradicted a watched value the wrapper is invalid and
+    /// answers `Sat` to everything, for the caller to turn into `Unknown`
+    /// (`TheoryCallback::search_must_stop`).
+    fn search_must_stop(&self) -> bool {
+        self.invalid || self.inner.search_must_stop()
+    }
     fn suggest_decision(&mut self) -> Option<Lit> {
         // Propagator-proposed decisions (MonoSAT's `-decide-theories`
         // channel): the first registered propagator's hint wins; the

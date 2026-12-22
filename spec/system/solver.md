@@ -255,6 +255,14 @@ contract, certified mode's gate and optimization over SMT formulas.
 A limit of `0` means no limit. Every exhaustion is reported through
 `(get-info :reason-unknown)`.
 
+A conflict budget ends the search when it is reached. A theory conflict the
+budget does not allow is dropped and the search stops there
+(`TheoryCallback::search_must_stop`); it does not decide on, conflict-free,
+to an assignment the theory has already refuted. Until it did stop there,
+`QF_IDL/vlsat3_c87` under `:max-conflicts 1` gave no answer in 900 s, and a
+20,000-assertion prefix of it took 10,643 decisions and 27 s (issue #264);
+the whole goal now answers `unknown` once its root is propagated.
+
 ## 10. Certified mode
 
 `SolverConfig::certification_mode` selects `CertificationMode::Certified`,

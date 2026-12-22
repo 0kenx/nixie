@@ -46,6 +46,8 @@ mod gate_subsume;
 #[cfg(test)]
 mod gate_subsume_tests;
 #[cfg(test)]
+mod give_up_tests;
+#[cfg(test)]
 mod otfs_tests;
 #[cfg(test)]
 mod relevancy_tests;
@@ -749,6 +751,27 @@ pub trait TheoryCallback {
     /// *candidate*: nothing is trusted until the consumer re-verifies it.
     /// Default: not recorded.
     fn record_lemma(&mut self, _clause: &[Lit]) {}
+
+    /// Whether this callback has given up on the current search, so that
+    /// every answer it gives from here on is [`TheoryCheckResult::Sat`] by
+    /// construction: it dropped a conflict it could not afford or justify,
+    /// or it stopped checking altogether.
+    ///
+    /// Such a `Sat` is a signal, not a verdict. The search reads this at the
+    /// top of its loop, beside its own budgets, and ends with
+    /// [`SolverResult::Unknown`] there. Without it a dropped conflict only
+    /// silences the callback: the search goes on deciding, conflict-free,
+    /// feeding each decision to a theory that has already refuted the
+    /// assignment, until the assignment is complete – which on
+    /// `QF_IDL/vlsat3_c87` under a budget of one conflict was 10,643
+    /// decisions and 27 s on a 20,000-assertion prefix of the goal, and no
+    /// answer in 900 s on the whole of it (issue #264).
+    ///
+    /// The default (`false`) is right for a callback that never withholds
+    /// an answer.
+    fn search_must_stop(&self) -> bool {
+        false
+    }
 }
 
 /// Result of SAT solving
