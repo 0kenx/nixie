@@ -242,7 +242,7 @@ impl<'a> Lowerer<'a> {
         let mut stack: Vec<Frame<'a>> = Vec::new();
         self.push_instance_frames(
             &inst,
-            Rc::from([]),
+            Arc::from([]),
             Member::Inline,
             expr,
             &[],
@@ -269,7 +269,7 @@ impl<'a> Lowerer<'a> {
                     }
                     stack.extend(e.subexprs());
                 }
-                Rc::new(reads)
+                Arc::new(reads)
             });
         reads.contains(p)
     }
@@ -279,7 +279,7 @@ impl<'a> Lowerer<'a> {
     /// an application's argument is asked of it once per application it is
     /// an argument of.
     pub(crate) fn mentions_prime(&mut self, term: &KeraRef) -> bool {
-        let of = |t: &KeraRef| Rc::as_ptr(t);
+        let of = |t: &KeraRef| Arc::as_ptr(t);
         if let Some((_, b)) = self.primes.get(&of(term)) {
             return *b;
         }
@@ -293,14 +293,14 @@ impl<'a> Lowerer<'a> {
                 continue;
             }
             if matches!(t.as_ref(), Kera::Prime(_)) {
-                self.primes.insert(of(t), (Rc::clone(t), true));
+                self.primes.insert(of(t), (Arc::clone(t), true));
                 return true;
             }
             visited.push(t);
             stack.extend(t.children());
         }
         for t in visited {
-            self.primes.insert(of(t), (Rc::clone(t), false));
+            self.primes.insert(of(t), (Arc::clone(t), false));
         }
         false
     }
@@ -311,7 +311,7 @@ impl<'a> Lowerer<'a> {
     /// SANY reads each as of the constant level.
     ///
     /// Sorted, and shared with every other application under the same names.
-    pub(crate) fn bound_surface_names(&mut self) -> Rc<[String]> {
+    pub(crate) fn bound_surface_names(&mut self) -> Arc<[String]> {
         use std::hash::BuildHasher as _;
         let mut names: Vec<&String> = self
             .scopes
@@ -332,11 +332,11 @@ impl<'a> Lowerer<'a> {
             .bound_names
             .find(hash, |k| k.iter().eq(names.iter().copied()))
         {
-            return Rc::clone(known);
+            return Arc::clone(known);
         }
-        let list: Rc<[String]> = names.into_iter().cloned().collect();
+        let list: Arc<[String]> = names.into_iter().cloned().collect();
         self.bound_names
-            .insert_unique(hash, Rc::clone(&list), |k| state.hash_one(&**k));
+            .insert_unique(hash, Arc::clone(&list), |k| state.hash_one(&**k));
         list
     }
 
@@ -368,14 +368,14 @@ impl<'a> Lowerer<'a> {
         let mut visited: crate::eval::Set<*const crate::Kera> = crate::eval::Set::default();
         let mut stack: Vec<&crate::KeraRef> = vec![t];
         while let Some(x) = stack.pop() {
-            if !visited.insert(std::rc::Rc::as_ptr(x)) {
+            if !visited.insert(std::sync::Arc::as_ptr(x)) {
                 continue;
             }
             binders.extend(x.as_ref().binders().into_iter().cloned());
             stack.extend(x.as_ref().children());
         }
         if binders.is_empty() {
-            return std::rc::Rc::clone(t);
+            return std::sync::Arc::clone(t);
         }
         let mut renames: HashMap<Name, Name> = HashMap::default();
         for b in binders {

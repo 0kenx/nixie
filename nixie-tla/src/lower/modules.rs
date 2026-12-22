@@ -471,7 +471,7 @@ impl<'a> Lowerer<'a> {
     pub(crate) fn push_instance_frames(
         &mut self,
         inst: &Instantiation<'a>,
-        member_params: Rc<[(String, usize)]>,
+        member_params: Arc<[(String, usize)]>,
         member: Member,
         body: &'a Expr,
         args: &[&'a Expr],
@@ -652,7 +652,7 @@ impl<'a> Lowerer<'a> {
             subst_names,
             subst_ops,
             subst_sources,
-            Rc::from([]),
+            Arc::from([]),
             Member::Op {
                 name: member.to_string(),
                 instance: instance.map(str::to_string),
@@ -757,7 +757,7 @@ impl<'a> Lowerer<'a> {
         subst_names: Vec<String>,
         subst_ops: Vec<(String, OpSubst<'a>)>,
         subst_sources: Vec<SubstSource<'a>>,
-        member_params: Rc<[(String, usize)]>,
+        member_params: Arc<[(String, usize)]>,
         member: Member,
         args: &[&'a Expr],
         stack: &mut Vec<Frame<'a>>,
@@ -793,7 +793,7 @@ impl<'a> Lowerer<'a> {
                 args: args.to_vec(),
                 module: target,
                 bound: if args.is_empty() {
-                    Rc::from([])
+                    Arc::from([])
                 } else {
                     self.bound_surface_names()
                 },
@@ -848,7 +848,7 @@ impl<'a> Lowerer<'a> {
     /// than share a key with another substitution.
     pub(crate) fn rec_key(&self, name: &str) -> String {
         match self.ctx.last() {
-            Some(c) if !c.identity => format!("{name}@{:p}", Rc::as_ptr(c)),
+            Some(c) if !c.identity => format!("{name}@{:p}", Arc::as_ptr(c)),
             _ => name.to_string(),
         }
     }
@@ -863,7 +863,7 @@ impl<'a> Lowerer<'a> {
         }
         let chain = match self.ctx.last() {
             Some(c) if !c.identity => {
-                self.rec_contexts.push(Rc::clone(c));
+                self.rec_contexts.push(Arc::clone(c));
                 Some(self.ctx.clone())
             }
             _ => None,
@@ -904,7 +904,7 @@ impl<'a> Lowerer<'a> {
             .or_else(|| self.ctx.last().map(|c| c.module))
             .or(self.lower_module);
         if let Some(v) = self.ctx.last().and_then(|c| c.subst.get(name)) {
-            return Ok(SubstSource::Value(Rc::clone(v)));
+            return Ok(SubstSource::Value(Arc::clone(v)));
         }
         // An operator substituted by an enclosing instance composes too.
         if let Some(def) = self.ctx.last().and_then(|c| c.ops.get(name)) {
@@ -937,7 +937,7 @@ impl<'a> Lowerer<'a> {
         if own.is_none()
             && let Some(v) = self.constants.get(name)
         {
-            return Ok(SubstSource::Value(Rc::clone(v)));
+            return Ok(SubstSource::Value(Arc::clone(v)));
         }
         if let Some(def) = own.as_ref().or_else(|| self.defs.get(name)) {
             if def.params.is_empty() {

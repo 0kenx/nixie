@@ -64,7 +64,7 @@
 
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use nixie_tla::kera::{RecDef, SetOp};
 use nixie_tla::{Evaluator, Kera, KeraRef, Name, Value};
@@ -86,7 +86,7 @@ pub(crate) enum Key {
     /// The variable as a whole.
     Whole(Name),
     /// One location of a function-, record- or set-valued variable.
-    Cell(Name, Rc<Value>),
+    Cell(Name, Arc<Value>),
 }
 
 impl Key {
@@ -242,13 +242,13 @@ pub(crate) struct Actions {
     /// The set-valued variables a binder was instantiated over by frame,
     /// with the frame's values: the search checks every state's value of
     /// the variable against them.
-    framed: Vec<(Name, HashSet<Rc<Value>>)>,
+    framed: Vec<(Name, HashSet<Arc<Value>>)>,
     /// Whether each action writes a variable the checked predicates read:
     /// such an action is never in a proper ample set. All `false` until
     /// [`Self::under`] names the predicates.
     visible: Vec<bool>,
     /// The recursive operators, for reading a predicate's footprint.
-    recursive: Rc<HashMap<String, RecDef>>,
+    recursive: Arc<HashMap<String, RecDef>>,
 }
 
 impl Actions {
@@ -259,10 +259,10 @@ impl Actions {
     pub(crate) fn build(
         next: &KeraRef,
         init: &KeraRef,
-        vars: &Rc<HashSet<Name>>,
-        recursive: &Rc<HashMap<String, RecDef>>,
+        vars: &Arc<HashSet<Name>>,
+        recursive: &Arc<HashMap<String, RecDef>>,
     ) -> Option<Self> {
-        let _scope = nixie_tla::RecursiveScope::enter(Rc::clone(recursive));
+        let _scope = nixie_tla::RecursiveScope::enter(Arc::clone(recursive));
         let alts = alternatives(next)?;
         let mut ev = Evaluator::new();
         // The frames of the set-valued variables a binder ranges over: a
@@ -275,7 +275,7 @@ impl Actions {
                 _ => None,
             })
             .collect();
-        let mut framed: Vec<(Name, HashSet<Rc<Value>>)> = Vec::new();
+        let mut framed: Vec<(Name, HashSet<Arc<Value>>)> = Vec::new();
         if !set_vars.is_empty() {
             let frames = crate::frames::analyze(&crate::frames::Input {
                 init,
@@ -286,7 +286,7 @@ impl Actions {
                 max_candidates: MAX_INSTANCES,
             });
             for (name, universe) in &frames.universe {
-                let mut values: HashSet<Rc<Value>> = HashSet::default();
+                let mut values: HashSet<Arc<Value>> = HashSet::default();
                 for e in universe {
                     // A member the frame names by a state read is no value
                     // to instantiate over: the variable is left unframed.
@@ -294,7 +294,7 @@ impl Actions {
                         values.clear();
                         break;
                     };
-                    values.insert(Rc::new(v));
+                    values.insert(Arc::new(v));
                 }
                 if !values.is_empty() {
                     framed.push((Name::from(name), values));
@@ -305,7 +305,7 @@ impl Actions {
         let mut actions: Vec<Action> = Vec::new();
         for (leaf, alt) in alts.iter().enumerate() {
             let body = match alt.conjuncts.len() {
-                1 => Rc::clone(&alt.conjuncts[0]),
+                1 => Arc::clone(&alt.conjuncts[0]),
                 _ => Kera::And(alt.conjuncts.clone()).rc(),
             };
             // A leaf that assigns nothing is a guard the enumeration refuses
@@ -323,7 +323,7 @@ impl Actions {
             for (name, set) in &alt.binders {
                 let guard = match set.as_ref() {
                     Kera::Var(n) if framed.iter().any(|(v, _)| *v == *n) => {
-                        Some(Kera::In(Kera::Var(name.clone()).rc(), Rc::clone(set)).rc())
+                        Some(Kera::In(Kera::Var(name.clone()).rc(), Arc::clone(set)).rc())
                     }
                     _ => None,
                 };
@@ -364,7 +364,7 @@ impl Actions {
             for (name, set) in alt.binders[crossed..].iter().rev() {
                 term = Kera::Exists {
                     var: name.clone(),
-                    set: Rc::clone(set),
+                    set: Arc::clone(set),
                     body: term,
                 }
                 .rc();
@@ -382,7 +382,7 @@ impl Actions {
                 let footprint = Analyzer::run(&term, &p, vars, recursive, &mut ev);
                 let variables = footprint.variables();
                 actions.push(Action {
-                    term: Rc::clone(&term),
+                    term: Arc::clone(&term),
                     binding: p,
                     leaf,
                     group: 0,
@@ -425,7 +425,7 @@ impl Actions {
             leaves,
             framed,
             visible,
-            recursive: Rc::clone(recursive),
+            recursive: Arc::clone(recursive),
         })
     }
 
@@ -433,7 +433,7 @@ impl Actions {
     /// `[]P` conjuncts of its properties. An action that writes a variable
     /// they read is visible, and a visible action is never in a proper
     /// ample set; whether any pair can still be reduced is decided again.
-    pub(crate) fn under(&mut self, predicates: &[KeraRef], vars: &Rc<HashSet<Name>>) {
+    pub(crate) fn under(&mut self, predicates: &[KeraRef], vars: &Arc<HashSet<Name>>) {
         let mut read: HashSet<Name> = HashSet::default();
         for p in predicates {
             // A predicate the analysis cannot read in full reads everything.
@@ -463,7 +463,7 @@ impl Actions {
 
     /// The set-valued variables the split rests on the frames of, with the
     /// frames' values.
-    pub(crate) fn framed(&self) -> &[(Name, HashSet<Rc<Value>>)] {
+    pub(crate) fn framed(&self) -> &[(Name, HashSet<Arc<Value>>)] {
         &self.framed
     }
 
@@ -542,7 +542,7 @@ impl Actions {
 /// addition is what the other does ([`Footprint::interferes_with`]).
 pub(crate) fn reads_of(
     term: &KeraRef,
-    vars: &Rc<HashSet<Name>>,
+    vars: &Arc<HashSet<Name>>,
     recursive: &HashMap<String, RecDef>,
 ) -> Option<HashSet<Name>> {
     let fp = Analyzer::run(term, &[], vars, recursive, &mut Evaluator::new());
@@ -567,9 +567,9 @@ pub(crate) fn reads_of(
 fn members_of(
     set: &KeraRef,
     env: &mut nixie_tla::Env,
-    vars: &Rc<HashSet<Name>>,
+    vars: &Arc<HashSet<Name>>,
     ev: &mut Evaluator,
-    framed: &[(Name, HashSet<Rc<Value>>)],
+    framed: &[(Name, HashSet<Arc<Value>>)],
 ) -> Option<Vec<Value>> {
     if let Ok(Value::Set(members)) = ev.eval_in(set, env, None, vars) {
         return Some(members.iter().cloned().collect());
@@ -621,8 +621,8 @@ fn alternatives(term: &KeraRef) -> Option<Vec<Alt>> {
         // An `IF` on what is not yet assigned is read as the disjunction it
         // means at action level, as the enumeration reads it.
         Kera::Ite(c, a, b) => {
-            let left = Kera::And(vec![Rc::clone(c), Rc::clone(a)]).rc();
-            let right = Kera::And(vec![Kera::Not(Rc::clone(c)).rc(), Rc::clone(b)]).rc();
+            let left = Kera::And(vec![Arc::clone(c), Arc::clone(a)]).rc();
+            let right = Kera::And(vec![Kera::Not(Arc::clone(c)).rc(), Arc::clone(b)]).rc();
             let mut out = alternatives(&left)?;
             out.extend(alternatives(&right)?);
             Some(out)
@@ -662,13 +662,13 @@ fn alternatives(term: &KeraRef) -> Option<Vec<Alt>> {
         Kera::Exists { var, set, body } => {
             let mut alts = alternatives(body)?;
             for a in &mut alts {
-                a.binders.insert(0, (var.clone(), Rc::clone(set)));
+                a.binders.insert(0, (var.clone(), Arc::clone(set)));
             }
             Some(alts)
         }
         _ => Some(vec![Alt {
             binders: Vec::new(),
-            conjuncts: vec![Rc::clone(term)],
+            conjuncts: vec![Arc::clone(term)],
         }]),
     }
 }
@@ -678,7 +678,7 @@ fn mentions_name(t: &KeraRef, name: &Name) -> bool {
     let mut seen: HashSet<*const Kera> = HashSet::default();
     let mut stack = vec![t];
     while let Some(x) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(x)) {
+        if !seen.insert(Arc::as_ptr(x)) {
             continue;
         }
         if let Kera::Var(n) = x.as_ref()
@@ -693,7 +693,7 @@ fn mentions_name(t: &KeraRef, name: &Name) -> bool {
 
 /// Walks one instance's term and collects its footprint.
 struct Analyzer<'a> {
-    vars: &'a Rc<HashSet<Name>>,
+    vars: &'a Arc<HashSet<Name>>,
     recursive: &'a HashMap<String, RecDef>,
     binding: &'a [(Name, Value)],
     fp: Footprint,
@@ -729,7 +729,7 @@ impl<'a> Analyzer<'a> {
     fn run(
         term: &KeraRef,
         binding: &'a [(Name, Value)],
-        vars: &'a Rc<HashSet<Name>>,
+        vars: &'a Arc<HashSet<Name>>,
         recursive: &'a HashMap<String, RecDef>,
         ev: &mut Evaluator,
     ) -> Footprint {
@@ -802,7 +802,7 @@ impl<'a> Analyzer<'a> {
     }
 
     /// The value of a term that reads no state variable, under the binding.
-    fn ground(&self, t: &KeraRef, ev: &mut Evaluator) -> Option<Rc<Value>> {
+    fn ground(&self, t: &KeraRef, ev: &mut Evaluator) -> Option<Arc<Value>> {
         if mentions_var(t, self.vars.as_ref()) {
             return None;
         }
@@ -812,7 +812,7 @@ impl<'a> Analyzer<'a> {
             .map(|(n, v)| (n.clone(), v.clone()))
             .collect();
         let v = ev.eval_in(t, &mut env, None, self.vars).ok()?;
-        Some(Rc::new(v))
+        Some(Arc::new(v))
     }
 
     /// The key of an index term: its value when it reads no state, else the
@@ -843,7 +843,7 @@ impl<'a> Analyzer<'a> {
             Some(m) if m.is_empty() => {}
             Some(m) => {
                 for v in m {
-                    let key = Key::Cell(var.clone(), Rc::new(v));
+                    let key = Key::Cell(var.clone(), Arc::new(v));
                     if add {
                         self.fp.add(key);
                     } else {
@@ -1048,10 +1048,13 @@ impl<'a> Analyzer<'a> {
                 set,
                 expr: body,
             }
-            | Kera::FunDef { var, set, body }
-            | Kera::RecFun { var, set, body, .. } => {
+            | Kera::FunDef { var, set, body } => {
                 self.walk(set, ev, false, false);
                 self.bind(var, |s| s.walk(body, ev, false, false));
+            }
+            Kera::RecFun(f) => {
+                self.walk(&f.set, ev, false, false);
+                self.bind(&f.var, |s| s.walk(&f.body, ev, false, false));
             }
             Kera::Filter { var, set, pred } => {
                 self.walk(set, ev, false, false);
@@ -1067,14 +1070,15 @@ impl<'a> Analyzer<'a> {
                 let (d, a) = (self.direct, self.assigning);
                 self.bind(var, |s| s.walk(body, ev, d, a));
             }
-            Kera::Fold {
-                acc,
-                elem,
-                base,
-                collection,
-                body,
-                ..
-            } => {
+            Kera::Fold(it) => {
+                let nixie_tla::kera::Fold {
+                    acc,
+                    elem,
+                    base,
+                    collection,
+                    body,
+                    ..
+                } = &**it;
                 self.walk(base, ev, false, false);
                 self.walk(collection, ev, false, false);
                 self.bound.push(acc.clone());
@@ -1190,7 +1194,7 @@ fn mentions_var(t: &KeraRef, vars: &HashSet<Name>) -> bool {
     let mut seen: HashSet<*const Kera> = HashSet::default();
     let mut stack = vec![t];
     while let Some(x) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(x)) {
+        if !seen.insert(Arc::as_ptr(x)) {
             continue;
         }
         if let Kera::Var(n) = x.as_ref()
@@ -1209,7 +1213,7 @@ fn vars_in(t: &KeraRef, shadowed: &[Name], vars: &HashSet<Name>) -> Vec<Name> {
     let mut out: Vec<Name> = Vec::new();
     let mut stack = vec![t];
     while let Some(x) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(x)) {
+        if !seen.insert(Arc::as_ptr(x)) {
             continue;
         }
         if let Kera::Var(n) = x.as_ref()
@@ -1229,7 +1233,7 @@ mod tests {
     use super::{Actions, Key};
 
     use nixie_tla::KeraRef;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     /// The actions of a `Next` over the state variables `vars`, as
     /// `Spec::prepare` lowers it: recursive operators called, `ENABLED` and
@@ -1250,9 +1254,9 @@ mod tests {
             .with_let_bindings();
         low.add_module(&parsed.module);
         let term: KeraRef = low.lower_named(&parsed.module, "Next").expect("lowers");
-        let vars: Rc<nixie_tla::Set<nixie_tla::Name>> =
-            Rc::new(vars.iter().map(|v| nixie_tla::Name::from(*v)).collect());
-        let recursive = Rc::new(
+        let vars: Arc<nixie_tla::Set<nixie_tla::Name>> =
+            Arc::new(vars.iter().map(|v| nixie_tla::Name::from(*v)).collect());
+        let recursive = Arc::new(
             low.recursive_definitions()
                 .expect("defs")
                 .into_iter()
@@ -1666,9 +1670,9 @@ IsLast(p) == \A q \in {n1, n2} : q = p \/ pc[q] = "done""#,
             .with_let_bindings();
         low.add_module(&parsed.module);
         let term: KeraRef = low.lower_named(&parsed.module, name).expect("lowers");
-        let vars: Rc<nixie_tla::Set<nixie_tla::Name>> =
-            Rc::new(vars.iter().map(|v| nixie_tla::Name::from(*v)).collect());
-        let recursive = Rc::new(
+        let vars: Arc<nixie_tla::Set<nixie_tla::Name>> =
+            Arc::new(vars.iter().map(|v| nixie_tla::Name::from(*v)).collect());
+        let recursive = Arc::new(
             low.recursive_definitions()
                 .expect("defs")
                 .into_iter()

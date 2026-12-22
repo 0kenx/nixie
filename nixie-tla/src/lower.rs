@@ -39,7 +39,7 @@ use nixie_tla_syntax::Span;
 use nixie_tla_syntax::ast::{
     Bound, CaseArm, ExceptSel, Expr, ExprKind, Module, Pattern, QuantKind, Unit, UnitKind,
 };
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// The lowerer's tables, by a name's text: on the evaluator's fixed, fast
 /// hasher ([`crate::eval::BuildHasher`]) rather than the standard library's
@@ -55,6 +55,7 @@ mod frames;
 mod modules;
 mod operators;
 mod scope;
+mod shared;
 mod temporal;
 
 pub use actions::{ActionMark, ActionMarks, Inlined as ActionInlined};
@@ -186,7 +187,7 @@ pub(crate) struct OpSubst<'a> {
     /// The lexical environment at the instance.
     env: Env<'a>,
     /// The instance contexts in force there, outermost first.
-    ctx: Vec<Rc<InstanceCtx<'a>>>,
+    ctx: Vec<Arc<InstanceCtx<'a>>>,
 }
 
 /// The instance being looked through while lowering.
@@ -231,7 +232,7 @@ pub(crate) struct PendingRec<'a> {
     /// The definition.
     def: Def<'a>,
     /// The instance contexts in force at the call, outermost first.
-    chain: Option<Vec<Rc<InstanceCtx<'a>>>>,
+    chain: Option<Vec<Arc<InstanceCtx<'a>>>>,
 }
 
 /// What an installed lexical environment put aside until its body is lowered.
@@ -257,7 +258,7 @@ pub(crate) struct Def<'a> {
     /// Parameter names with their arities. A non-zero arity marks a
     /// *higher-order* parameter: `Op(F(_), x)` takes an operator, not a value,
     /// and the argument has to be bound as an operator to be applied.
-    params: Rc<[(String, usize)]>,
+    params: Arc<[(String, usize)]>,
     body: &'a Expr,
     /// Whether the lowered form may be cached and shared.
     ///
@@ -456,8 +457,8 @@ fn skolemize_walk(
                 // binder-uniqueness invariant exists to refuse. One result
                 // per (node, polarity), shared by pointer, is both the fix
                 // and the cheaper walk.
-                if let Some(hit) = seen.get(&(Rc::as_ptr(t), pol)) {
-                    values.push(Rc::clone(hit));
+                if let Some(hit) = seen.get(&(Arc::as_ptr(t), pol)) {
+                    values.push(Arc::clone(hit));
                     continue;
                 }
                 // The rewrite: a positive `\\E x \\in S : P`, or a negative
@@ -465,10 +466,10 @@ fn skolemize_walk(
                 // a domain a witness serves ([`witness_for`]).
                 let existential = match (pol, t.as_ref()) {
                     (Polarity::Pos, Kera::Exists { var, set, body }) => {
-                        Some((var, set, Rc::clone(body), false))
+                        Some((var, set, Arc::clone(body), false))
                     }
                     (Polarity::Neg, Kera::Forall { var, set, body }) => {
-                        Some((var, set, Kera::Not(Rc::clone(body)).rc(), true))
+                        Some((var, set, Kera::Not(Arc::clone(body)).rc(), true))
                     }
                     _ => None,
                 };
@@ -482,7 +483,7 @@ fn skolemize_walk(
                     let (member, witnessed) = match witness {
                         // `c \\in S /\\ P(c)`.
                         Witness::Member => (
-                            Some(Kera::In(Kera::Var(fresh.clone()).rc(), Rc::clone(set)).rc()),
+                            Some(Kera::In(Kera::Var(fresh.clone()).rc(), Arc::clone(set)).rc()),
                             rename_var(&body, var, &fresh),
                         ),
                         // `P(S \\cap f)`: a subset by construction, so
@@ -490,7 +491,7 @@ fn skolemize_walk(
                         Witness::Subset(base) => {
                             let subset = Kera::SetBin(
                                 SetOp::Intersect,
-                                Rc::clone(base),
+                                Arc::clone(base),
                                 Kera::Var(fresh.clone()).rc(),
                             )
                             .rc();
@@ -510,7 +511,7 @@ fn skolemize_walk(
                     } else {
                         inner
                     };
-                    seen.insert((Rc::as_ptr(t), pol), Rc::clone(&out));
+                    seen.insert((Arc::as_ptr(t), pol), Arc::clone(&out));
                     values.push(out);
                     continue;
                 }
@@ -519,7 +520,7 @@ fn skolemize_walk(
                 // the subtree is returned as it is.
                 let n = t.as_ref().children().len();
                 if n == 0 || pol == Polarity::Both {
-                    values.push(Rc::clone(t));
+                    values.push(Arc::clone(t));
                     continue;
                 }
                 stack.push(Frame::Rebuild(t, pol, n, values.len()));
@@ -544,7 +545,7 @@ fn skolemize_walk(
                     "each child must push exactly one value"
                 );
                 let kids: Vec<KeraRef> = values.split_off(values.len() - n);
-                // Preserve sharing: if every child is the *same* `Rc` it was,
+                // Preserve sharing: if every child is the *same* `Arc` it was,
                 // the node is unchanged and the original is returned – not a
                 // structural copy. This is not an optimization: lowering
                 // shares one inlined definition across its uses, the
@@ -554,18 +555,18 @@ fn skolemize_walk(
                 let old_kids = t.as_ref().children();
                 let unchanged = old_kids
                     .zip(kids.iter())
-                    .all(|(o, k)| std::rc::Rc::ptr_eq(o, k));
+                    .all(|(o, k)| std::sync::Arc::ptr_eq(o, k));
                 let rebuilt = if unchanged {
-                    Rc::clone(t)
+                    Arc::clone(t)
                 } else {
                     refresh_own_binders(rebuild(t, true, &kids), counter)
                 };
-                seen.insert((Rc::as_ptr(t), pol), Rc::clone(&rebuilt));
+                seen.insert((Arc::as_ptr(t), pol), Arc::clone(&rebuilt));
                 values.push(rebuilt);
             }
         }
     }
-    values.pop().unwrap_or_else(|| Rc::clone(root))
+    values.pop().unwrap_or_else(|| Arc::clone(root))
 }
 
 /// [`skolemize_infinite_existentials_at`] at positive polarity – the form
@@ -587,11 +588,11 @@ fn skolemize_infinite_existentials_cached(
     nixie_base::stack_guard!(KeraRef::clone(t));
     // Cheap outer reuse: a body already rewritten at this polarity is the
     // same term. (The full driver above does its own memoism by identity.)
-    if let Some(hit) = seen.get(&(Rc::as_ptr(t), Polarity::Pos)) {
-        return Rc::clone(hit);
+    if let Some(hit) = seen.get(&(Arc::as_ptr(t), Polarity::Pos)) {
+        return Arc::clone(hit);
     }
     let out = skolemize_walk(t, Polarity::Pos, counter, syms);
-    seen.insert((Rc::as_ptr(t), Polarity::Pos), Rc::clone(&out));
+    seen.insert((Arc::as_ptr(t), Polarity::Pos), Arc::clone(&out));
     out
 }
 
@@ -615,7 +616,7 @@ fn alpha_refresh_binders(t: &KeraRef, counter: &std::cell::RefCell<usize>) -> Ke
     let mut visited: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack: Vec<&KeraRef> = vec![t];
     while let Some(x) = stack.pop() {
-        if !visited.insert(Rc::as_ptr(x)) {
+        if !visited.insert(Arc::as_ptr(x)) {
             continue;
         }
         for b in x.as_ref().binders() {
@@ -669,13 +670,13 @@ fn refresh_own_binders(t: KeraRef, counter: &std::cell::RefCell<usize>) -> KeraR
 /// capture-free by construction: no occurrence of a mapped name can be
 /// under a *different* binder of the same spelling. The walk is explicit
 /// (user-controlled depth), memoised by pointer (a shared DAG stays
-/// shared), and returns the *original* `Rc` for any subtree with nothing to
+/// shared), and returns the *original* `Arc` for any subtree with nothing to
 /// rename – so unchanged parts keep their identity with the source tree,
 /// which is what the binder-uniqueness invariant and the encoder's term
 /// interning both rely on.
 fn alpha_rename(t: &KeraRef, renames: &HashMap<Name, Name>) -> KeraRef {
     if renames.is_empty() {
-        return Rc::clone(t);
+        return Arc::clone(t);
     }
     pub(crate) enum Frame<'a> {
         Visit(&'a KeraRef),
@@ -687,21 +688,21 @@ fn alpha_rename(t: &KeraRef, renames: &HashMap<Name, Name>) -> KeraRef {
     while let Some(frame) = stack.pop() {
         match frame {
             Frame::Visit(x) => {
-                if let Some(hit) = memo.get(&Rc::as_ptr(x)) {
-                    values.push(Rc::clone(hit));
+                if let Some(hit) = memo.get(&Arc::as_ptr(x)) {
+                    values.push(Arc::clone(hit));
                     continue;
                 }
                 if let Kera::Var(n) = x.as_ref()
                     && let Some(to) = renames.get(n)
                 {
                     let out = Kera::Var(to.clone()).rc();
-                    memo.insert(Rc::as_ptr(x), Rc::clone(&out));
+                    memo.insert(Arc::as_ptr(x), Arc::clone(&out));
                     values.push(out);
                     continue;
                 }
                 let n = x.as_ref().children().len();
                 if n == 0 {
-                    values.push(Rc::clone(x));
+                    values.push(Arc::clone(x));
                     continue;
                 }
                 stack.push(Frame::Rebuild(x, n));
@@ -714,18 +715,18 @@ fn alpha_rename(t: &KeraRef, renames: &HashMap<Name, Name>) -> KeraRef {
                 let old_kids = x.as_ref().children();
                 let binders_renamed = x.as_ref().binders().iter().any(|b| renames.contains_key(b));
                 let out = if !binders_renamed
-                    && old_kids.zip(kids.iter()).all(|(o, k)| Rc::ptr_eq(o, k))
+                    && old_kids.zip(kids.iter()).all(|(o, k)| Arc::ptr_eq(o, k))
                 {
-                    Rc::clone(x)
+                    Arc::clone(x)
                 } else {
                     rebuild_renamed(x, &kids, renames)
                 };
-                memo.insert(Rc::as_ptr(x), Rc::clone(&out));
+                memo.insert(Arc::as_ptr(x), Arc::clone(&out));
                 values.push(out);
             }
         }
     }
-    values.pop().unwrap_or_else(|| Rc::clone(t))
+    values.pop().unwrap_or_else(|| Arc::clone(t))
 }
 
 /// Rename every occurrence of `from` in `t` to `to`.
@@ -739,7 +740,7 @@ fn rename_var(t: &KeraRef, from: &Name, to: &Name) -> KeraRef {
         Visit(&'a KeraRef),
         Rebuild(&'a KeraRef, usize),
     }
-    // Memoised by pointer, and returning the *original* `Rc` wherever
+    // Memoised by pointer, and returning the *original* `Arc` wherever
     // nothing below changed: a lowered term is a shared DAG, and a rewrite
     // that copied per occurrence would put one binder name in several
     // nodes – the exact shape the binder-uniqueness invariant refuses.
@@ -750,8 +751,8 @@ fn rename_var(t: &KeraRef, from: &Name, to: &Name) -> KeraRef {
     while let Some(frame) = stack.pop() {
         match frame {
             Frame::Visit(x) => {
-                if let Some(hit) = memo.get(&Rc::as_ptr(x)) {
-                    values.push(Rc::clone(hit));
+                if let Some(hit) = memo.get(&Arc::as_ptr(x)) {
+                    values.push(Arc::clone(hit));
                     continue;
                 }
                 if matches!(x.as_ref(), Kera::Var(n) if n == from) {
@@ -760,7 +761,7 @@ fn rename_var(t: &KeraRef, from: &Name, to: &Name) -> KeraRef {
                 }
                 let n = x.as_ref().children().len();
                 if n == 0 {
-                    values.push(Rc::clone(x));
+                    values.push(Arc::clone(x));
                     continue;
                 }
                 stack.push(Frame::Rebuild(x, n));
@@ -771,17 +772,17 @@ fn rename_var(t: &KeraRef, from: &Name, to: &Name) -> KeraRef {
             Frame::Rebuild(x, n) => {
                 let kids: Vec<KeraRef> = values.split_off(values.len() - n);
                 let old_kids = x.as_ref().children();
-                let rebuilt = if old_kids.zip(kids.iter()).all(|(o, k)| Rc::ptr_eq(o, k)) {
-                    Rc::clone(x)
+                let rebuilt = if old_kids.zip(kids.iter()).all(|(o, k)| Arc::ptr_eq(o, k)) {
+                    Arc::clone(x)
                 } else {
                     rebuild(x, true, &kids)
                 };
-                memo.insert(Rc::as_ptr(x), Rc::clone(&rebuilt));
+                memo.insert(Arc::as_ptr(x), Arc::clone(&rebuilt));
                 values.push(rebuilt);
             }
         }
     }
-    values.pop().unwrap_or_else(|| Rc::clone(t))
+    values.pop().unwrap_or_else(|| Arc::clone(t))
 }
 
 /// [`rebuild`] with the node's binder fields mapped through `renames`.
@@ -791,7 +792,7 @@ fn rename_var(t: &KeraRef, from: &Name, to: &Name) -> KeraRef {
 /// the caller ([`alpha_rename`]) – renaming one without the other is how a
 /// bound occurrence becomes a free variable wearing the wrong name.
 fn rebuild_renamed(t: &KeraRef, kids: &[KeraRef], renames: &HashMap<Name, Name>) -> KeraRef {
-    let k = |i: usize| Rc::clone(&kids[i]);
+    let k = |i: usize| Arc::clone(&kids[i]);
     let mv = |n: &Name| renames.get(n).cloned().unwrap_or_else(|| n.clone());
     match t.as_ref() {
         Kera::Forall { var, .. } => Kera::Forall {
@@ -817,13 +818,16 @@ fn rebuild_renamed(t: &KeraRef, kids: &[KeraRef], renames: &HashMap<Name, Name>)
             body: k(0),
         }
         .rc(),
-        Kera::RecFun { name, var, .. } => Kera::RecFun {
-            name: mv(name),
-            var: mv(var),
-            set: k(0),
-            body: k(1),
+        Kera::RecFun(it) => {
+            let crate::kera::RecFun { name, var, .. } = &**it;
+            Kera::RecFun(Box::new(crate::kera::RecFun {
+                name: mv(name),
+                var: mv(var),
+                set: k(0),
+                body: k(1),
+            }))
+            .rc()
         }
-        .rc(),
         Kera::FunDef { var, .. } => Kera::FunDef {
             var: mv(var),
             set: k(0),
@@ -842,18 +846,19 @@ fn rebuild_renamed(t: &KeraRef, kids: &[KeraRef], renames: &HashMap<Name, Name>)
             expr: k(1),
         }
         .rc(),
-        Kera::Fold {
-            over, acc, elem, ..
-        } => {
+        Kera::Fold(it) => {
+            let crate::kera::Fold {
+                over, acc, elem, ..
+            } = &**it;
             let (base, collection, body) = (k(0), k(1), k(2));
-            Kera::Fold {
+            Kera::Fold(Box::new(crate::kera::Fold {
                 over: *over,
                 acc: mv(acc),
                 elem: mv(elem),
                 base,
                 collection,
                 body,
-            }
+            }))
             .rc()
         }
         _ => rebuild(t, true, kids),
@@ -881,17 +886,17 @@ pub fn subst_term(t: &KeraRef, from: &Name, to: &KeraRef) -> KeraRef {
     while let Some(frame) = stack.pop() {
         match frame {
             Frame::Visit(x) => {
-                if let Some(hit) = memo.get(&Rc::as_ptr(x)) {
-                    values.push(Rc::clone(hit));
+                if let Some(hit) = memo.get(&Arc::as_ptr(x)) {
+                    values.push(Arc::clone(hit));
                     continue;
                 }
                 if matches!(x.as_ref(), Kera::Var(n) if n == from) {
-                    values.push(Rc::clone(to));
+                    values.push(Arc::clone(to));
                     continue;
                 }
                 let n = x.as_ref().children().len();
                 if n == 0 {
-                    values.push(Rc::clone(x));
+                    values.push(Arc::clone(x));
                     continue;
                 }
                 stack.push(Frame::Rebuild(x, n));
@@ -902,17 +907,17 @@ pub fn subst_term(t: &KeraRef, from: &Name, to: &KeraRef) -> KeraRef {
             Frame::Rebuild(x, n) => {
                 let kids: Vec<KeraRef> = values.split_off(values.len() - n);
                 let old_kids = x.as_ref().children();
-                let out = if old_kids.zip(kids.iter()).all(|(o, k)| Rc::ptr_eq(o, k)) {
-                    Rc::clone(x)
+                let out = if old_kids.zip(kids.iter()).all(|(o, k)| Arc::ptr_eq(o, k)) {
+                    Arc::clone(x)
                 } else {
                     rebuild(x, true, &kids)
                 };
-                memo.insert(Rc::as_ptr(x), Rc::clone(&out));
+                memo.insert(Arc::as_ptr(x), Arc::clone(&out));
                 values.push(out);
             }
         }
     }
-    values.pop().unwrap_or_else(|| Rc::clone(t))
+    values.pop().unwrap_or_else(|| Arc::clone(t))
 }
 
 /// Remove every prime: `x'` reads `x`. The reading of an initial predicate
@@ -933,8 +938,8 @@ pub fn strip_primes(t: &KeraRef) -> KeraRef {
     while let Some(frame) = stack.pop() {
         match frame {
             Frame::Visit(x) => {
-                if let Some(hit) = memo.get(&Rc::as_ptr(x)) {
-                    values.push(Rc::clone(hit));
+                if let Some(hit) = memo.get(&Arc::as_ptr(x)) {
+                    values.push(Arc::clone(hit));
                     continue;
                 }
                 if let Kera::Prime(inner) = x.as_ref() {
@@ -943,7 +948,7 @@ pub fn strip_primes(t: &KeraRef) -> KeraRef {
                 }
                 let n = x.as_ref().children().len();
                 if n == 0 {
-                    values.push(Rc::clone(x));
+                    values.push(Arc::clone(x));
                     continue;
                 }
                 stack.push(Frame::Rebuild(x, n));
@@ -954,17 +959,17 @@ pub fn strip_primes(t: &KeraRef) -> KeraRef {
             Frame::Rebuild(x, n) => {
                 let kids: Vec<KeraRef> = values.split_off(values.len() - n);
                 let old_kids = x.as_ref().children();
-                let out = if old_kids.zip(kids.iter()).all(|(o, k)| Rc::ptr_eq(o, k)) {
-                    Rc::clone(x)
+                let out = if old_kids.zip(kids.iter()).all(|(o, k)| Arc::ptr_eq(o, k)) {
+                    Arc::clone(x)
                 } else {
                     rebuild(x, true, &kids)
                 };
-                memo.insert(Rc::as_ptr(x), Rc::clone(&out));
+                memo.insert(Arc::as_ptr(x), Arc::clone(&out));
                 values.push(out);
             }
         }
     }
-    values.pop().unwrap_or_else(|| Rc::clone(t))
+    values.pop().unwrap_or_else(|| Arc::clone(t))
 }
 
 /// Pin the **current** state of an action to given terms (issue #47).
@@ -989,25 +994,25 @@ where
     while let Some(frame) = stack.pop() {
         match frame {
             Frame::Visit(x) => {
-                if let Some(hit) = memo.get(&Rc::as_ptr(x)) {
-                    out.push(Rc::clone(hit));
+                if let Some(hit) = memo.get(&Arc::as_ptr(x)) {
+                    out.push(Arc::clone(hit));
                     continue;
                 }
                 // The next state is not being pinned: a primed subterm is
                 // returned as it stands, primes and all.
                 if matches!(x.as_ref(), Kera::Prime(_)) {
-                    out.push(Rc::clone(x));
+                    out.push(Arc::clone(x));
                     continue;
                 }
                 if let Kera::Var(n) = x.as_ref()
                     && let Some(to) = values.get(n)
                 {
-                    out.push(Rc::clone(to));
+                    out.push(Arc::clone(to));
                     continue;
                 }
                 let n = x.as_ref().children().len();
                 if n == 0 {
-                    out.push(Rc::clone(x));
+                    out.push(Arc::clone(x));
                     continue;
                 }
                 stack.push(Frame::Rebuild(x, n));
@@ -1018,17 +1023,17 @@ where
             Frame::Rebuild(x, n) => {
                 let kids: Vec<KeraRef> = out.split_off(out.len() - n);
                 let old_kids = x.as_ref().children();
-                let rebuilt = if old_kids.zip(kids.iter()).all(|(o, k)| Rc::ptr_eq(o, k)) {
-                    Rc::clone(x)
+                let rebuilt = if old_kids.zip(kids.iter()).all(|(o, k)| Arc::ptr_eq(o, k)) {
+                    Arc::clone(x)
                 } else {
                     rebuild(x, true, &kids)
                 };
-                memo.insert(Rc::as_ptr(x), Rc::clone(&rebuilt));
+                memo.insert(Arc::as_ptr(x), Arc::clone(&rebuilt));
                 out.push(rebuilt);
             }
         }
     }
-    out.pop().unwrap_or_else(|| Rc::clone(t))
+    out.pop().unwrap_or_else(|| Arc::clone(t))
 }
 
 /// Which `Variants` operator an application is, when it looks like one.
@@ -1194,7 +1199,7 @@ fn names_something(t: &KeraRef) -> bool {
     let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack: Vec<&KeraRef> = vec![t];
     while let Some(x) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(x)) {
+        if !seen.insert(Arc::as_ptr(x)) {
             continue;
         }
         match x.as_ref() {
@@ -1212,7 +1217,7 @@ fn primes_var(t: &KeraRef, var: &Name) -> bool {
     let mut seen: crate::eval::Set<(*const Kera, bool)> = crate::eval::Set::default();
     let mut stack: Vec<(&KeraRef, bool)> = vec![(t, false)];
     while let Some((x, primed)) = stack.pop() {
-        if !seen.insert((Rc::as_ptr(x), primed)) {
+        if !seen.insert((Arc::as_ptr(x), primed)) {
             continue;
         }
         match x.as_ref() {
@@ -1290,7 +1295,7 @@ fn children_with_polarity(t: &KeraRef, pol: Polarity) -> Vec<(&KeraRef, Polarity
 
 /// Rebuild `t` from rewritten children, preserving the node's meaning.
 pub(crate) fn rebuild(t: &KeraRef, _pos: bool, kids: &[KeraRef]) -> KeraRef {
-    let k = |i: usize| Rc::clone(&kids[i]);
+    let k = |i: usize| Arc::clone(&kids[i]);
     let rebuilt = match t.as_ref() {
         Kera::Prime(_) => Kera::Prime(k(0)),
         Kera::Not(_) => Kera::Not(k(0)),
@@ -1323,12 +1328,15 @@ pub(crate) fn rebuild(t: &KeraRef, _pos: bool, kids: &[KeraRef]) -> KeraRef {
             var: var.clone(),
             body: k(0),
         },
-        Kera::RecFun { name, var, .. } => Kera::RecFun {
-            name: name.clone(),
-            var: var.clone(),
-            set: k(0),
-            body: k(1),
-        },
+        Kera::RecFun(it) => {
+            let crate::kera::RecFun { name, var, .. } = &**it;
+            Kera::RecFun(Box::new(crate::kera::RecFun {
+                name: name.clone(),
+                var: var.clone(),
+                set: k(0),
+                body: k(1),
+            }))
+        }
         Kera::FunDef { var, .. } => Kera::FunDef {
             var: var.clone(),
             set: k(0),
@@ -1381,39 +1389,40 @@ pub(crate) fn rebuild(t: &KeraRef, _pos: bool, kids: &[KeraRef]) -> KeraRef {
         Kera::Record(fs) => Kera::Record(
             fs.iter()
                 .zip(kids.iter())
-                .map(|((n, _), v)| (n.clone(), Rc::clone(v)))
+                .map(|((n, _), v)| (n.clone(), Arc::clone(v)))
                 .collect(),
         ),
         Kera::RecordSet(fs) => Kera::RecordSet(
             fs.iter()
                 .zip(kids.iter())
-                .map(|((n, _), v)| (n.clone(), Rc::clone(v)))
+                .map(|((n, _), v)| (n.clone(), Arc::clone(v)))
                 .collect(),
         ),
-        Kera::Fold {
-            over, acc, elem, ..
-        } => {
+        Kera::Fold(it) => {
+            let crate::kera::Fold {
+                over, acc, elem, ..
+            } = &**it;
             let (base, collection, body) = (k(0), k(1), k(2));
-            Kera::Fold {
+            Kera::Fold(Box::new(crate::kera::Fold {
                 over: *over,
                 acc: acc.clone(),
                 elem: elem.clone(),
                 base,
                 collection,
                 body,
-            }
+            }))
         }
-        Kera::Opaque(n, _) => Kera::Opaque(n.clone(), kids.to_vec()),
+        Kera::Opaque(n, _) => Kera::Opaque(n.clone(), kids.to_vec().into()),
         Kera::RecCall { name, .. } => Kera::RecCall {
             name: name.clone(),
-            args: kids.to_vec(),
+            args: kids.to_vec().into(),
         },
         Kera::Enabled(_) => Kera::Enabled(k(0)),
         Kera::Value(v) => Kera::Value(v.clone()),
         Kera::Memo { vars, table, .. } => Kera::Memo {
-            vars: Rc::clone(vars),
+            vars: Arc::clone(vars),
             body: k(0),
-            table: Rc::clone(table),
+            table: Arc::clone(table),
         },
         Kera::Let { var, .. } => Kera::Let {
             var: var.clone(),
@@ -1422,7 +1431,7 @@ pub(crate) fn rebuild(t: &KeraRef, _pos: bool, kids: &[KeraRef]) -> KeraRef {
         },
         // Literals and names have no children; the visitor never rebuilds them.
         Kera::Var(_) | Kera::Int(_) | Kera::Str(_) | Kera::Bool(_) => {
-            return Rc::clone(t);
+            return Arc::clone(t);
         }
     };
     rebuilt.rc()
@@ -1444,7 +1453,7 @@ pub fn binder_uniqueness(root: &KeraRef) -> core::result::Result<(), String> {
     let mut visited: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack: Vec<&KeraRef> = vec![root];
     while let Some(t) = stack.pop() {
-        if !visited.insert(std::rc::Rc::as_ptr(t)) {
+        if !visited.insert(std::sync::Arc::as_ptr(t)) {
             continue;
         }
         for name in t.as_ref().binders() {
@@ -1499,7 +1508,7 @@ pub(crate) enum Binding<'a> {
     /// applied.
     Op {
         /// Its parameters, with arities.
-        params: Rc<[(String, usize)]>,
+        params: Arc<[(String, usize)]>,
         /// Its body.
         body: &'a Expr,
         /// The **lexical environment** of the body: the scope frames in
@@ -1531,7 +1540,7 @@ pub(crate) struct EnvData<'a> {
 }
 
 /// A captured environment, shared by every use of the operator it belongs to.
-pub(crate) type Env<'a> = Rc<EnvData<'a>>;
+pub(crate) type Env<'a> = Arc<EnvData<'a>>;
 
 /// Lowers surface expressions to the kernel.
 pub struct Lowerer<'a> {
@@ -1556,9 +1565,9 @@ pub struct Lowerer<'a> {
     /// Unnamed `INSTANCE M …`, whose members are visible without a prefix.
     open_instances: Vec<Instantiation<'a>>,
     /// The instance contexts currently being looked through, innermost last.
-    ctx: Vec<Rc<InstanceCtx<'a>>>,
+    ctx: Vec<Arc<InstanceCtx<'a>>>,
     /// The contexts set aside while a substituted operator's body is read.
-    ctx_saves: Vec<Vec<Rc<InstanceCtx<'a>>>>,
+    ctx_saves: Vec<Vec<Arc<InstanceCtx<'a>>>>,
     /// Function definitions `f[x \in S] == e`, which denote a *value* rather
     /// than an operator and so are expanded as `[x \in S |-> e]` at use sites.
     funs: HashMap<String, (&'a [Bound], &'a Expr)>,
@@ -1581,7 +1590,7 @@ pub struct Lowerer<'a> {
     /// walk's own report is the property's module's, which lists that
     /// module's names only. A module missing here is checked on its own
     /// ([`Lowerer::module_levels`]).
-    module_levels: HashMap<String, Rc<nixie_tla_syntax::LevelReport>>,
+    module_levels: HashMap<String, Arc<nixie_tla_syntax::LevelReport>>,
     /// Whether a subscripted action lowers to a **step term** – set only
     /// while the temporal walk lowers an action-level operand of `[]`/`<>`
     /// ([`Self::lower_action_leaf`]). Everywhere else `[A]_v` is refused:
@@ -1616,6 +1625,8 @@ pub struct Lowerer<'a> {
     /// ([`Self::with_action_names`]), by the identity of the lowered node:
     /// `None` for a lowerer not built to mark.
     action_marks: Option<actions::Recorded<'a>>,
+    /// The nodes lowered so far, one of each ([`Self::with_shared_terms`]).
+    shared: Option<shared::Shared>,
     /// One entry per inlined body being lowered and not yet left: the
     /// application it inlines, to mark the body's root with when it is done
     /// ([`Frame::PopInline`]).
@@ -1625,12 +1636,12 @@ pub struct Lowerer<'a> {
     instance_action: Vec<Option<ActionInlined<'a>>>,
     /// The lists of names bound around the applications marked, each once
     /// ([`Self::bound_surface_names`]).
-    bound_names: hashbrown::HashTable<Rc<[String]>>,
+    bound_names: hashbrown::HashTable<Arc<[String]>>,
     /// Lowered forms of nullary module-level definitions.
     ///
     /// Inlining re-lowers a body at every use, so `A == B + B` with
     /// `B == C + C` doubles at each level and a chain of a dozen such
-    /// definitions is exponential. Sharing the `Rc` collapses that back to
+    /// definitions is exponential. Sharing the `Arc` collapses that back to
     /// linear, and is sound precisely because a top-level body's meaning does
     /// not depend on where it is used.
     cache: HashMap<String, KeraRef>,
@@ -1643,7 +1654,7 @@ pub struct Lowerer<'a> {
     /// A definition's body is inlined at every application of it, and its
     /// parameters are asked of it one by one ([`Self::body_reads`]); it is
     /// walked once, not once per application and parameter.
-    body_reads: HashMap<*const Expr, Rc<crate::eval::Set<String>>>,
+    body_reads: HashMap<*const Expr, Arc<crate::eval::Set<String>>>,
     /// Per lowered node, by its address: the node, and whether it mentions
     /// `'` anywhere ([`Self::mentions_prime`]). The node is held, so its
     /// address is not reused while the entry is.
@@ -1685,7 +1696,7 @@ pub struct Lowerer<'a> {
     /// ([`Lowerer::rec_key`]), kept as long as the keys are: one dropped, a
     /// later context could be allocated at its address and take its
     /// definitions for its own.
-    rec_contexts: Vec<Rc<InstanceCtx<'a>>>,
+    rec_contexts: Vec<Arc<InstanceCtx<'a>>>,
     /// The recursive operators' definitions, lowered
     /// ([`Lowerer::recursive_definitions`]).
     rec_defs: std::collections::BTreeMap<String, crate::kera::RecDef>,
@@ -1750,7 +1761,7 @@ pub(crate) enum Frame<'a> {
     /// continue into `body`.
     Inline {
         name: String,
-        params: Rc<[(String, usize)]>,
+        params: Arc<[(String, usize)]>,
         body: &'a Expr,
         span: Span,
         /// Cache the result under this name once the body is lowered.
@@ -1942,7 +1953,7 @@ pub(crate) enum Frame<'a> {
         /// on the value stack: an operator has no value to push.
         subst_ops: Vec<(String, OpSubst<'a>)>,
         /// The member's own parameters, bound to the popped arguments.
-        member_params: Rc<[(String, usize)]>,
+        member_params: Arc<[(String, usize)]>,
         /// What to mark the member's lowered body as, for the action names
         /// ([`Lowerer::with_action_names`]).
         action: Option<ActionInlined<'a>>,
@@ -1954,7 +1965,7 @@ pub(crate) enum Frame<'a> {
     /// Read what follows under these instance contexts, the ones in force
     /// set aside until [`Frame::LeaveCtx`]: a substituted operator's body
     /// ([`OpSubst`]).
-    EnterCtx(Vec<Rc<InstanceCtx<'a>>>),
+    EnterCtx(Vec<Arc<InstanceCtx<'a>>>),
     /// Put back the contexts [`Frame::EnterCtx`] set aside.
     LeaveCtx,
     /// Remember the lowered form of a nullary module-level definition.
@@ -1989,6 +2000,7 @@ impl<'a> Lowerer<'a> {
             let_rec_count: 0,
             binder_names: HashMap::default(),
             action_marks: None,
+            shared: None,
             inline_open: Vec::new(),
             instance_action: Vec::new(),
             bound_names: hashbrown::HashTable::new(),
@@ -2062,7 +2074,7 @@ impl<'a> Lowerer<'a> {
     pub fn with_levels(mut self, reports: &[(String, nixie_tla_syntax::LevelReport)]) -> Self {
         self.module_levels = reports
             .iter()
-            .map(|(n, r)| (n.clone(), Rc::new(r.clone())))
+            .map(|(n, r)| (n.clone(), Arc::new(r.clone())))
             .collect();
         self
     }
@@ -2140,7 +2152,7 @@ impl<'a> Lowerer<'a> {
                 // and its `RECURSIVE Under`), could not be lowered at all.
                 let depth = self.ctx.len();
                 for c in &chain {
-                    self.ctx.push(Rc::clone(c));
+                    self.ctx.push(Arc::clone(c));
                     self.scopes.push(HashMap::default());
                     self.instance_action.push(None);
                 }
@@ -2210,7 +2222,7 @@ impl<'a> Lowerer<'a> {
                         names,
                         ops,
                         sources,
-                        Rc::from([]),
+                        Arc::from([]),
                         Member::Inline,
                         &[],
                         &mut stack,
@@ -2308,7 +2320,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
-        Rc::new(EnvData {
+        Arc::new(EnvData {
             scopes: self.scopes.clone(),
             defs,
         })
@@ -2375,7 +2387,7 @@ impl<'a> Lowerer<'a> {
     fn ctx_resolve(&self, name: &str) -> Option<CtxResolution<'a>> {
         let ctx = self.ctx.last()?;
         if let Some(v) = ctx.subst.get(name) {
-            return Some(CtxResolution::Value(Rc::clone(v)));
+            return Some(CtxResolution::Value(Arc::clone(v)));
         }
         if let Some(op) = ctx.ops.get(name) {
             return Some(CtxResolution::Op(op.clone()));
@@ -2608,7 +2620,7 @@ impl<'a> Lowerer<'a> {
                 let fields = fs
                     .iter()
                     .zip(kids.iter())
-                    .map(|((name, _), v)| (name.name.clone(), Rc::clone(v)))
+                    .map(|((name, _), v)| (name.name.clone(), Arc::clone(v)))
                     .collect();
                 Kera::Record(sort_fields(fields)).rc()
             }
@@ -2616,7 +2628,7 @@ impl<'a> Lowerer<'a> {
                 let fields = fs
                     .iter()
                     .zip(kids.iter())
-                    .map(|((name, _), v)| (name.name.clone(), Rc::clone(v)))
+                    .map(|((name, _), v)| (name.name.clone(), Arc::clone(v)))
                     .collect();
                 Kera::RecordSet(sort_fields(fields)).rc()
             }
@@ -2641,7 +2653,7 @@ impl<'a> Lowerer<'a> {
                 else if let Some(k) = self.bag_desugar(&id.name, &kids) {
                     k
                 } else {
-                    Kera::Opaque(Name::from(id.name.clone()), kids).rc()
+                    Kera::Opaque(Name::from(id.name.clone()), kids.into()).rc()
                 }
             }
             // `A \X B \X C` is a *ternary* product in TLA+ – a set of
@@ -2673,11 +2685,11 @@ impl<'a> Lowerer<'a> {
             ExprKind::Prefix { op, .. } => build_prefix(op, take(0)?, span)?,
             ExprKind::Postfix { op, .. } => match op.as_str() {
                 "'" => Kera::Prime(take(0)?).rc(),
-                other => Kera::Opaque(Name::from(other.to_string()), vec![take(0)?]).rc(),
+                other => Kera::Opaque(Name::from(other.to_string()), vec![take(0)?].into()).rc(),
             },
             ExprKind::Infix { op, .. } => {
                 let (a, b) = (take(0)?, take(1)?);
-                if let Some(k) = self.bag_desugar(op, &[Rc::clone(&a), Rc::clone(&b)]) {
+                if let Some(k) = self.bag_desugar(op, &[Arc::clone(&a), Arc::clone(&b)]) {
                     k
                 } else {
                     build_infix(op, a, b, span, &mut self.fresh)?
@@ -2871,7 +2883,7 @@ fn build_case(arms: &[CaseArm], has_other: bool, kids: &[KeraRef], span: Span) -
         // explicitly is the honest lowering: a silent default here would be a
         // fabricated value, which `spec/system/verification.md` §2.4 forbids
         // outright.
-        Kera::Opaque(Name::from("$CaseNoMatch".to_string()), Vec::new()).rc()
+        Kera::Opaque(Name::from("$CaseNoMatch".to_string()), Vec::new().into()).rc()
     };
     for i in (0..arms.len()).rev() {
         let guard = kids
@@ -2989,16 +3001,16 @@ fn nest_except(fun: KeraRef, path: &[KeraRef], value: KeraRef, span: Span) -> Re
     if rest.is_empty() {
         return Ok(Kera::Except {
             fun,
-            index: Rc::clone(head),
+            index: Arc::clone(head),
             value,
         }
         .rc());
     }
-    let inner_base = Kera::FunApp(Rc::clone(&fun), Rc::clone(head)).rc();
+    let inner_base = Kera::FunApp(Arc::clone(&fun), Arc::clone(head)).rc();
     let inner = nest_except(inner_base, rest, value, span)?;
     Ok(Kera::Except {
         fun,
-        index: Rc::clone(head),
+        index: Arc::clone(head),
         value: inner,
     }
     .rc())
@@ -3019,7 +3031,7 @@ pub(crate) fn is_a_read(t: &KeraRef) -> bool {
     let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack = vec![t];
     while let Some(t) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(t)) {
+        if !seen.insert(Arc::as_ptr(t)) {
             continue;
         }
         match t.as_ref() {
@@ -3111,7 +3123,7 @@ fn build_prefix(op: &str, operand: KeraRef, span: Span) -> Result<KeraRef> {
         // encoder must implement or decline, not something to expand here.
         // This is not a silent default -- nothing is dropped and nothing is
         // invented, the operator is carried through under its own name.
-        other => Kera::Opaque(Name::from(other.to_string()), vec![operand]),
+        other => Kera::Opaque(Name::from(other.to_string()), vec![operand].into()),
     };
     Ok(k.rc())
 }
@@ -3121,11 +3133,11 @@ fn unchanged(e: KeraRef) -> KeraRef {
     if let Kera::Tuple(items) = e.as_ref() {
         let conjuncts = items
             .iter()
-            .map(|i| Kera::Eq(Kera::Prime(Rc::clone(i)).rc(), Rc::clone(i)).rc())
+            .map(|i| Kera::Eq(Kera::Prime(Arc::clone(i)).rc(), Arc::clone(i)).rc())
             .collect();
         return Kera::And(conjuncts).rc();
     }
-    Kera::Eq(Kera::Prime(Rc::clone(&e)).rc(), e).rc()
+    Kera::Eq(Kera::Prime(Arc::clone(&e)).rc(), e).rc()
 }
 
 fn mk_fresh(counter: &mut usize, base: &str) -> Name {
@@ -3206,9 +3218,9 @@ fn build_infix(op: &str, a: KeraRef, b: KeraRef, span: Span, fresh: &mut usize) 
             // `x \in DOMAIN f1` first (`__rewire_tlc_in_apalache.tla:38`),
             // and TLC's module agrees – the first test of this change had
             // it backwards.
-            let in_f = Kera::In(Rc::clone(&e), Kera::Domain(a.clone()).rc()).rc();
-            let read_f = Kera::FunApp(a, Rc::clone(&e)).rc();
-            let read_g = Kera::FunApp(b, Rc::clone(&e)).rc();
+            let in_f = Kera::In(Arc::clone(&e), Kera::Domain(a.clone()).rc()).rc();
+            let read_f = Kera::FunApp(a, Arc::clone(&e)).rc();
+            let read_g = Kera::FunApp(b, Arc::clone(&e)).rc();
             let body = Kera::Ite(in_f, read_f, read_g).rc();
             Kera::FunDef {
                 var,
@@ -3220,7 +3232,7 @@ fn build_infix(op: &str, a: KeraRef, b: KeraRef, span: Span, fresh: &mut usize) 
         // `\oplus` from a user's own module. Carried through by name for
         // the encoder to implement or decline. See the note in
         // `build_prefix`.
-        other => Kera::Opaque(Name::from(other.to_string()), vec![a, b]),
+        other => Kera::Opaque(Name::from(other.to_string()), vec![a, b].into()),
     };
     Ok(k.rc())
 }
@@ -3278,7 +3290,7 @@ fn field_names_indexed_by(set: &KeraRef, body: &KeraRef, var: &Name) -> Option<V
     let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack = vec![body];
     while let Some(t) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(t)) {
+        if !seen.insert(Arc::as_ptr(t)) {
             continue;
         }
         if let Kera::FunApp(_, index) = t.as_ref()

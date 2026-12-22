@@ -5,7 +5,7 @@ use nixie_tla::{LowerErrorKind, Lowerer};
 use nixie_tla_syntax::parse_file;
 
 /// Lower the named definition of a one-module spec.
-fn lower(src: &str, name: &str) -> std::rc::Rc<Kera> {
+fn lower(src: &str, name: &str) -> std::sync::Arc<Kera> {
     let parsed = match parse_file(src) {
         Ok(p) => p,
         Err(e) => panic!("parse failed: {e}"),
@@ -67,14 +67,15 @@ fn show(k: &Kera) -> String {
         Kera::FunDef { var, set, body } => {
             format!("[{var} \\in {} |-> {}]", show(set), show(body))
         }
-        Kera::Fold {
-            over,
-            acc,
-            elem,
-            base,
-            collection,
-            body,
-        } => {
+        Kera::Fold(it) => {
+            let nixie_tla::kera::Fold {
+                over,
+                acc,
+                elem,
+                base,
+                collection,
+                body,
+            } = &**it;
             let name = match over {
                 nixie_tla::kera::FoldOver::Set => "ApaFoldSet",
                 nixie_tla::kera::FoldOver::SeqLeft => "ApaFoldSeqLeft",
@@ -86,12 +87,15 @@ fn show(k: &Kera) -> String {
                 show(collection)
             )
         }
-        Kera::RecFun {
-            name,
-            var,
-            set,
-            body,
-        } => format!("{name}[{var} \\in {}] == {}", show(set), show(body)),
+        Kera::RecFun(it) => {
+            let nixie_tla::kera::RecFun {
+                name,
+                var,
+                set,
+                body,
+            } = &**it;
+            format!("{name}[{var} \\in {}] == {}", show(set), show(body))
+        }
         Kera::FunApp(f, a) => format!("{}[{}]", show(f), show(a)),
         Kera::Domain(a) => format!("DOMAIN {}", show(a)),
         Kera::Except { fun, index, value } => format!(
@@ -135,7 +139,7 @@ fn show(k: &Kera) -> String {
     }
 }
 
-fn join(xs: &[std::rc::Rc<Kera>], sep: &str) -> String {
+fn join(xs: &[std::sync::Arc<Kera>], sep: &str) -> String {
     xs.iter().map(|x| show(x)).collect::<Vec<_>>().join(sep)
 }
 
@@ -444,7 +448,7 @@ B == FooBar(6, *)
         let mut seen = std::collections::HashSet::new();
         let mut stack = vec![t];
         while let Some(x) = stack.pop() {
-            if !seen.insert(std::rc::Rc::as_ptr(x)) {
+            if !seen.insert(std::sync::Arc::as_ptr(x)) {
                 continue;
             }
             if let Kera::Arith(which, _, _) = x.as_ref()
@@ -491,7 +495,7 @@ A == I!Double(21)
     let mut stack = vec![&a];
     let mut found = false;
     while let Some(x) = stack.pop() {
-        if !seen.insert(std::rc::Rc::as_ptr(x)) {
+        if !seen.insert(std::sync::Arc::as_ptr(x)) {
             continue;
         }
         if let Kera::Arith(nixie_tla::kera::ArithOp::Mul, _, _) = x.as_ref() {
@@ -626,7 +630,7 @@ fn contains_arith(t: &nixie_tla::KeraRef, op: nixie_tla::kera::ArithOp) -> bool 
     let mut seen: HashSet<*const Kera> = HashSet::new();
     let mut stack = vec![t];
     while let Some(x) = stack.pop() {
-        if !seen.insert(std::rc::Rc::as_ptr(x)) {
+        if !seen.insert(std::sync::Arc::as_ptr(x)) {
             continue;
         }
         if let Kera::Arith(which, _, _) = x.as_ref()
@@ -645,7 +649,7 @@ fn contains_opaque(t: &nixie_tla::KeraRef, name: &str) -> bool {
     let mut seen: HashSet<*const Kera> = HashSet::new();
     let mut stack = vec![t];
     while let Some(x) = stack.pop() {
-        if !seen.insert(std::rc::Rc::as_ptr(x)) {
+        if !seen.insert(std::sync::Arc::as_ptr(x)) {
             continue;
         }
         if let Kera::Opaque(n, _) = x.as_ref()
@@ -748,7 +752,7 @@ fn definitions_nested_seventy_deep_lower() {
 
 /// Lower the named definition of a one-module spec with the `LET` bindings
 /// kept, as the explicit-state engine lowers.
-fn lower_bound(src: &str, name: &str) -> std::rc::Rc<Kera> {
+fn lower_bound(src: &str, name: &str) -> std::sync::Arc<Kera> {
     let parsed = match parse_file(src) {
         Ok(p) => p,
         Err(e) => panic!("parse failed: {e}"),
@@ -764,7 +768,7 @@ fn lower_bound(src: &str, name: &str) -> std::rc::Rc<Kera> {
 
 /// Whether a kernel term reads the variable `n` anywhere.
 fn reads(k: &Kera, n: &str) -> bool {
-    let mut stack: Vec<std::rc::Rc<Kera>> = vec![std::rc::Rc::new(k.clone())];
+    let mut stack: Vec<std::sync::Arc<Kera>> = vec![std::sync::Arc::new(k.clone())];
     while let Some(t) = stack.pop() {
         if let Kera::Var(v) = t.as_ref()
             && v.as_str() == n

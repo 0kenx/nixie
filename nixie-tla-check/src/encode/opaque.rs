@@ -2,6 +2,7 @@
 //! `Sequences`, `TLC`, `Gen`/`Guess`, `Bags`) split out of [`Encoder::go_inner`].
 
 use super::*;
+use std::sync::Arc;
 
 impl Encoder {
     pub(super) fn encode_opaque(
@@ -155,7 +156,7 @@ impl Encoder {
             // function's domain are at most `n` by construction, and no
             // cardinality reasoning is needed to see it.
             Kera::Opaque(name, args) if name.as_str() == "Gen" && args.len() == 1 => {
-                let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied() else {
+                let Some(sort) = self.node_sorts.get(&Arc::as_ptr(term)).copied() else {
                     return Err(EncodeError::Unsupported(
                         "`Gen` with no sort from the type inference".into(),
                     ));
@@ -182,7 +183,7 @@ impl Encoder {
             // case free: more behaviours than Apalache's, and a violation
             // found through one does not replay.
             Kera::Opaque(name, args) if name.as_str() == "Guess" && args.len() == 1 => {
-                let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied() else {
+                let Some(sort) = self.node_sorts.get(&Arc::as_ptr(term)).copied() else {
                     return Err(EncodeError::Unsupported(
                         "`Guess` with no sort from the type inference".into(),
                     ));
@@ -218,7 +219,7 @@ impl Encoder {
             // undefined step it is (`Unknown`), and a proof over the larger
             // set of behaviours is a proof.
             Kera::Opaque(name, args) if name.as_str() == "$CaseNoMatch" && args.is_empty() => {
-                let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied() else {
+                let Some(sort) = self.node_sorts.get(&Arc::as_ptr(term)).copied() else {
                     return Err(EncodeError::Unsupported(
                         "`$CaseNoMatch` with no sort from the type inference".into(),
                     ));
@@ -377,7 +378,7 @@ impl Encoder {
             }
             let elem = match self
                 .node_sorts
-                .get(&Rc::as_ptr(&args[0]))
+                .get(&Arc::as_ptr(&args[0]))
                 .copied()
                 .and_then(|s| crate::sorts::seq_element(s, tm))
             {
@@ -474,7 +475,7 @@ impl Encoder {
                 ));
             };
             let array = *array;
-            let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied() else {
+            let Some(sort) = self.node_sorts.get(&Arc::as_ptr(term)).copied() else {
                 return Err(EncodeError::Unsupported(
                     "`FunAsSeq` whose element sort was not inferred".into(),
                 ));
@@ -544,7 +545,7 @@ impl Encoder {
                     ));
                 }
                 // When inference gave the term a sort, it is this one.
-                if let Some(given) = self.node_sorts.get(&Rc::as_ptr(term)).copied()
+                if let Some(given) = self.node_sorts.get(&Arc::as_ptr(term)).copied()
                     && crate::sorts::seq_element(given, tm) != Some(elem)
                 {
                     return Err(EncodeError::Unsupported(

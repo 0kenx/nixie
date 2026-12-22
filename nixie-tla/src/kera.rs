@@ -30,7 +30,7 @@
 //! structure that optimisation needs, and it cannot be recovered afterwards.
 
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -63,8 +63,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub struct Name {
     /// The entry's index in the table.
     id: u32,
-    /// The hash of the text, taken once at interning.
-    hash: u64,
+    /// The low half of the hash of the text, taken once at interning.
+    hash: u32,
 }
 
 /// One interned name, as the table keeps it.
@@ -125,7 +125,10 @@ impl Name {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         if let Some(&id) = t.get(s) {
-            return Self { id, hash };
+            return Self {
+                id,
+                hash: hash as u32,
+            };
         }
         let n: std::sync::Arc<str> = std::sync::Arc::from(s);
         // Held to the end of the function: the entry is set and the shard's
@@ -143,7 +146,10 @@ impl Name {
             },
         );
         t.insert(n, id);
-        Self { id, hash }
+        Self {
+            id,
+            hash: hash as u32,
+        }
     }
 
     /// Borrow the name text.
@@ -198,7 +204,7 @@ impl Eq for Name {}
 /// depends on the order threads first name things in.
 impl std::hash::Hash for Name {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        h.write_u64(self.hash);
+        h.write_u32(self.hash);
     }
 }
 
@@ -352,9 +358,9 @@ impl SetOp {
 
 /// A kernel expression.
 ///
-/// Shared by [`Rc`] because lowering inlines operator definitions, which
+/// Shared by [`Arc`] because lowering inlines operator definitions, which
 /// duplicates subterms; sharing keeps that from blowing up.
-pub type KeraRef = Rc<Kera>;
+pub type KeraRef = Arc<Kera>;
 
 /// What a [`Kera::Fold`] folds over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -365,6 +371,40 @@ pub enum FoldOver {
     Set,
     /// A sequence, folded left to right.
     SeqLeft,
+}
+
+/// What a [`Kera::RecFun`] holds: apart from the node, which most nodes are
+/// smaller than.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RecFun {
+    /// The name the body refers to itself by.
+    pub name: Name,
+    /// The bound variable.
+    pub var: Name,
+    /// The domain.
+    pub set: KeraRef,
+    /// The body, with `name` and `var` free.
+    pub body: KeraRef,
+}
+
+/// What a [`Kera::Fold`] holds: apart from the node, as a [`RecFun`] is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Fold {
+    /// Whether the collection is a set or a sequence. They are genuinely
+    /// different jobs, not a detail: a set's candidates may be absent and
+    /// may repeat, and a fold that ignored either would count a member
+    /// twice or count one that is not there.
+    pub over: FoldOver,
+    /// The accumulator parameter of the folding operator.
+    pub acc: Name,
+    /// The element parameter of the folding operator.
+    pub elem: Name,
+    /// The initial value.
+    pub base: KeraRef,
+    /// The set or sequence being folded over.
+    pub collection: KeraRef,
+    /// The operator's body, with `acc` and `elem` free.
+    pub body: KeraRef,
 }
 
 /// The kernel language.
@@ -497,16 +537,7 @@ pub enum Kera {
     /// the function being defined, and whoever consumes this ties the knot –
     /// over a *finite* domain that is one equation per point and needs no
     /// quantifier, which is what makes it encodable at all.
-    RecFun {
-        /// The name the body refers to itself by.
-        name: Name,
-        /// The bound variable.
-        var: Name,
-        /// The domain.
-        set: KeraRef,
-        /// The body, with `name` and `var` free.
-        body: KeraRef,
-    },
+    RecFun(Box<RecFun>),
     /// `f[arg]`.
     FunApp(KeraRef, KeraRef),
     /// `DOMAIN f`.
@@ -544,7 +575,7 @@ pub enum Kera {
     /// lowering, exactly as Apalache's type system refuses it.
     Variant {
         /// The tag, a string literal.
-        tag: String,
+        tag: Name,
         /// The wrapped value.
         value: KeraRef,
     },
@@ -557,7 +588,7 @@ pub enum Kera {
     /// default someone invented; `or_else` makes it the given value instead.
     VariantGet {
         /// The tag whose payload is read.
-        tag: String,
+        tag: Name,
         /// The variant.
         value: KeraRef,
         /// The `VariantGetOrElse` default, when there is one.
@@ -567,7 +598,7 @@ pub enum Kera {
     /// carry `Tag`.
     VariantFilter {
         /// The tag to keep.
-        tag: String,
+        tag: Name,
         /// The set of variants.
         set: KeraRef,
     },
@@ -593,23 +624,7 @@ pub enum Kera {
     /// operator wrapped in a `LetInEx` and inlines it once per element
     /// (`FoldSetRule`, `FoldSeqRule`); naming the parameters here is the same
     /// thing without a general binding form the kernel has no other use for.
-    Fold {
-        /// Whether the collection is a set or a sequence. They are genuinely
-        /// different jobs, not a detail: a set's candidates may be absent and
-        /// may repeat, and a fold that ignored either would count a member
-        /// twice or count one that is not there.
-        over: FoldOver,
-        /// The accumulator parameter of the folding operator.
-        acc: Name,
-        /// The element parameter of the folding operator.
-        elem: Name,
-        /// The initial value.
-        base: KeraRef,
-        /// The set or sequence being folded over.
-        collection: KeraRef,
-        /// The operator's body, with `acc` and `elem` free.
-        body: KeraRef,
-    },
+    Fold(Box<Fold>),
 
     /// An application that could not be inlined: an operator declared but not
     /// defined (a `CONSTANT Op(_, _)`), or one imported from a module that was
@@ -617,7 +632,7 @@ pub enum Kera {
     ///
     /// Kept rather than rejected so that a spec with a declared operator still
     /// lowers; the encoder decides what it can do with it.
-    Opaque(Name, Vec<KeraRef>),
+    Opaque(Name, Box<[KeraRef]>),
     /// A call of a `RECURSIVE` operator (or one whose body names itself),
     /// kept as a call because inlining it never ends.
     ///
@@ -632,7 +647,7 @@ pub enum Kera {
         /// The definition's name, its key in the table.
         name: Name,
         /// The arguments, one per parameter.
-        args: Vec<KeraRef>,
+        args: Box<[KeraRef]>,
     },
     /// `LET var == value IN body`, the binding kept: produced only by a
     /// lowerer built [`with_let_bindings`](crate::lower::Lowerer::with_let_bindings),
@@ -650,18 +665,18 @@ pub enum Kera {
     /// A value computed ahead of time: a ground subterm folded by
     /// [`crate::eval::Folder`], for the explicit-state engine. Never
     /// produced by the lowering; the SMT encoder declines it.
-    Value(crate::value::Value),
+    Value(Box<crate::value::Value>),
     /// A loop-invariant subterm whose values are kept per input: placed by
     /// [`crate::memo::plan`], for the explicit-state engine. `vars` are the
     /// body's free names, the inputs a value is kept by. Never produced by
     /// the lowering; the SMT encoder declines it.
     Memo {
         /// The body's free names, sorted.
-        vars: std::rc::Rc<[Name]>,
+        vars: std::sync::Arc<Box<[Name]>>,
         /// The subterm.
         body: KeraRef,
         /// Its values, per input.
-        table: std::rc::Rc<crate::memo::MemoTable>,
+        table: std::sync::Arc<crate::memo::MemoTable>,
     },
     /// `ENABLED A`: whether the action `A` has a successor from the current
     /// state. Produced only by a lowerer built
@@ -706,7 +721,7 @@ pub fn value_literal(v: &crate::Value) -> Option<KeraRef> {
             Kera::Record(out).rc()
         }
         Value::Variant(tag, x) => Kera::Variant {
-            tag: tag.clone(),
+            tag: Name::from(tag),
             value: value_literal(x)?,
         }
         .rc(),
@@ -843,11 +858,19 @@ impl DoubleEndedIterator for Children<'_> {
     }
 }
 
+/// A term's nodes are most of what a large specification holds while it is
+/// prepared, and a node with its two counts is six words: what is bigger
+/// than most is kept beside it, in a box. A field that grows the node grows
+/// every one of them.
+const _: () = assert!(size_of::<Kera>() == 32);
+/// Two of these in most nodes.
+const _: () = assert!(size_of::<Name>() == 8);
+
 impl Kera {
-    /// Wrap in an [`Rc`].
+    /// Wrap in an [`Arc`].
     #[must_use]
     pub fn rc(self) -> KeraRef {
-        Rc::new(self)
+        Arc::new(self)
     }
 
     /// `TRUE`.
@@ -893,7 +916,7 @@ impl Kera {
             | Self::Exists { set, body, .. }
             | Self::Choose { set, body, .. }
             | Self::FunDef { set, body, .. } => (Two([set, body]), 2),
-            Self::RecFun { set, body, .. } => (Two([set, body]), 2),
+            Self::RecFun(f) => (Two([&f.set, &f.body]), 2),
             Self::Filter { set, pred, .. } => (Two([set, pred]), 2),
             Self::Map { set, expr, .. } => (Two([set, expr]), 2),
             Self::Eq(a, b)
@@ -918,12 +941,7 @@ impl Kera {
                 None => (One([value]), 1),
             },
             Self::VariantFilter { set, .. } => (One([set]), 1),
-            Self::Fold {
-                base,
-                collection,
-                body,
-                ..
-            } => (Three([base, collection, body]), 3),
+            Self::Fold(f) => (Three([&f.base, &f.collection, &f.body]), 3),
             Self::Opaque(_, args) | Self::RecCall { args, .. } => (List(args.iter()), 0),
         };
         Children {
@@ -954,9 +972,9 @@ impl Kera {
             // for the whole function and is tied by the consumer, not
             // instantiated per element. It is listed so that typing gives it a
             // variable before the body is walked.
-            Self::RecFun { name, var, .. } => vec![name, var],
+            Self::RecFun(f) => vec![&f.name, &f.var],
             Self::Let { var, .. } => vec![var],
-            Self::Fold { acc, elem, .. } => vec![acc, elem],
+            Self::Fold(f) => vec![&f.acc, &f.elem],
             _ => Vec::new(),
         }
     }
@@ -974,10 +992,10 @@ impl Kera {
     #[must_use]
     pub fn dag_size(&self) -> usize {
         let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
-        let mut n = 1usize; // the root, which has no `Rc` to identify it by
+        let mut n = 1usize; // the root, which has no `Arc` to identify it by
         let mut stack: Vec<&KeraRef> = self.children().collect();
         while let Some(e) = stack.pop() {
-            if !seen.insert(Rc::as_ptr(e)) {
+            if !seen.insert(Arc::as_ptr(e)) {
                 continue;
             }
             n += 1;
@@ -1103,7 +1121,7 @@ pub fn bounded_int_range(var: &Name, pred: &KeraRef, nat: bool) -> Option<(i128,
 #[cfg(test)]
 mod children_tests {
     use super::{Kera, KeraRef, Name};
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     fn str(s: &str) -> KeraRef {
         Kera::Str(Name::from(s)).rc()
@@ -1125,19 +1143,19 @@ mod children_tests {
         let b = str("b");
         let c = str("c");
         let leaf = Kera::Int("1".to_string()).rc();
-        let one = Kera::Not(Rc::clone(&a)).rc();
-        let two = Kera::Eq(Rc::clone(&a), Rc::clone(&b)).rc();
-        let three = Kera::Ite(Rc::clone(&a), Rc::clone(&b), Rc::clone(&c)).rc();
-        let list = Kera::And(vec![Rc::clone(&a), Rc::clone(&b), Rc::clone(&c)]).rc();
+        let one = Kera::Not(Arc::clone(&a)).rc();
+        let two = Kera::Eq(Arc::clone(&a), Arc::clone(&b)).rc();
+        let three = Kera::Ite(Arc::clone(&a), Arc::clone(&b), Arc::clone(&c)).rc();
+        let list = Kera::And(vec![Arc::clone(&a), Arc::clone(&b), Arc::clone(&c)]).rc();
         let record = Kera::Record(vec![
-            (Name::from("x"), Rc::clone(&a)),
-            (Name::from("y"), Rc::clone(&b)),
+            (Name::from("x"), Arc::clone(&a)),
+            (Name::from("y"), Arc::clone(&b)),
         ])
         .rc();
         let let_ = Kera::Let {
             var: Name::from("v"),
-            value: Rc::clone(&a),
-            body: Rc::clone(&b),
+            value: Arc::clone(&a),
+            body: Arc::clone(&b),
         }
         .rc();
         for (node, want) in [

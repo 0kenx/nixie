@@ -2087,6 +2087,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "nixie-base",
  "nixie-tla-syntax",
+ "smallvec",
  "thiserror",
 ]
 

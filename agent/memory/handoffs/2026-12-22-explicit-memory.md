@@ -21,4 +21,5 @@ See the study's numbers and the PR.
 
 - Before a release: the corpus on eight threads against `main`, the LTO
   profile's memory and instructions, and the large graphs to their end.
-- The size of a thread's copy (the study's last section).
+- The second round (`perf/tla-explicit-speed`; the study's section of that
+  name) has had none of the above either, nor the corpus on one thread.

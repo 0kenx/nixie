@@ -119,7 +119,7 @@ impl<'a> Lowerer<'a> {
         // `LET`-bound operator or parameter of the same name must not be
         // captured by the built-in either. (The call site has already failed
         // `lookup`, which covers both.)
-        let k = |i: usize| Rc::clone(&args[i]);
+        let k = |i: usize| Arc::clone(&args[i]);
         match (name, args.len()) {
             // TLC's `x :> y`: an exact function constructor, cheaper than
             // the general one.
@@ -139,16 +139,20 @@ impl<'a> Lowerer<'a> {
             // `Len(s)` gives the same answer, and the length is the least one.
             // The sequences this checker builds have no spare room and no
             // other reader of a capacity.
-            ("__ApalacheSeqCapacity", 1) => {
-                Ok(Some(Kera::Opaque(Name::from("Len"), vec![k(0)]).rc()))
-            }
+            ("__ApalacheSeqCapacity", 1) => Ok(Some(
+                Kera::Opaque(Name::from("Len"), vec![k(0)].into()).rc(),
+            )),
             // `__NotSupportedByModelChecker(msg)`: Apalache's way of naming
             // an operator it refuses in its own rewires. Carried as an
             // opaque node, which the encoder refuses *by that message* where
             // it is reached – a definition nobody calls costs nothing, as in
             // Apalache, whose error comes at rewriting time.
             ("__NotSupportedByModelChecker", 1) => Ok(Some(
-                Kera::Opaque(Name::from("__NotSupportedByModelChecker"), vec![k(0)]).rc(),
+                Kera::Opaque(
+                    Name::from("__NotSupportedByModelChecker"),
+                    vec![k(0)].into(),
+                )
+                .rc(),
             )),
             // Apalache's assignment `x := e` is **equality**. `Apalache.tla`
             // defines it for TLC as `__x := __e == __x = __e`; Apalache reads
@@ -178,9 +182,9 @@ impl<'a> Lowerer<'a> {
                     Kera::Domain(k(1)).rc(),
                 )
                 .rc();
-                let in_f = Kera::In(Rc::clone(&e), Kera::Domain(k(0)).rc()).rc();
-                let read_f = Kera::FunApp(k(0), Rc::clone(&e)).rc();
-                let read_g = Kera::FunApp(k(1), Rc::clone(&e)).rc();
+                let in_f = Kera::In(Arc::clone(&e), Kera::Domain(k(0)).rc()).rc();
+                let read_f = Kera::FunApp(k(0), Arc::clone(&e)).rc();
+                let read_g = Kera::FunApp(k(1), Arc::clone(&e)).rc();
                 let body = Kera::Ite(in_f, read_f, read_g).rc();
                 Ok(Some(
                     Kera::FunDef {
@@ -210,11 +214,11 @@ impl<'a> Lowerer<'a> {
                 let d = Kera::Var(var.clone()).rc();
                 let one = Kera::Int("1".into()).rc();
                 let two = Kera::Int("2".into()).rc();
-                let p1 = |p: &KeraRef| Kera::FunApp(Rc::clone(p), Rc::clone(&one)).rc();
-                let p2 = |p: &KeraRef| Kera::FunApp(Rc::clone(p), Rc::clone(&two)).rc();
+                let p1 = |p: &KeraRef| Kera::FunApp(Arc::clone(p), Arc::clone(&one)).rc();
+                let p2 = |p: &KeraRef| Kera::FunApp(Arc::clone(p), Arc::clone(&two)).rc();
                 let pvar_name = self.fresh_name("apa_p");
                 let p = Kera::Var(pvar_name.clone()).rc();
-                let eq = Kera::Eq(p1(&p), Rc::clone(&d)).rc();
+                let eq = Kera::Eq(p1(&p), Arc::clone(&d)).rc();
                 let chosen = Kera::Choose {
                     var: pvar_name,
                     set: k(0),
@@ -247,10 +251,10 @@ impl<'a> Lowerer<'a> {
         nixie_base::stack_guard!(None);
         // `IF e ∈ DOMAIN b THEN b[e] ELSE 0` over a shared operand pair.
         let copies_in = |_this: &mut Self, e: &KeraRef, b: &KeraRef| -> KeraRef {
-            let dom = Kera::Domain(Rc::clone(b)).rc();
+            let dom = Kera::Domain(Arc::clone(b)).rc();
             Kera::Ite(
-                Kera::In(Rc::clone(e), dom).rc(),
-                Kera::FunApp(Rc::clone(b), Rc::clone(e)).rc(),
+                Kera::In(Arc::clone(e), dom).rc(),
+                Kera::FunApp(Arc::clone(b), Arc::clone(e)).rc(),
                 Kera::Int("0".into()).rc(),
             )
             .rc()
@@ -261,12 +265,12 @@ impl<'a> Lowerer<'a> {
             ("SetToBag", 1) => Some(
                 Kera::FunDef {
                     var: self.fresh_name("bag_e"),
-                    set: Rc::clone(&args[0]),
+                    set: Arc::clone(&args[0]),
                     body: int1(),
                 }
                 .rc(),
             ),
-            ("BagToSet", 1) => Some(Kera::Domain(Rc::clone(&args[0])).rc()),
+            ("BagToSet", 1) => Some(Kera::Domain(Arc::clone(&args[0])).rc()),
 
             // `BagUnion(S) == ApaFoldSet((+)-as-prefix, EmptyBag, S)`: a
             // fold adding each bag to the accumulator. Bag addition is
@@ -281,14 +285,14 @@ impl<'a> Lowerer<'a> {
                     &[Kera::Var(acc.clone()).rc(), Kera::Var(elem.clone()).rc()],
                 )?;
                 Some(
-                    Kera::Fold {
+                    Kera::Fold(Box::new(crate::kera::Fold {
                         over: FoldOver::Set,
                         acc,
                         elem,
                         base: self.builtin_constant("EmptyBag")?,
-                        collection: Rc::clone(&args[0]),
+                        collection: Arc::clone(&args[0]),
                         body,
-                    }
+                    }))
                     .rc(),
                 )
             }
@@ -300,25 +304,29 @@ impl<'a> Lowerer<'a> {
                 let acc = self.fresh_name("bag_i");
                 let elem = self.fresh_name("bag_e");
                 Some(
-                    Kera::Fold {
+                    Kera::Fold(Box::new(crate::kera::Fold {
                         over: FoldOver::Set,
                         acc: acc.clone(),
                         elem: elem.clone(),
                         base: Kera::Int("0".into()).rc(),
-                        collection: Kera::Domain(Rc::clone(&args[0])).rc(),
+                        collection: Kera::Domain(Arc::clone(&args[0])).rc(),
                         body: Kera::Arith(
                             ArithOp::Add,
                             Kera::Var(acc).rc(),
-                            Kera::FunApp(Rc::clone(&args[0]), Kera::Var(elem).rc()).rc(),
+                            Kera::FunApp(Arc::clone(&args[0]), Kera::Var(elem).rc()).rc(),
                         )
                         .rc(),
-                    }
+                    }))
                     .rc(),
                 )
             }
-            ("BagIn", 2) => {
-                Some(Kera::In(Rc::clone(&args[0]), Kera::Domain(Rc::clone(&args[1])).rc()).rc())
-            }
+            ("BagIn", 2) => Some(
+                Kera::In(
+                    Arc::clone(&args[0]),
+                    Kera::Domain(Arc::clone(&args[1])).rc(),
+                )
+                .rc(),
+            ),
             ("CopiesIn", 2) => Some(copies_in(self, &args[0], &args[1])),
             // `B1 (+) B2`.
             ("\\oplus", 2) => {
@@ -326,8 +334,8 @@ impl<'a> Lowerer<'a> {
                 let e = Kera::Var(var.clone()).rc();
                 let dom = Kera::SetBin(
                     SetOp::Union,
-                    Kera::Domain(Rc::clone(&args[0])).rc(),
-                    Kera::Domain(Rc::clone(&args[1])).rc(),
+                    Kera::Domain(Arc::clone(&args[0])).rc(),
+                    Kera::Domain(Arc::clone(&args[1])).rc(),
                 )
                 .rc();
                 let sum = Kera::Arith(
@@ -351,13 +359,13 @@ impl<'a> Lowerer<'a> {
                 let d = Kera::Var(dvar.clone()).rc();
                 let diff_d = Kera::Arith(
                     ArithOp::Sub,
-                    Kera::FunApp(Rc::clone(&args[0]), Rc::clone(&d)).rc(),
+                    Kera::FunApp(Arc::clone(&args[0]), Arc::clone(&d)).rc(),
                     copies_in(self, &d, &args[1]),
                 )
                 .rc();
                 let positive = Kera::Filter {
                     var: dvar,
-                    set: Kera::Domain(Rc::clone(&args[0])).rc(),
+                    set: Kera::Domain(Arc::clone(&args[0])).rc(),
                     pred: Kera::Cmp(CmpOp::Gt, diff_d, int0()).rc(),
                 }
                 .rc();
@@ -365,7 +373,7 @@ impl<'a> Lowerer<'a> {
                 let e = Kera::Var(var.clone()).rc();
                 let body = Kera::Arith(
                     ArithOp::Sub,
-                    Kera::FunApp(Rc::clone(&args[0]), Rc::clone(&e)).rc(),
+                    Kera::FunApp(Arc::clone(&args[0]), Arc::clone(&e)).rc(),
                     copies_in(self, &e, &args[1]),
                 )
                 .rc();
@@ -382,18 +390,19 @@ impl<'a> Lowerer<'a> {
             ("\\sqsubseteq", 2) => {
                 let var = self.fresh_name("bag_e");
                 let e = Kera::Var(var.clone()).rc();
-                let in_dom2 = Kera::In(Rc::clone(&e), Kera::Domain(Rc::clone(&args[1])).rc()).rc();
+                let in_dom2 =
+                    Kera::In(Arc::clone(&e), Kera::Domain(Arc::clone(&args[1])).rc()).rc();
                 let ordered = Kera::Cmp(
                     CmpOp::Le,
-                    Kera::FunApp(Rc::clone(&args[0]), Rc::clone(&e)).rc(),
-                    Kera::FunApp(Rc::clone(&args[1]), Rc::clone(&e)).rc(),
+                    Kera::FunApp(Arc::clone(&args[0]), Arc::clone(&e)).rc(),
+                    Kera::FunApp(Arc::clone(&args[1]), Arc::clone(&e)).rc(),
                 )
                 .rc();
                 let body = Kera::And(vec![in_dom2, ordered]).rc();
                 Some(
                     Kera::Forall {
                         var,
-                        set: Kera::Domain(Rc::clone(&args[0])).rc(),
+                        set: Kera::Domain(Arc::clone(&args[0])).rc(),
                         body,
                     }
                     .rc(),

@@ -3,6 +3,7 @@
 //! split out of [`Encoder::go_inner`].
 
 use super::*;
+use std::sync::Arc;
 
 impl Encoder {
     pub(super) fn encode_in(&mut self, term: &KeraRef, tm: &mut TermManager) -> Result<Rc<Value>> {
@@ -105,8 +106,10 @@ impl Encoder {
                 };
                 let mut conj = Vec::with_capacity(fs.len());
                 for (name, set) in fs {
-                    let field: KeraRef =
-                        Rc::new(Kera::FunApp(Rc::clone(r), Rc::new(Kera::Str(name.clone()))));
+                    let field: KeraRef = Arc::new(Kera::FunApp(
+                        Arc::clone(r),
+                        Arc::new(Kera::Str(name.clone())),
+                    ));
                     let v = self.value(&field, tm)?;
                     conj.push(self.membership(v, set, tm)?);
                 }
@@ -119,8 +122,8 @@ impl Encoder {
                 };
                 let mut conj = Vec::with_capacity(sets.len());
                 for (i, set) in sets.iter().enumerate() {
-                    let index = Rc::new(Kera::Int((i + 1).to_string()));
-                    let field: KeraRef = Rc::new(Kera::FunApp(Rc::clone(t), index));
+                    let index = Arc::new(Kera::Int((i + 1).to_string()));
+                    let field: KeraRef = Arc::new(Kera::FunApp(Arc::clone(t), index));
                     let v = self.value(&field, tm)?;
                     conj.push(self.membership(v, set, tm)?);
                 }
@@ -138,7 +141,7 @@ impl Encoder {
                 let Kera::Opaque(_, xs) = s.as_ref() else {
                     return Err(EncodeError::Unsupported("Seq".into()));
                 };
-                let inner = Rc::clone(&xs[0]);
+                let inner = Arc::clone(&xs[0]);
                 // A literal tuple's components are the whole membership
                 // question; each goes through the ordinary `\in` dispatch,
                 // so `Nat`, ranges and set terms all compose.
@@ -270,7 +273,7 @@ impl Encoder {
                         in_standard(e, name, tm)
                             .ok_or_else(|| EncodeError::Unsupported(format!("`{name}` as a set")))
                     } else {
-                        let node: KeraRef = Rc::new(Kera::In(Rc::clone(a), Rc::clone(t)));
+                        let node: KeraRef = Arc::new(Kera::In(Arc::clone(a), Arc::clone(t)));
                         match &*self.value(&node, tm)? {
                             Value::Scalar(v) => Ok(*v),
                             _ => Err(EncodeError::Unsupported(
@@ -547,7 +550,7 @@ impl Encoder {
                     // sort has to come from the caller's type inference.
                     // Declined, never guessed: an empty set at the wrong
                     // element sort is a different value.
-                    None => match self.node_sorts.get(&Rc::as_ptr(term)).copied() {
+                    None => match self.node_sorts.get(&Arc::as_ptr(term)).copied() {
                         Some(set_sort) => scalar(tm.mk_set_empty_at(set_sort)),
                         None => Err(EncodeError::Unsupported(
                             "`{}` with no element sort to give it".into(),

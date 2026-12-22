@@ -65,7 +65,7 @@
 //! always is here.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use nixie_core::{SortId, SortKind, TermManager};
 use nixie_tla::kera::{Kera, KeraRef, Name};
@@ -367,7 +367,7 @@ pub fn lower<'a>(
                 for c in &combos {
                     for cand in candidates {
                         let mut c = c.clone();
-                        c.push((*pattern, Rc::clone(cand)));
+                        c.push((*pattern, Arc::clone(cand)));
                         next.push(c);
                     }
                 }
@@ -377,11 +377,11 @@ pub fn lower<'a>(
                 let mut guards = Vec::new();
                 let mut bindings: Vec<(Name, Value)> = Vec::new();
                 for ((pattern, domain, _), (_, cand)) in domains.iter().zip(&combo) {
-                    guards.push(Kera::In(Rc::clone(cand), Rc::clone(domain)).rc());
+                    guards.push(Kera::In(Arc::clone(cand), Arc::clone(domain)).rc());
                     let parts: Vec<KeraRef> = match (pattern, cand.as_ref()) {
-                        (Pattern::Name(_), _) => vec![Rc::clone(cand)],
+                        (Pattern::Name(_), _) => vec![Arc::clone(cand)],
                         (Pattern::Tuple(ids), Kera::Tuple(xs)) if ids.len() == xs.len() => {
-                            xs.iter().map(Rc::clone).collect()
+                            xs.iter().map(Arc::clone).collect()
                         }
                         (Pattern::Tuple(_), _) => {
                             return Err(format!(
@@ -396,7 +396,7 @@ pub fn lower<'a>(
                             .eval(part)
                             .map_err(|e| format!("`{}`: {e}", clause.rendered))?;
                         bindings.push((Name::from(id.name.clone()), value));
-                        low.bind_constant(&id.name, Rc::clone(part));
+                        low.bind_constant(&id.name, Arc::clone(part));
                     }
                 }
                 // The conditions the node sits under, decided for this
@@ -445,14 +445,14 @@ pub fn lower<'a>(
                     continue;
                 }
                 let action = action?;
-                let step = Kera::And(vec![Rc::clone(&action), changed(&subscript)]).rc();
+                let step = Kera::And(vec![Arc::clone(&action), changed(&subscript)]).rc();
                 out.push(Instance {
                     kind: raw.kind,
                     rendered: clause.rendered.clone(),
                     bindings,
                     guards,
                     action,
-                    subscript: Rc::clone(&subscript),
+                    subscript: Arc::clone(&subscript),
                     step,
                 });
             }
@@ -480,7 +480,7 @@ fn idents(pattern: &Pattern) -> impl Iterator<Item = &Ident> {
 /// violation, and a fair lasso was ruled out as unfair.
 fn changed(subscript: &KeraRef) -> KeraRef {
     let differs =
-        |x: &KeraRef| Kera::Not(Kera::Eq(Kera::Prime(Rc::clone(x)).rc(), Rc::clone(x)).rc()).rc();
+        |x: &KeraRef| Kera::Not(Kera::Eq(Kera::Prime(Arc::clone(x)).rc(), Arc::clone(x)).rc()).rc();
     if let Kera::Tuple(items) = subscript.as_ref() {
         return Kera::Or(items.iter().map(differs).collect()).rc();
     }
@@ -634,7 +634,7 @@ pub(crate) fn value_literal(
                 keys.push(kl.clone());
                 let test = Kera::Eq(var_node.clone(), kl).rc();
                 body = Some(match body {
-                    None => Kera::Ite(Rc::clone(&test), Rc::clone(&vl), vl).rc(),
+                    None => Kera::Ite(Arc::clone(&test), Arc::clone(&vl), vl).rc(),
                     Some(rest) => Kera::Ite(test, vl, rest).rc(),
                 });
             }
@@ -674,7 +674,7 @@ pub(crate) fn value_literal(
             let payload_sort = crate::sorts::variant_ctor_payload(sort, tag, tm)?;
             let value = value_literal(payload, payload_sort, tm, encoder, fresh)?;
             let node = Kera::Variant {
-                tag: tag.clone(),
+                tag: tag.clone().into(),
                 value,
             }
             .rc();

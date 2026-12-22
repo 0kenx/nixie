@@ -54,7 +54,7 @@
 //! once stuttering is allowed. Kept for parity runs, and named in every
 //! answer it gives.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use nixie_tla::kera::{Kera, KeraRef, Name, Temporal};
 
@@ -160,7 +160,7 @@ fn implies(a: KeraRef, b: KeraRef) -> KeraRef {
 }
 
 fn iff(a: KeraRef, b: KeraRef) -> KeraRef {
-    and(vec![implies(Rc::clone(&a), Rc::clone(&b)), implies(b, a)])
+    and(vec![implies(Arc::clone(&a), Arc::clone(&b)), implies(b, a)])
 }
 
 /// Build the lasso encoding of `init`/`next` for the property `prop` over
@@ -193,15 +193,15 @@ pub fn encode(
     unchanged: Option<KeraRef>,
 ) -> Lasso {
     let in_loop = v(IN_LOOP);
-    let in_loop_p = prime(Rc::clone(&in_loop));
+    let in_loop_p = prime(Arc::clone(&in_loop));
     // The stuttering step (issue #51): `[Next]_v` is `Next \/ UNCHANGED v`.
     // A stutter step is a step of the transition relation like any other –
     // the tableau reads it, `__InLoop` may turn true on it, a fairness
     // accumulator is not set by it (`<A>_v` requires `v` to change) – so
     // a loop that stutters is a lasso the search finds.
     let transition = match &unchanged {
-        Some(u) => or(vec![Rc::clone(&next), Rc::clone(u)]),
-        None => Rc::clone(&next),
+        Some(u) => or(vec![Arc::clone(&next), Arc::clone(u)]),
+        None => Arc::clone(&next),
     };
     let next = transition.clone();
 
@@ -239,10 +239,10 @@ pub fn encode(
 
     // ======== Init ========
     let mut init_parts: Vec<KeraRef> = vec![
-        Rc::clone(&init),
-        eq(Rc::clone(&in_loop), Kera::Bool(false).rc()),
+        Arc::clone(&init),
+        eq(Arc::clone(&in_loop), Kera::Bool(false).rc()),
     ];
-    init_parts.extend(saved.iter().map(|(x, s)| eq(Rc::clone(s), Rc::clone(x))));
+    init_parts.extend(saved.iter().map(|(x, s)| eq(Arc::clone(s), Arc::clone(x))));
     init_parts.extend(t.init.iter().cloned());
 
     // ======== Next ========
@@ -250,19 +250,19 @@ pub fn encode(
         next,
         // `__InLoop' \in BOOLEAN /\ __InLoop => __InLoop'`
         or(vec![
-            eq(Rc::clone(&in_loop_p), Kera::Bool(true).rc()),
-            eq(Rc::clone(&in_loop_p), Kera::Bool(false).rc()),
+            eq(Arc::clone(&in_loop_p), Kera::Bool(true).rc()),
+            eq(Arc::clone(&in_loop_p), Kera::Bool(false).rc()),
         ]),
-        implies(Rc::clone(&in_loop), Rc::clone(&in_loop_p)),
+        implies(Arc::clone(&in_loop), Arc::clone(&in_loop_p)),
     ];
     for (x, s) in &saved {
         // `__saved_x' = IF __InLoop' = __InLoop THEN __saved_x ELSE x`
         next_parts.push(eq(
-            prime(Rc::clone(s)),
+            prime(Arc::clone(s)),
             ite(
-                eq(Rc::clone(&in_loop_p), Rc::clone(&in_loop)),
-                Rc::clone(s),
-                Rc::clone(x),
+                eq(Arc::clone(&in_loop_p), Arc::clone(&in_loop)),
+                Arc::clone(s),
+                Arc::clone(x),
             ),
         ));
     }
@@ -281,24 +281,24 @@ pub fn encode(
         let taken_name = format!("{}taken_{i}", crate::fairness::AUX_PREFIX);
         aux.push(taken_name.clone());
         let taken = v(&taken_name);
-        init_parts.push(eq(Rc::clone(&taken), Kera::Bool(false).rc()));
+        init_parts.push(eq(Arc::clone(&taken), Kera::Bool(false).rc()));
         next_parts.push(eq(
-            prime(Rc::clone(&taken)),
+            prime(Arc::clone(&taken)),
             or(vec![
-                Rc::clone(&taken),
-                and(vec![Rc::clone(&in_loop_p), Rc::clone(&inst.step)]),
+                Arc::clone(&taken),
+                and(vec![Arc::clone(&in_loop_p), Arc::clone(&inst.step)]),
             ]),
         ));
     }
 
     // ======== LoopOK ========
-    let mut ok_parts: Vec<KeraRef> = vec![Rc::clone(&in_loop)];
-    ok_parts.extend(saved.iter().map(|(x, s)| eq(Rc::clone(x), Rc::clone(s))));
+    let mut ok_parts: Vec<KeraRef> = vec![Arc::clone(&in_loop)];
+    ok_parts.extend(saved.iter().map(|(x, s)| eq(Arc::clone(x), Arc::clone(s))));
     ok_parts.extend(t.close.iter().cloned());
     let loop_ok = and(ok_parts);
 
     // ======== the invariant ========
-    let invariant = implies(Rc::clone(&loop_ok), Rc::clone(&root.init));
+    let invariant = implies(Arc::clone(&loop_ok), Arc::clone(&root.init));
 
     Lasso {
         init: and(init_parts),
@@ -359,8 +359,8 @@ impl Tableau {
         // `createPropositionalOperNodeExs`, whose arguments are the
         // children's **current** values, which the box/diamond equations
         // then read at the next state through their own `node'`.
-        self.init.push(eq(Rc::clone(&x), Rc::clone(&d)));
-        self.next.push(eq(prime(Rc::clone(&x)), d));
+        self.init.push(eq(Arc::clone(&x), Arc::clone(&d)));
+        self.next.push(eq(prime(Arc::clone(&x)), d));
         x
     }
 
@@ -370,7 +370,7 @@ impl Tableau {
     fn build(&mut self, t: &Temporal) -> KeraRef {
         nixie_core::stack_guard!(Kera::Bool(false).rc());
         match t {
-            Temporal::Node(k) => Rc::clone(k),
+            Temporal::Node(k) => Arc::clone(k),
             Temporal::Always(inner) | Temporal::Eventually(inner) => {
                 let is_box = matches!(t, Temporal::Always(_));
                 let arg = self.build(inner);
@@ -403,17 +403,17 @@ impl Tableau {
                 // is exact in every case – `prev@0` is the neutral element
                 // the product starts from – and adds lassoes, never removes
                 // one. (Found while testing fairness, issue #47.)
-                self.init.push(eq(Rc::clone(&prev), initial));
+                self.init.push(eq(Arc::clone(&prev), initial));
                 // node <=> outer(arg, node') – a `Next` equation only: it
                 // reads the node's next value. (`Init` sets just the
                 // unroll lookback above; Apalache's `nextExs` carry this
                 // one and its `initExs` do not.)
                 self.next.push(eq(
-                    Rc::clone(&node),
+                    Arc::clone(&node),
                     if is_box {
-                        and(vec![Rc::clone(&arg), prime(Rc::clone(&node))])
+                        and(vec![Arc::clone(&arg), prime(Arc::clone(&node))])
                     } else {
-                        or(vec![Rc::clone(&arg), prime(Rc::clone(&node))])
+                        or(vec![Arc::clone(&arg), prime(Arc::clone(&node))])
                     },
                 ));
                 // unroll <=> outer(prev, inner(InLoop', arg)) – on the
@@ -428,52 +428,52 @@ impl Tableau {
                 // `[](x = 9)` on a two-cycle "held".
                 let unroll_def = if is_box {
                     and(vec![
-                        Rc::clone(&prev),
-                        or(vec![not(Rc::clone(&in_loop_p)), Rc::clone(&arg)]),
+                        Arc::clone(&prev),
+                        or(vec![not(Arc::clone(&in_loop_p)), Arc::clone(&arg)]),
                     ])
                 } else {
                     or(vec![
-                        Rc::clone(&prev),
-                        and(vec![Rc::clone(&in_loop_p), Rc::clone(&arg)]),
+                        Arc::clone(&prev),
+                        and(vec![Arc::clone(&in_loop_p), Arc::clone(&arg)]),
                     ])
                 };
-                self.next.push(eq(Rc::clone(&unroll), unroll_def));
+                self.next.push(eq(Arc::clone(&unroll), unroll_def));
                 // prev' = unroll
                 self.next
-                    .push(eq(prime(Rc::clone(&prev)), Rc::clone(&unroll)));
+                    .push(eq(prime(Arc::clone(&prev)), Arc::clone(&unroll)));
                 // close: unroll => node (box) / node => unroll (diamond);
                 // prev = unroll
                 self.close.push(if is_box {
-                    implies(Rc::clone(&unroll), Rc::clone(&node))
+                    implies(Arc::clone(&unroll), Arc::clone(&node))
                 } else {
-                    implies(Rc::clone(&node), Rc::clone(&unroll))
+                    implies(Arc::clone(&node), Arc::clone(&unroll))
                 });
-                self.close.push(eq(Rc::clone(&prev), Rc::clone(&unroll)));
+                self.close.push(eq(Arc::clone(&prev), Arc::clone(&unroll)));
                 node
             }
             Temporal::Not(inner) => {
                 let a = self.build(inner);
-                self.node_var(|| not(Rc::clone(&a)))
+                self.node_var(|| not(Arc::clone(&a)))
             }
             Temporal::And(a, b) => {
                 let (x, y) = (self.build(a), self.build(b));
-                self.node_var(|| and(vec![Rc::clone(&x), Rc::clone(&y)]))
+                self.node_var(|| and(vec![Arc::clone(&x), Arc::clone(&y)]))
             }
             Temporal::Or(a, b) => {
                 let (x, y) = (self.build(a), self.build(b));
-                self.node_var(|| or(vec![Rc::clone(&x), Rc::clone(&y)]))
+                self.node_var(|| or(vec![Arc::clone(&x), Arc::clone(&y)]))
             }
             Temporal::Implies(a, b) => {
                 let (x, y) = (self.build(a), self.build(b));
-                self.node_var(|| implies(Rc::clone(&x), Rc::clone(&y)))
+                self.node_var(|| implies(Arc::clone(&x), Arc::clone(&y)))
             }
             Temporal::Equiv(a, b) => {
                 let (x, y) = (self.build(a), self.build(b));
-                self.node_var(|| iff(Rc::clone(&x), Rc::clone(&y)))
+                self.node_var(|| iff(Arc::clone(&x), Arc::clone(&y)))
             }
             Temporal::Ite(c, t, e) => {
                 let (c, x, y) = (self.build(c), self.build(t), self.build(e));
-                self.node_var(|| ite(Rc::clone(&c), Rc::clone(&x), Rc::clone(&y)))
+                self.node_var(|| ite(Arc::clone(&c), Arc::clone(&x), Arc::clone(&y)))
             }
         }
     }
@@ -485,8 +485,8 @@ impl Tableau {
         let init_name = self.fresh(INIT_SUFFIX);
         self.node_vars.push(init_name.clone());
         let init = v(&init_name);
-        self.init.push(eq(Rc::clone(&init), Rc::clone(&node)));
-        self.next.push(unchanged(Rc::clone(&init)));
+        self.init.push(eq(Arc::clone(&init), Arc::clone(&node)));
+        self.next.push(unchanged(Arc::clone(&init)));
         Root {
             init,
             init_name: Name::from(init_name),

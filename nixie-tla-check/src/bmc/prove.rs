@@ -68,6 +68,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use nixie_core::{TermId, TermManager};
 use nixie_solver::{Model, Solver, SolverResult};
@@ -262,7 +263,7 @@ impl<'g> Envs<'g> {
                 Temporal::Node(k) => {
                     let mut stack = vec![k];
                     while let Some(k) = stack.pop() {
-                        if !seen.insert(Rc::as_ptr(k)) {
+                        if !seen.insert(Arc::as_ptr(k)) {
                             continue;
                         }
                         match k.as_ref() {
@@ -1417,10 +1418,10 @@ impl ObsNode {
         let mut node = self;
         let mut asked: Vec<*const Kera> = Vec::new();
         for (k, v) in demands {
-            if asked.contains(&Rc::as_ptr(k)) {
+            if asked.contains(&Arc::as_ptr(k)) {
                 continue;
             }
-            asked.push(Rc::as_ptr(k));
+            asked.push(Arc::as_ptr(k));
             // A row here would mean a reference edge demanded fewer leaves
             // while answering alike, which the demand determinism rules out.
             debug_assert!(
@@ -1428,9 +1429,9 @@ impl ObsNode {
                 "a demand sequence extends a complete one"
             );
             if node.leaf.is_none() {
-                node.leaf = Some(Rc::clone(k));
+                node.leaf = Some(Arc::clone(k));
             }
-            debug_assert!(node.leaf.as_ref().map(Rc::as_ptr) == Some(Rc::as_ptr(k)));
+            debug_assert!(node.leaf.as_ref().map(Arc::as_ptr) == Some(Arc::as_ptr(k)));
             let slot = if *v { &mut node.yes } else { &mut node.no };
             node = slot.get_or_insert_with(|| Box::new(ObsNode::root()));
         }
@@ -1530,7 +1531,7 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
         // evaluated or served from the memo.
         let mut demands: Vec<(KeraRef, bool)> = Vec::new();
         let mut leaf = |k: &KeraRef, record: bool| -> Res<bool> {
-            let key = Rc::as_ptr(k);
+            let key = Arc::as_ptr(k);
             let v = if let Some(&v) = leaf_memo.get(&key) {
                 v
             } else {
@@ -1549,7 +1550,7 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
                 v
             };
             if record {
-                demands.push((Rc::clone(k), v));
+                demands.push((Arc::clone(k), v));
             }
             Ok(v)
         };

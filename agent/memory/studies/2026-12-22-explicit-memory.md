@@ -95,13 +95,49 @@ above.
 Not measured when this was written: the corpus on eight threads against
 `main`, the shipped (LTO) profile, and the large graphs to their end.
 
+## The second round
+
+**Branch:** `perf/tla-explicit-speed`, on `main` after #291. It replaces
+some of the above: the packed copies (`flat.rs`, `explicit/packed.rs`) are
+gone, and a memo generation is 2^10.
+
+**One set of terms for all the threads.** `KeraRef` is an `Arc`. What a
+search writes in a term is only what its memo nodes keep, so a node holds a
+table per thread, on lines of its own, and the shared one. The counts that
+every evaluation takes – the set of variables, the recursive definitions –
+are of each thread's own allocation, or the threads would pass a line about.
+
+**A distinct node is made once** (`lower/shared.rs`): hash-consing where
+the lowering leaves a finished node. While `Next` is marked for the names of
+its steps, only nodes that are values by their kind are shared.
+
+**A node is six words**, from ten: a name is 8 bytes, and the widest
+variants are boxed. An assertion holds the size.
+
+**The folder's table is of indices**, its entries two words in chunks. A
+table of the entries was 40 % of the preparation's peak.
+
+**What mentions `'` is read once.** `ENABLED` made an enumerator each time it
+was evaluated, which walked the whole action to learn it: over half the run
+on the model with the most properties.
+
+**The evaluator reads in place**: a comparison, a membership or an index of
+a variable's entry does not clone it; values compare by allocation first;
+`NIXIE_TLA_DEBUG_ROWS` was looked up in the environment per successor.
+
+| | `main` before both | first round | second |
+|---|---:|---:|---:|
+| largest model, 1 thread, 1,200 states | 693 MB, 38.7 G | 366 MB, 38.2 G | **181 MB, 34.3 G** |
+| most properties, 1 thread, 1,200 | 1,455 MB, 87.3 G | 758 MB, 81.4 G | **260 MB, 31.8 G** |
+| largest model, 8 threads, 5,000 | 2,498 MB, 129.7 G | 1,038 MB, 126.0 G | **347 MB, 104.2 G** |
+| most properties, 8 threads, 5,000 | 3,264 MB, 215.0 G | 1,588 MB, 166.3 G | **267 MB, 58.8 G** |
+
+The generation of 2^10 costs 2.7 % of the instructions 2^14 does and saves
+13 % of the memory (largest model, 8 threads, 8,000 states, before the rest).
+Output was the same on the twelve cells measured. The corpus was not run.
+
 ## What was left
 
-- **A thread's copy**, now the largest part with eight threads on the model
-  with the most properties: 112 MB each. What is in it is the step
-  conjuncts, which every thread reads. `Kera` is 64 bytes and 16-aligned
-  for the `i128` in a value; 48 would need the value and the two widest
-  variants boxed, across the encoder too. Not done.
 - **Binders renamed apart** keep copies of one definition from being one
   entry. Numbering binders by depth would merge them, and would have to be
   right about capture.

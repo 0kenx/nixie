@@ -532,8 +532,10 @@ rather than slipping through a catch-all.
     given to N threads, the calling thread among them, and **merged** once
     they are all done; a layer of fewer than 32 states is the calling
     thread's own, a wake-up costing more than its expansion. The calling
-    thread lowers the specification once; each other thread builds its own
-    copy of the lowered terms (their memo tables are each thread's own),
+    thread lowers the specification once, each distinct node made once
+    (`Lowerer::with_shared_terms`; not for the SMT encoder, which types a
+    node by where it stands), and every thread reads those terms, a memo
+    node holding a table for each thread; each thread
     keeps its own enumerator and evaluators, and reads the search's tables
     without a lock, nothing writing them meanwhile: a successor whose row
     the index holds is known at once, and any other is a candidate, its

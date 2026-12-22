@@ -270,7 +270,7 @@ fn a_member_with_arguments_through_a_substituting_instance_binds_each_to_its_own
     let mut env = nixie_tla::Env::default();
     env.insert("v".into(), nixie_tla::Value::Int(4));
     env.insert("w".into(), nixie_tla::Value::Int(3));
-    let vars = std::rc::Rc::new(
+    let vars = std::sync::Arc::new(
         ["v", "w"]
             .into_iter()
             .map(nixie_tla::Name::from)
@@ -523,7 +523,7 @@ fn shape(t: &nixie_tla::Temporal, out: &mut String) {
             let mut stack = vec![k];
             let mut seen = std::collections::HashSet::new();
             while let Some(x) = stack.pop() {
-                if !seen.insert(std::rc::Rc::as_ptr(x)) {
+                if !seen.insert(std::sync::Arc::as_ptr(x)) {
                     continue;
                 }
                 if let nixie_tla::Kera::Var(n) = x.as_ref()
@@ -700,7 +700,7 @@ fn a_call_of_another_modules_operator_of_the_same_name_is_not_a_recursion() {
     let mut stack = vec![&next];
     let mut seen = std::collections::HashSet::new();
     while let Some(x) = stack.pop() {
-        if !seen.insert(std::rc::Rc::as_ptr(x)) {
+        if !seen.insert(std::sync::Arc::as_ptr(x)) {
             continue;
         }
         if let nixie_tla::Kera::RecCall { name, .. } = x.as_ref()
