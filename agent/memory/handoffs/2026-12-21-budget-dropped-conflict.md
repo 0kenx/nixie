@@ -143,16 +143,16 @@ over `main`'s (`f7a1f56ac4343438`).
 5. Not an issue yet, and worth one: the dense core grinds on a graph it has
    already refuted. It no longer matters on this path; it would on any
    other that keeps feeding an inconsistent theory.
-6. Not an issue yet: `pete_5s_family_instance_is_unsat` takes 128 s alone on
+6. **#286**: `pete_5s_family_instance_is_unsat` takes 128 s alone on
    today's `main` against 79.5 s before the dependency bump, and the suite's
    180 s cap is at the edge of every run of it at nextest's default twenty
    threads on a loaded box. The config's own precedent is a wider budget for
-   a known-slow test (`.config/nextest.toml`); worth an issue.
-7. Not an issue yet: `just verify`'s recursion audit leaves twelve gigabytes
-   of MIR checks in a checkout's `target/debug` (outside the pool, by the
-   guide's §5). `just clean` "frees little" there; `rm -rf target/debug`
-   frees it and deletes the binaries 147 tests spawn – rebuild before the
-   next suite run.
+   a known-slow test (`.config/nextest.toml`); and the 60 % is its own
+   question.
+7. **#287**: `just verify`'s recursion audit leaves twelve gigabytes of MIR
+   checks in a checkout's `target/debug` (outside the pool, by the guide's
+   §5). `just clean` "frees little" there; `rm -rf target/debug` frees it and
+   deletes the binaries 147 tests spawn – rebuild before the next suite run.
 
 ## Corrections made during the day
 
