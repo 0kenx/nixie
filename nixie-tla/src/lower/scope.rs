@@ -309,16 +309,32 @@ impl<'a> Lowerer<'a> {
     /// definition's parameter, by a `LET` kept for an evaluating consumer –
     /// for the level rule of the action names ([`Self::with_action_names`]):
     /// SANY reads each as of the constant level.
-    pub(crate) fn bound_surface_names(&self) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for scope in &self.scopes {
-            for (name, binding) in scope {
-                if matches!(binding, Binding::Bound(_) | Binding::Value(_)) && !out.contains(name) {
-                    out.push(name.clone());
-                }
-            }
+    ///
+    /// Sorted, and shared with every other application under the same names.
+    pub(crate) fn bound_surface_names(&mut self) -> Rc<[String]> {
+        use std::hash::BuildHasher as _;
+        let mut names: Vec<&String> = self
+            .scopes
+            .iter()
+            .flatten()
+            .filter(|(_, b)| matches!(b, Binding::Bound(_) | Binding::Value(_)))
+            .map(|(name, _)| name)
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        // A slice of the names and one of references to them hash alike.
+        let state = crate::eval::BuildHasher::default();
+        let hash = state.hash_one(names.as_slice());
+        if let Some(known) = self
+            .bound_names
+            .find(hash, |k| k.iter().eq(names.iter().copied()))
+        {
+            return Rc::clone(known);
         }
-        out
+        let list: Rc<[String]> = names.into_iter().cloned().collect();
+        self.bound_names
+            .insert_unique(hash, Rc::clone(&list), |k| state.hash_one(&**k));
+        list
     }
 
     /// The module the expression being lowered is written in: the innermost

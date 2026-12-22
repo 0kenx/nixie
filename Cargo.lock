@@ -2084,6 +2084,7 @@ name = "nixie-tla"
 version = "0.4.4"
 dependencies = [
  "foldhash",
+ "hashbrown 0.17.2",
  "nixie-base",
  "nixie-tla-syntax",
  "thiserror",
@@ -2095,6 +2096,7 @@ version = "0.4.4"
 dependencies = [
  "axum",
  "foldhash",
+ "hashbrown 0.17.2",
  "http",
  "mimalloc",
  "nixie-core",

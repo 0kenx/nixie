@@ -44,6 +44,44 @@ impl From<EvalErrorKind> for Stuck {
     }
 }
 
+/// Whether each node met mentions `'`, for the enumerator's asking: every
+/// thread keeps one for a term of a million nodes, so an entry is one word
+/// – the node's address, whose lowest bit an aligned node leaves free, and
+/// the answer in it – and a node that answers for itself has none.
+#[derive(Default)]
+struct Primes(hashbrown::HashTable<usize>);
+
+impl Primes {
+    fn hash(at: usize) -> u64 {
+        use std::hash::BuildHasher as _;
+        nixie_tla::BuildHasher::default().hash_one(at)
+    }
+
+    /// What is known of `t`.
+    fn get(&self, t: &KeraRef) -> Option<bool> {
+        if matches!(t.as_ref(), Kera::Prime(_)) {
+            return Some(true);
+        }
+        if t.children().next().is_none() {
+            return Some(false);
+        }
+        let at = Rc::as_ptr(t) as usize;
+        self.0
+            .find(Self::hash(at), |e| e & !1 == at)
+            .map(|e| e & 1 == 1)
+    }
+
+    /// Record the answer for `t`, of which nothing is known.
+    fn insert(&mut self, t: &KeraRef, mentions: bool) {
+        const { assert!(std::mem::align_of::<Kera>() > 1) };
+        let at = Rc::as_ptr(t) as usize;
+        self.0
+            .insert_unique(Self::hash(at), at | usize::from(mentions), |e| {
+                Self::hash(e & !1)
+            });
+    }
+}
+
 /// How deep the walk of one action's structure may go: a guard against a
 /// term nested past reason, as the evaluator has one.
 const MAX_NESTING: usize = 10_000;
@@ -59,7 +97,7 @@ pub(crate) struct Gen {
     /// done, unassigns what was added after it – a SAT solver's trail.
     trail: Vec<Name>,
     /// Whether a (shared, immutable) node mentions `'` anywhere below it.
-    primes: HashMap<*const Kera, bool>,
+    primes: Primes,
     /// Whether the walk stops at the first branch instead of taking it:
     /// enabledness only, no successor built. Set by [`Gen::enabled`].
     probe: bool,
@@ -125,7 +163,7 @@ impl Gen {
             vars,
             nesting: 0,
             trail: Vec::new(),
-            primes: HashMap::default(),
+            primes: Primes::default(),
             probe: false,
             complete: true,
             actions: None,
@@ -197,35 +235,30 @@ impl Gen {
     /// Whether `t` mentions `'`: cached per node, the terms being shared
     /// and fixed for the run.
     fn has_prime(&mut self, t: &KeraRef) -> bool {
-        if let Some(&b) = self.primes.get(&Rc::as_ptr(t)) {
+        if let Some(b) = self.primes.get(t) {
             return b;
         }
         // Post-order with an explicit stack: a lowered term is
         // user-controlled, and its depth is not this function's to bound.
         let mut stack: Vec<(&KeraRef, bool)> = vec![(t, false)];
         while let Some((x, expanded)) = stack.pop() {
-            let key = Rc::as_ptr(x);
-            if self.primes.contains_key(&key) {
-                continue;
-            }
-            if matches!(x.as_ref(), Kera::Prime(_)) {
-                self.primes.insert(key, true);
+            if self.primes.get(x).is_some() {
                 continue;
             }
             let mut kids = x.as_ref().children();
             if expanded {
-                let b = kids.any(|c| self.primes.get(&Rc::as_ptr(c)).copied().unwrap_or(false));
-                self.primes.insert(key, b);
+                let b = kids.any(|c| self.primes.get(c).unwrap_or(false));
+                self.primes.insert(x, b);
             } else {
                 stack.push((x, true));
                 for c in kids {
-                    if !self.primes.contains_key(&Rc::as_ptr(c)) {
+                    if self.primes.get(c).is_none() {
                         stack.push((c, false));
                     }
                 }
             }
         }
-        self.primes.get(&Rc::as_ptr(t)).copied().unwrap_or(false)
+        self.primes.get(t).unwrap_or(false)
     }
 
     /// Whether a disjunction or an existential is first read as a guard:
@@ -999,6 +1032,33 @@ impl Gen {
                     if mode == Mode::Action { "'" } else { "" }
                 )))
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Primes, Rc};
+    use nixie_tla::{Kera, KeraRef, Name};
+
+    /// An answer is the node's own, either way, and a node that answers for
+    /// itself is known without one.
+    #[test]
+    fn a_node_s_answer_is_its_own() {
+        let x = Kera::Var(Name::from("x")).rc();
+        let primed = Kera::Prime(Rc::clone(&x)).rc();
+        let mut primes = Primes::default();
+        assert_eq!(primes.get(&x), Some(false));
+        assert_eq!(primes.get(&primed), Some(true));
+        let nodes: Vec<KeraRef> = (0..200)
+            .map(|i| Kera::Not(Rc::clone(if i % 3 == 0 { &primed } else { &x })).rc())
+            .collect();
+        for (i, t) in nodes.iter().enumerate() {
+            assert_eq!(primes.get(t), None);
+            primes.insert(t, i % 3 == 0);
+        }
+        for (i, t) in nodes.iter().enumerate() {
+            assert_eq!(primes.get(t), Some(i % 3 == 0));
         }
     }
 }

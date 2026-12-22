@@ -378,7 +378,10 @@ rather than slipping through a catch-all.
     enumeration, and the same successor came out once per component
     changed. The states are kept collapsed (each
     variable's distinct values once, a state the row of their indices),
-    and the index from states to their rows is exact: no fingerprint. The outcome `NoError` is a proof for the
+    and the index from states to their rows is exact: no fingerprint.
+    A memoised subterm's values are a cache of bounded size
+    (`nixie_tla::memo`): what it forgets is evaluated again, and no answer
+    rests on what it holds. The outcome `NoError` is a proof for the
     configuration: the reachable states were exhausted. It rests on the
     evaluator and this enumeration, not on the solver; `--length` is not
     used, and a state space past `--max-states` (default 50,000,000) is
@@ -402,7 +405,9 @@ rather than slipping through a catch-all.
     split or whole as TLC can
     enumerate the bound with no state under that binding. The lowerer
     leaves the marks the engine reads (`nixie-tla/src/lower/actions.rs`),
-    and they follow their nodes through the folding passes by identity. A
+    each holding its node until the term's marks are taken – an address
+    alone is another node's once the first is dropped – and they follow
+    their nodes through the folding passes by identity. A
     `CHOOSE` is TLC's: the least satisfying member in TLC's order of values
     (`Value.compareTo`: by size first for sets, tuples, records and
     functions), which `nixie_tla::Value` is ordered by, so that a choice

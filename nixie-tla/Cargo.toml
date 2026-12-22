@@ -23,6 +23,8 @@ thiserror = { workspace = true, default-features = true }
 # standard library's SipHash, hashing was a sixth of the explicit-state
 # engine's time. Fx is the workspace's hasher for such keys.
 foldhash = { workspace = true }
+# `HashTable`: tables of indices, or of entries that hold their own key.
+hashbrown = { workspace = true }
 
 [lints]
 workspace = true

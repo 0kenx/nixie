@@ -7,6 +7,7 @@
 
 pub mod arena;
 pub mod bmc;
+mod compact;
 pub mod encode;
 pub mod explicit;
 pub mod fairness;

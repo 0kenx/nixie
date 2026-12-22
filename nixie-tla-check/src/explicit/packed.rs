@@ -3,7 +3,10 @@
 //! The specification is lowered once, by the calling thread, and the other
 //! threads of the search each build their own copy of what it prepared:
 //! the lowered terms as [`FlatTerm`]s, each node after its children, and
-//! the rest as it is. A copy is the lowering's result at the cost of the
+//! the rest as it is. A property is copied as what is read during the
+//! search – its safety conjuncts – and its formula is not: it is read once
+//! the search is over, and off the specification the threads were made
+//! from, where a large model's properties are most of its nodes. A copy is the lowering's result at the cost of the
 //! copies; a thread that lowered again paid the lowering a second time,
 //! and at eight threads seven of them were four fifths of a small
 //! specification's whole run.
@@ -13,7 +16,7 @@ use super::{Spec, Split};
 use crate::fairness::{Instance, Kind};
 use nixie_tla::Set;
 use nixie_tla::Value;
-use nixie_tla::flat::{Decoded, Encoder, FlatTemporals, FlatTerm};
+use nixie_tla::flat::{Decoded, Encoder, FlatTerm};
 use nixie_tla::kera::{Kera, KeraRef, Name, RecDef};
 use std::rc::Rc;
 
@@ -46,11 +49,7 @@ pub(crate) struct Packed {
     pub invariants: Vec<(String, u32)>,
     /// The action invariants.
     pub action_invariants: Vec<(String, u32)>,
-    /// Every temporal property, in one array.
-    pub temporals: FlatTemporals,
-    /// The temporal properties.
-    pub properties: Vec<(String, u32)>,
-    /// Per property: its safety conjuncts, and the rest.
+    /// Per property: its safety conjuncts.
     pub split: Vec<PackedSplit>,
     /// The fairness clauses, instantiated.
     pub fairness: Vec<PackedInstance>,
@@ -65,14 +64,14 @@ pub(crate) struct Packed {
     pub roles: Vec<(u32, PackedRole)>,
 }
 
-/// A property's safety conjuncts, and what is left of it for the graph.
+/// A property's safety conjuncts.
 pub(crate) struct PackedSplit {
+    /// The property, as a message names it.
+    pub name: String,
     /// The `P` of each `[]P`: read in every state.
     pub states: Vec<u32>,
     /// The `[A]_v` of each `[][A]_v`: read on every step.
     pub steps: Vec<u32>,
-    /// The other conjuncts, for the graph search.
-    pub rest: Option<u32>,
 }
 
 /// A fairness clause instantiated ([`Instance`]).
@@ -125,7 +124,9 @@ pub(crate) enum PackedRole {
 impl Spec {
     /// The specification as its threads are handed it.
     pub(crate) fn packed(&self) -> Result<Packed, String> {
-        let mut enc = Encoder::new();
+        // A role is read by its node's identity, so a node with one is an
+        // entry of its own; every other is one entry with those alike.
+        let mut enc = Encoder::keeping(self.actions.nodes());
         let init = enc.push(&self.init)?;
         let next = enc.push(&self.next)?;
         let one = |enc: &mut Encoder,
@@ -141,17 +142,12 @@ impl Spec {
             .iter()
             .map(|i| one(&mut enc, i))
             .collect::<Result<_, _>>()?;
-        let mut temporals = FlatTemporals::default();
-        let properties = self
-            .properties
-            .iter()
-            .map(|(n, t)| Ok::<_, String>((n.clone(), temporals.push(t, &mut enc)?)))
-            .collect::<Result<Vec<_>, _>>()?;
         let split = self
             .split
             .iter()
             .map(|sp| {
                 Ok::<PackedSplit, String>(PackedSplit {
+                    name: sp.name.clone(),
                     states: sp
                         .states
                         .iter()
@@ -162,11 +158,6 @@ impl Spec {
                         .iter()
                         .map(|t| enc.push(t))
                         .collect::<Result<_, _>>()?,
-                    rest: sp
-                        .rest
-                        .as_ref()
-                        .map(|t| temporals.push(t, &mut enc))
-                        .transpose()?,
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -263,8 +254,6 @@ impl Spec {
             next,
             invariants,
             action_invariants,
-            temporals,
-            properties,
             split,
             fairness,
             state_constraints,
@@ -279,7 +268,6 @@ impl Spec {
     /// them, without the lowering.
     pub(crate) fn unpacked(p: &Packed) -> Result<Spec, String> {
         let terms: Decoded = p.terms.build_shared(&p.memos)?;
-        let temporals = p.temporals.build(&terms)?;
         let term = |i: u32| terms.get(i);
         let var_set: Rc<Set<Name>> = Rc::new(p.var_set.iter().cloned().collect());
         let recursive: Rc<nixie_tla::Map<String, RecDef>> = Rc::new(
@@ -327,16 +315,13 @@ impl Spec {
                 .iter()
                 .map(|(n, i)| Ok((n.clone(), term(*i)?)))
                 .collect::<Result<_, String>>()?,
-            properties: p
-                .properties
-                .iter()
-                .map(|(n, i)| Ok((n.clone(), FlatTemporals::get(&temporals, *i)?)))
-                .collect::<Result<_, String>>()?,
+            properties: Vec::new(),
             split: p
                 .split
                 .iter()
                 .map(|sp| {
                     Ok(Split {
+                        name: sp.name.clone(),
                         states: sp
                             .states
                             .iter()
@@ -347,10 +332,7 @@ impl Spec {
                             .iter()
                             .map(|&i| term(i))
                             .collect::<Result<_, _>>()?,
-                        rest: sp
-                            .rest
-                            .map(|i| FlatTemporals::get(&temporals, i))
-                            .transpose()?,
+                        rest: None,
                     })
                 })
                 .collect::<Result<_, String>>()?,
@@ -469,9 +451,8 @@ Visits == [](x = 0 ~> x = 1)
             assert_eq!(na, nb);
             same(a, b);
         }
-        for (a, b) in copy.properties.iter().zip(&prepared.properties) {
-            assert_eq!(format!("{:?}", a.1), format!("{:?}", b.1));
-        }
+        // The formulas stay with the specification the copy was made of.
+        assert!(copy.properties.is_empty() && !prepared.properties.is_empty());
         for (a, b) in copy.split.iter().zip(&prepared.split) {
             assert_eq!(a.states.len(), b.states.len());
             assert_eq!(a.steps.len(), b.steps.len());
@@ -481,7 +462,7 @@ Visits == [](x = 0 ~> x = 1)
             for (x, y) in a.steps.iter().zip(&b.steps) {
                 same(x, y);
             }
-            assert_eq!(format!("{:?}", a.rest), format!("{:?}", b.rest));
+            assert!(a.rest.is_none());
         }
         for (a, b) in copy.fairness.iter().zip(&prepared.fairness) {
             assert_eq!(a.rendered, b.rendered);
@@ -522,33 +503,6 @@ Visits == [](x = 0 ~> x = 1)
         for sp in &spec.split {
             out.extend(sp.states.iter().cloned());
             out.extend(sp.steps.iter().cloned());
-        }
-        // The properties' leaves: a temporal property is a small tree.
-        for (_, t) in &spec.properties {
-            let mut stack = vec![t];
-            while let Some(node) = stack.pop() {
-                if let nixie_tla::Temporal::Node(k) = node {
-                    out.push(Rc::clone(k));
-                }
-                match node {
-                    nixie_tla::Temporal::Node(_) => {}
-                    nixie_tla::Temporal::Always(a)
-                    | nixie_tla::Temporal::Eventually(a)
-                    | nixie_tla::Temporal::Not(a) => stack.push(a),
-                    nixie_tla::Temporal::And(a, b)
-                    | nixie_tla::Temporal::Or(a, b)
-                    | nixie_tla::Temporal::Implies(a, b)
-                    | nixie_tla::Temporal::Equiv(a, b) => {
-                        stack.push(a);
-                        stack.push(b);
-                    }
-                    nixie_tla::Temporal::Ite(a, b, c) => {
-                        stack.push(a);
-                        stack.push(b);
-                        stack.push(c);
-                    }
-                }
-            }
         }
         for inst in &spec.fairness {
             out.extend(inst.guards.iter().cloned());
