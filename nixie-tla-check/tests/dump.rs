@@ -23,15 +23,20 @@ use nixie_tla_syntax::{BehaviorSpec, LoadedSpec};
 /// Check `src` under `cfg`, writing the state graph to a file of its own.
 fn dump(src: &str, cfg: &str) -> (Verdict, Stats, String) {
     let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(src).expect("parses"));
+    dump_loaded(&spec, cfg)
+}
+
+/// A loaded specification under `cfg`, its graph written as above.
+fn dump_loaded(spec: &LoadedSpec, cfg: &str) -> (Verdict, Stats, String) {
     let module = spec.root_module().expect("a root module");
     let config = nixie_tla_syntax::parse_config(cfg).expect("config parses");
     let BehaviorSpec::Temporal(name) = &config.behavior else {
         panic!("the configuration names a SPECIFICATION");
     };
     let form = nixie_tla_syntax::safety_form_under(
-        &spec,
+        spec,
         module,
-        &nixie_tla_syntax::check_spec(&spec),
+        &nixie_tla_syntax::check_spec(spec),
         name,
         &|_| None,
     )
@@ -44,7 +49,7 @@ fn dump(src: &str, cfg: &str) -> (Verdict, Stats, String) {
         subscript: None,
     };
     let prepared = explicit::Spec::prepare(
-        &spec,
+        spec,
         module,
         &roles,
         &config.invariants,
@@ -68,6 +73,21 @@ fn dump(src: &str, cfg: &str) -> (Verdict, Stats, String) {
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let _ = std::fs::remove_file(&path);
     (v, stats, text)
+}
+
+/// The modules, loaded from a directory of their own.
+fn loaded(files: &[(&str, &str)], root: &str) -> LoadedSpec {
+    let dir = std::env::temp_dir().join(format!("nixie-tla-dump-modules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    for (name, body) in files {
+        std::fs::write(dir.join(format!("{name}.tla")), body).expect("a module is written");
+    }
+    let spec = nixie_tla_syntax::Loader::new()
+        .load(&dir.join(format!("{root}.tla")))
+        .expect("loads");
+    let _ = std::fs::remove_dir_all(&dir);
+    spec
 }
 
 // ======== a reader of what TLC writes, as the machine tests read it ========
@@ -250,6 +270,54 @@ fn the_dump_is_tlc_dump_of_the_probe() {
     assert_eq!(stats.dumped, Some((96, 936)), "states and steps written");
     assert_eq!(want_states.len(), 96);
     assert_eq!(want_steps.len(), 480);
+}
+
+/// A role read in a module that `EXTENDS` the model, as every `<Model>Checks.tla`
+/// of mitos is checked: SANY wraps none of the model's definitions in a
+/// substitution node for an `EXTENDS`, and TLC's walk enters them as it
+/// enters any definition's. So the steps carry the actions' names. The model
+/// was entered through the instance machinery, which marks a member of a
+/// module that declares variables as one whole action – and every step was
+/// `Next`.
+#[test]
+fn a_dump_through_an_extending_module_names_the_steps_as_the_model_does() {
+    let spec = loaded(
+        &[
+            (
+                "Model",
+                r"---- MODULE Model ----
+VARIABLE x
+Init == x = 0
+Go == x < 2 /\ x' = x + 1
+Back == x > 0 /\ x' = x - 1
+Next == Go \/ Back
+Spec == Init /\ [][Next]_x
+====",
+            ),
+            (
+                "ModelChecks",
+                r"---- MODULE ModelChecks ----
+EXTENDS Model
+Whole == x <= 2
+====",
+            ),
+        ],
+        "ModelChecks",
+    );
+    let (v, stats, dot) = dump_loaded(&spec, "SPECIFICATION Spec\nINVARIANT Whole\n");
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    assert_eq!(
+        stats.dumped,
+        Some((3, 4)),
+        "three states, every step between them"
+    );
+    let mut names: Vec<(String, usize)> = names(&dot).into_iter().collect();
+    names.sort();
+    assert_eq!(
+        names,
+        vec![("Back".to_string(), 2), ("Go".to_string(), 2)],
+        "every step under its action's name, none under `Next`"
+    );
 }
 
 /// The file is TLC's format through and through: the head, a filled node for

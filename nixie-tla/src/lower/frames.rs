@@ -184,6 +184,26 @@ impl<'a> Lowerer<'a> {
                     applied,
                 } => {
                     if self.inline_depth >= self.max_inline_depth {
+                        // `NIXIE_TLA_DEBUG_INLINE=1`: the definitions open
+                        // at the limit, outermost first.
+                        if std::env::var_os("NIXIE_TLA_DEBUG_INLINE").is_some() {
+                            let open: Vec<String> = self
+                                .inline_open
+                                .iter()
+                                .filter_map(|o| o.as_ref())
+                                .map(|a| match a {
+                                    ActionInlined::Whole(n) => format!("{n}[whole]"),
+                                    ActionInlined::Applied { name, args, .. } => {
+                                        format!("{name}/{}", args.len())
+                                    }
+                                })
+                                .collect();
+                            eprintln!(
+                                "NIXIE_TLA_DEBUG_INLINE: {} open at the limit: {}",
+                                open.len(),
+                                open.join(" > ")
+                            );
+                        }
                         // A RECURSIVE-declared (or self-referential)
                         // definition hitting the limit is not "too deep",
                         // it is *infinite*: the named diagnostic says what
@@ -1507,9 +1527,10 @@ impl<'a> Lowerer<'a> {
             match res {
                 CtxResolution::Value(v) => values.push(v),
                 CtxResolution::Def(def) if self.call_through(&id.name, &def, 0) => {
-                    self.queue_recursive(&id.name, &def);
+                    let key = self.rec_key(&id.name);
+                    self.queue_recursive(&id.name, &key, &def);
                     stack.push(Frame::BuildRecCall {
-                        name: id.name.clone(),
+                        name: key,
                         argc: 0,
                         span,
                     });
@@ -1696,13 +1717,15 @@ impl<'a> Lowerer<'a> {
             && let Some(CtxResolution::Def(def)) = self.ctx_resolve(&id.name)
             && def.params.len() == args.len()
         {
-            // A recursive operator, read in a module's own scope, is
-            // called here as at the root; inlined, it expands into itself
-            // until the depth limit stops it.
+            // A recursive operator, read inside an instance, is called
+            // here as at the root – under the instance's substitution,
+            // under a key of its own; inlined, it expands into itself until
+            // the depth limit stops it.
             if self.call_through(&id.name, &def, args.len()) {
-                self.queue_recursive(&id.name, &def);
+                let key = self.rec_key(&id.name);
+                self.queue_recursive(&id.name, &key, &def);
                 stack.push(Frame::BuildRecCall {
-                    name: id.name.clone(),
+                    name: key,
                     argc: args.len(),
                     span,
                 });
@@ -1832,11 +1855,7 @@ impl<'a> Lowerer<'a> {
                     && def.cacheable
                     && def.params.iter().all(|(_, arity)| *arity == 0) =>
             {
-                if !self.rec_defs.contains_key(&id.name)
-                    && !self.rec_pending.iter().any(|(n, _)| n == &id.name)
-                {
-                    self.rec_pending.push((id.name.clone(), def.clone()));
-                }
+                self.queue_recursive(&id.name, &id.name, &def);
                 stack.push(Frame::BuildRecCall {
                     name: id.name.clone(),
                     argc: args.len(),

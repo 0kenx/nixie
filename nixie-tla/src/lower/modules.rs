@@ -476,8 +476,9 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// Leave an instance entered by [`Self::enter_instance`].
-    pub(crate) fn leave_instance(&mut self) {
+    /// Leave an instance entered by [`Self::enter_instance`] or
+    /// [`Self::enter_named_instance`].
+    pub fn leave_instance(&mut self) {
         self.ctx.pop();
         self.scopes.pop();
         self.instance_action.pop();
@@ -608,19 +609,31 @@ impl<'a> Lowerer<'a> {
         stack: &mut Vec<Frame<'a>>,
     ) -> Result<()> {
         let target = inst.module;
+        // The context is the module's own ([`InstanceCtx::identity`]): the
+        // instance substitutes nothing and takes no parameters, and the
+        // module itself declares it, as `EXTENDS` reaches a role. SANY
+        // wraps no body of it in a substitution node, and TLC's walk of
+        // `Next` enters its definitions as it enters any definition's.
+        let identity = inst.with.is_empty()
+            && inst.params.is_empty()
+            && inst.source.is_some_and(|s| std::ptr::eq(s, target));
         // What TLC's walk of `Next` makes of the member: SANY wraps the body
         // of a member of a module that declares constants or variables in a
         // substitution node, and a substituted body is one action, named
         // `I!op` for a named instance and `op` for an unnamed one; a module
         // that declares nothing has its members entered like any definition.
+        // So has one read in its own scope: every `<Model>Checks.tla`, a
+        // module that extends the model, names its steps as the model does.
         let declares = !target.constants().is_empty() || !target.variables().is_empty();
         let action = match member {
             Member::Inline => None,
-            Member::Op { name, instance } if declares => Some(ActionInlined::Whole(Name::from(
-                instance
-                    .map_or_else(|| name.to_string(), |i| format!("{i}!{name}"))
-                    .as_str(),
-            ))),
+            Member::Op { name, instance } if declares && !identity => {
+                Some(ActionInlined::Whole(Name::from(
+                    instance
+                        .map_or_else(|| name.to_string(), |i| format!("{i}!{name}"))
+                        .as_str(),
+                )))
+            }
             Member::Op { name, .. } => Some(ActionInlined::Applied {
                 name: Name::from(name),
                 args: args.to_vec(),
@@ -628,9 +641,6 @@ impl<'a> Lowerer<'a> {
                 bound: self.bound_surface_names(),
             }),
         };
-        let identity = inst.with.is_empty()
-            && inst.params.is_empty()
-            && inst.source.is_some_and(|s| std::ptr::eq(s, target));
         stack.push(Frame::PushInstanceCtx {
             module: target,
             subst_names,
@@ -654,27 +664,54 @@ impl<'a> Lowerer<'a> {
 
     /// Whether a use of `name` through the context open now is a **call** of
     /// the recursive operator rather than its inlining: the walk calls
-    /// recursive operators ([`Lowerer::with_recursive_calls`]), its
-    /// parameters are first-order, and the module is read in its own scope,
-    /// where a body lowered once under that scope means at this use what it
-    /// means in the module. Inlined under it, a recursive operator expands
+    /// recursive operators ([`Lowerer::with_recursive_calls`]) and its
+    /// parameters are first-order. Inlined, a recursive operator expands
     /// into itself until the depth limit stops it – which is what every
     /// `<Model>Checks.tla`, a module extending the model, did to a model
-    /// with a recursive operator.
+    /// with a recursive operator, and what any model did that reached one
+    /// through an instance with a `WITH` clause. The body is lowered once
+    /// where the call means what it means: in the module's own scope under
+    /// an identity context, and under the instance's substitution otherwise
+    /// ([`Self::queue_recursive`]).
     pub(crate) fn call_through(&self, name: &str, def: &Def<'_>, argc: usize) -> bool {
         self.recursive_calls
             && self.recursive_names.contains(name)
             && def.params.len() == argc
             && def.params.iter().all(|(_, arity)| *arity == 0)
-            && self.ctx.last().is_some_and(|c| c.identity)
+            && self.ctx.last().is_some()
+    }
+
+    /// The key the calls of a recursive operator carry, as reached through
+    /// the context open now: the operator's own name under a module read in
+    /// its own scope, where its body means what it means in the module; and,
+    /// under a substituting instance, one per context – the same context
+    /// gives the same key, so the call inside the body is the definition's
+    /// own, and two uses of one instance lower the body once each rather
+    /// than share a key with another substitution.
+    pub(crate) fn rec_key(&self, name: &str) -> String {
+        match self.ctx.last() {
+            Some(c) if !c.identity => format!("{name}@{:p}", Rc::as_ptr(c)),
+            _ => name.to_string(),
+        }
     }
 
     /// Queue `def` as the body of a called recursive operator, to be lowered
-    /// once ([`Lowerer::recursive_definitions`]), if it is not already.
-    pub(crate) fn queue_recursive(&mut self, name: &str, def: &Def<'a>) {
-        if !self.rec_defs.contains_key(name) && !self.rec_pending.iter().any(|(n, _)| n == name) {
-            self.rec_pending.push((name.to_string(), def.clone()));
+    /// once under `key` ([`Lowerer::recursive_definitions`]; the key of
+    /// [`Self::rec_key`] for `name`), if it is not already.
+    pub(crate) fn queue_recursive(&mut self, name: &str, key: &str, def: &Def<'a>) {
+        let _ = name;
+        if self.rec_defs.contains_key(key) || self.rec_pending.iter().any(|p| p.key == key) {
+            return;
         }
+        let chain = match self.ctx.last() {
+            Some(c) if !c.identity => Some(self.ctx.clone()),
+            _ => None,
+        };
+        self.rec_pending.push(PendingRec {
+            key: key.to_string(),
+            def: def.clone(),
+            chain,
+        });
     }
 
     /// Resolve one *implicit* substitution: a declared name of the

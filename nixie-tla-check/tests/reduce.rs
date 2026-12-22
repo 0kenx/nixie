@@ -71,6 +71,7 @@ fn kind(v: &Verdict) -> String {
         Verdict::Invariant { name, .. } => format!("Invariant {name}"),
         Verdict::ActionInvariant { name, .. } => format!("ActionInvariant {name}"),
         Verdict::Deadlock { .. } => "Deadlock".to_string(),
+        Verdict::Safety { name, step, .. } => format!("Safety {name} step {step}"),
         Verdict::Property { name, .. } => format!("Property {name}"),
         Verdict::Unknown(why) => format!("Unknown {why}"),
     }

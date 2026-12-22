@@ -163,6 +163,9 @@ fn report((v, s): &(Verdict, Stats)) -> String {
         Verdict::Invariant { name, trace } => format!("Invariant {name}\n{trace}"),
         Verdict::ActionInvariant { name, trace } => format!("ActionInvariant {name}\n{trace}"),
         Verdict::Deadlock { trace } => format!("Deadlock\n{trace}"),
+        Verdict::Safety { name, trace, step } => {
+            format!("Safety {name} on a step {step}\n{trace}")
+        }
         Verdict::Property {
             name,
             trace,
@@ -299,8 +302,9 @@ fn a_violated_step_property_is_reported_as_the_one_thread_reports_it() {
     );
     agree(&runs);
     let reports = said(&runs);
+    // An implied action: reported on the step, as TLC reports it.
     assert!(
-        reports[0].starts_with("Property NoStall at 1\n"),
+        reports[0].starts_with("Safety NoStall on a step true\n"),
         "{}",
         reports[0]
     );
@@ -579,6 +583,49 @@ fn a_quantifier_s_guards_are_decided_once_and_an_empty_domain_decides_nothing() 
     );
 }
 
+/// Nested quantifiers with a guard the outer one decides and a domain the
+/// outer binder narrows, under a fairness clause and with a liveness
+/// property: the threads read the fairness facts of every state they
+/// expand, enumerating the clause's step with an eye on the edges, between
+/// the `Next` walks.
+const NESTED: &str = r#"
+---- MODULE Nested ----
+EXTENDS Naturals
+VARIABLES x, y
+Init == x = 0 /\ y = 0
+Pick == \E i \in 0..2 : \E j \in 0..(2 - i) : /\ x < 3
+                                               /\ x' = x + 1 /\ y' = 10 * i + j
+Skip == x' = x /\ y' = y
+Next == Pick \/ Skip
+vars == <<x, y>>
+Spec == Init /\ [][Next]_vars /\ WF_vars(Pick)
+TypeOK == x \in 0..3 /\ y \in {0} \cup {10 * i + j : i \in 0..2, j \in 0..2}
+Grows == [](x = 0 ~> <>(x = 3))
+====
+"#;
+
+/// A state of the model is `x` in `0..3` with `y` one of `0` and the six
+/// values `10 * i + j` the quantifiers choose: 19. `Pick` is enabled wherever
+/// `x < 3` and fair, so `x` reaches 3 from every state `x = 0`, and `Grows`
+/// holds. mitos's `CallerKeys` is this shape at scale – a liveness property
+/// decided under a quantified fairness clause, 851,280 states – and lost
+/// states on some runs at twenty threads (109,714 of them, "PROVED"), where
+/// the one-threaded search and TLC find the same graph every time.
+#[test]
+fn nested_quantifiers_under_fairness_are_the_same_graph_on_every_thread_count() {
+    let runs = everywhere(
+        NESTED,
+        "SPECIFICATION Spec\nINVARIANT TypeOK\nPROPERTY Grows\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(
+        reports[0].starts_with("NoError [\"Grows\"]; states 19 generated"),
+        "{}",
+        reports[0]
+    );
+}
+
 /// An operator's argument that is a term, read thrice in its body; a `LET`
 /// in a value position reading the successor; and a chain of `@` through a
 /// bound argument whose third clause reads what the first left and whose
@@ -745,11 +792,14 @@ Bounded == [][x' <= 4]_vars
 "#;
 
 /// TLC 2.19: 45 states generated, 24 distinct states found, depth 6;
-/// `Kept` and `Stops` hold; `Bounded` is violated on the step from
+/// `Kept` and `Stops` hold. `Bounded` is violated on the step from
 /// `(0, "go")` to `(50, "go")`, where its sibling steps, to 1 and to 2,
-/// keep it – a fair lasso `(0, "go")`, `(50, "go")`, `(51, "stop")`; and
-/// without fairness, reported on the edge itself: `(0, "go")`, `(50, "go")`,
-/// the third edge out of its source.
+/// keep it: an action property, which TLC reports on the edge itself –
+/// `(0, "go")`, `(50, "go")`, the third edge out of its source – whatever
+/// fairness the specification states (4 states generated, 4 distinct
+/// states found, depth 1), as it does without fairness. Decided with the
+/// rest of the property on the graph, it was a fair lasso `(0, "go")`,
+/// `(50, "go")`, `(51, "stop")` – and never decided on a graph without end.
 ///
 /// The fairness facts the search reads are the pass's own: each step is
 /// enumerated once per instance and its edges compared to the rows, an
@@ -806,16 +856,21 @@ fn the_facts_of_a_step_with_more_successors_than_edges_are_the_pass_s_own() {
         );
         assert!(!said.contains("differ"), "{workers} thread(s): {said}");
 
+        // An implied action, on the edge, under the fairness as without it.
         let said = check("Bounded.cfg");
         assert!(
-            said.contains("`Bounded` is violated by a fair lasso (the loop starts at state 2)"),
+            said.contains("`Bounded` is violated on a step"),
+            "{workers} thread(s): {said}"
+        );
+        assert!(
+            said.contains("4 distinct state(s) found, 4 generated, depth 1"),
             "{workers} thread(s): {said}"
         );
         let xs: Vec<&str> = said
             .lines()
             .filter_map(|l| l.trim().strip_prefix("/\\ x = "))
             .collect();
-        assert_eq!(xs, ["0", "50", "51"], "{workers} thread(s): {said}");
+        assert_eq!(xs, ["0", "50"], "{workers} thread(s): {said}");
         assert!(!said.contains("differ"), "{workers} thread(s): {said}");
 
         let said = check("Direct.cfg");

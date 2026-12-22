@@ -340,6 +340,93 @@ impl<'a> Lowerer<'a> {
         out.map(Some)
     }
 
+    /// `I!X`, a member of a named instance that is a temporal-level
+    /// definition of the instantiated module: the module defining `X` and
+    /// `X`'s body, which a reader walks itself **under the instance's
+    /// substitution** ([`Self::enter_named_instance`]) – the fairness
+    /// decomposition of a `SPECIFICATION`'s `K!Fairness`, whose nodes are
+    /// read one by one. `None` where it is anything else: not through an
+    /// instance, a built-in or a parameterised one, a member that is no
+    /// definition, takes arguments or is not temporal-level.
+    #[must_use]
+    pub fn named_temporal_member(
+        &self,
+        q: &nixie_tla_syntax::ast::QualName,
+    ) -> Option<(&'a Module, &'a Expr)> {
+        let (inst, member_name, member, _) = self.temporal_member_def(q)?;
+        let level = match self.module_levels.get(&inst.module.name.name) {
+            Some(r) => r.level_of(member_name),
+            None => nixie_tla_syntax::level::check_module(inst.module).level_of(member_name),
+        };
+        (level == Some(nixie_tla_syntax::Level::Temporal)).then_some((inst.module, member.body))
+    }
+
+    /// Enter the named instance of `I!X` ([`Self::named_temporal_member`])
+    /// for a lowering of the reader's own: the instance's context pushed as
+    /// [`Self::enter_instance`] pushes it, left in force until the caller
+    /// calls [`Self::leave_instance`]. What is lowered in between means what
+    /// it means in `X`, under the substitution.
+    ///
+    /// # Errors
+    ///
+    /// The instance's substitutions, where one does not lower.
+    pub fn enter_named_instance(
+        &mut self,
+        q: &nixie_tla_syntax::ast::QualName,
+        span: Span,
+    ) -> Result<()> {
+        if self.named_temporal_member(q).is_none() {
+            return Err(LowerError::unsupported(
+                &format!(
+                    "`{}!{}`",
+                    q.path.first().map_or("", |i| i.name.as_str()),
+                    q.path.last().map_or("", |i| i.name.as_str())
+                ),
+                "it is not a temporal-level member of a named instance of no parameters",
+                span,
+            ));
+        }
+        let (inst, member_name, _, inst_name) = self
+            .temporal_member_def(q)
+            .expect("checked by `named_temporal_member`");
+        let inst = inst.clone();
+        self.enter_instance(&inst, member_name, Some(inst_name), span)
+    }
+
+    /// The body of the temporal-level, zero-argument definition `name`
+    /// stands for in `home`'s scope, and the module it was written in:
+    /// expanded as the temporal walk expands such a name ([`Self::temporal_body`]),
+    /// for a reader that walks a clause naming one (`Delivers`) itself.
+    /// `None` where the name is no such definition: it is not defined
+    /// there, takes arguments, or is below the temporal level.
+    pub fn temporal_named(
+        &mut self,
+        home: &'a Module,
+        name: &str,
+    ) -> Option<(&'a Module, &'a Expr)> {
+        // The module's own definition first, as a body read under an
+        // instance resolves it (`Self::ctx_resolve`): a definition the root
+        // redefines under the same name is not what a clause of `home`
+        // names.
+        let own = self
+            .module_defs
+            .get(&home.name.name)
+            .and_then(|m| m.get(name))
+            .filter(|d| d.params.is_empty())
+            .map(|d| (d.body, home));
+        let (body, module) = match own {
+            Some(own) => own,
+            None => {
+                self.lower_module = Some(home);
+                let (body, module) = self.temporal_body(name)?;
+                (body, module.unwrap_or(home))
+            }
+        };
+        let temporal =
+            self.module_levels(module).level_of(name) == Some(nixie_tla_syntax::Level::Temporal);
+        temporal.then_some((module, body))
+    }
+
     /// The named instance `q`'s path opens (`I`), its nullary member `X`
     /// with the body the walk expands, and the instance's name – when the
     /// path is `I!X` through a real instance of no parameters whose target

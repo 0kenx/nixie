@@ -304,6 +304,7 @@ impl Spec {
             Rc::new(p.var_set.iter().cloned().collect()),
         )?);
         Ok(Spec {
+            property_fairness: Vec::new(),
             vars: p.vars.clone(),
             invariant_reads: p.invariant_reads.clone(),
             step_reads: p
