@@ -1785,7 +1785,16 @@ pub(super) fn run(
     let mut failed = vec![false; spec.properties.len()];
     let mut facts: Vec<StateFacts> = Vec::new();
     let mut fair_errors: Vec<FairError> = Vec::new();
-    let mut main = Thread::new(spec, 0);
+    // With a pool, the calling thread works on a copy too: its memo tables
+    // are the pool's ([`super::packed::Packed::memos`]). The specification
+    // it was handed is read for the rest as it is.
+    let packed = (opts.workers > 1)
+        .then(|| spec.packed())
+        .transpose()?
+        .map(Arc::new);
+    let own = packed.as_deref().map(Spec::unpacked).transpose()?;
+    let main_spec: &Spec = own.as_ref().unwrap_or(spec);
+    let mut main = Thread::new(main_spec, 0);
     // The threads, woken per layer. Their state outlives the scope they run
     // in, as what they borrow must.
     let pool = Pool {
@@ -1803,11 +1812,6 @@ pub(super) fn run(
         // Whichever way the layers end, the threads are told to go before
         // the scope joins them: the guard lives as long as the scope.
         let _quit = threads.map(|p| QuitOnDrop { pool: p });
-        // What the other threads copy, built once here.
-        let packed = threads
-            .as_ref()
-            .and_then(|_| spec.packed().ok())
-            .map(Arc::new);
         if let (Some(p), Some(packed)) = (threads, packed.as_ref()) {
             let (ex, memo) = (&ex, &memo);
             for w in 0..opts.workers - 1 {

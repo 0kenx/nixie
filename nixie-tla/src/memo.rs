@@ -77,23 +77,103 @@ impl Ident {
 pub(crate) type Key = [Ident; MAX_INPUTS];
 
 /// One memo node's values: per key, the inputs (kept alive, so their
-/// addresses stay theirs) and the value.
+/// addresses stay theirs) and the value. A node that is one thread's copy
+/// of a lowered term also asks the threads' table ([`SharedMemo`]) when
+/// its own misses.
 #[derive(Default)]
 pub struct MemoTable {
     entries: RefCell<Map<Key, (Box<[Value]>, Value)>>,
+    shared: Option<std::sync::Arc<SharedMemo>>,
 }
 
 impl MemoTable {
+    /// This table, asking the threads' as well when its own misses.
+    #[must_use]
+    pub fn with_shared(mut self, shared: std::sync::Arc<SharedMemo>) -> Self {
+        self.shared = Some(shared);
+        self
+    }
+
     pub(crate) fn get(&self, key: &Key) -> Option<Value> {
-        self.entries.borrow().get(key).map(|(_, v)| v.clone())
+        if let Some((_, v)) = self.entries.borrow().get(key) {
+            return Some(v.clone());
+        }
+        self.shared.as_ref().and_then(|s| s.get(key))
+    }
+
+    /// How many entries it keeps of its own.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.borrow().len()
+    }
+
+    /// Whether it keeps no entry of its own.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     pub(crate) fn put(&self, key: Key, inputs: Box<[Value]>, value: Value) {
+        if let Some(shared) = &self.shared {
+            shared.put(key, inputs.clone(), value.clone());
+        }
         let mut entries = self.entries.borrow_mut();
         if entries.len() >= CAPACITY {
             entries.clear();
         }
         entries.insert(key, (inputs, value));
+    }
+}
+
+/// A memo node's values, shared by the threads that hold copies of the
+/// node: each copy's own table is asked first, this one when it misses.
+///
+/// The copies a search's threads built of one lowered term have a table
+/// of their own apiece, and a key means the same in each – the identities
+/// of the state's values, which the search's tables hand to every thread
+/// alike – so one thread's miss is often another's hit: on the
+/// record-heavy family's cell, eight threads evaluated the memoised
+/// bodies half again as often as one thread did, and two and a half times
+/// as often on a small cell. The inputs are kept alive here as in a
+/// copy's own table, so an address stays theirs while the entry does.
+#[derive(Default)]
+pub struct SharedMemo {
+    entries: std::sync::Mutex<Map<Key, (Box<[Value]>, Value)>>,
+}
+
+impl SharedMemo {
+    /// An empty table.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn get(&self, key: &Key) -> Option<Value> {
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .map(|(_, v)| v.clone())
+    }
+
+    pub(crate) fn put(&self, key: Key, inputs: Box<[Value]>, value: Value) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if entries.len() >= CAPACITY {
+            entries.clear();
+        }
+        entries.insert(key, (inputs, value));
+    }
+
+    /// How many entries it keeps.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Whether it keeps no entry.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -519,6 +599,35 @@ mod tests {
     use crate::kera::{ArithOp, Kera, KeraRef, Name, RecDef};
     use crate::value::Value;
     use std::rc::Rc;
+
+    /// A copy's own miss is the threads' hit, and a table with no threads'
+    /// table is asked alone.
+    #[test]
+    fn a_copys_own_miss_is_the_threads_hit() {
+        use super::{Ident, MAX_INPUTS, MemoTable, SharedMemo};
+        use crate::value::Value;
+        use std::sync::Arc;
+
+        let shared = Arc::new(SharedMemo::new());
+        let a = MemoTable::default().with_shared(Arc::clone(&shared));
+        let b = MemoTable::default().with_shared(Arc::clone(&shared));
+        let alone = MemoTable::default();
+        let mut key = [Ident::None; MAX_INPUTS];
+        key[0] = Ident::Int(7);
+        key[1] = Ident::Bool(true);
+        assert!(b.get(&key).is_none());
+        a.put(key, Box::new([Value::Int(7)]), Value::Int(14));
+        // `b`'s own table is empty: the threads' answered.
+        assert_eq!(b.get(&key), Some(Value::Int(14)));
+        assert!(b.is_empty());
+        assert_eq!(a.len(), 1);
+        assert_eq!(shared.len(), 1);
+        // A table of a term no thread copies is asked alone.
+        assert!(alone.get(&key).is_none());
+        alone.put(key, Box::new([Value::Int(7)]), Value::Int(14));
+        assert_eq!(alone.get(&key), Some(Value::Int(14)));
+        assert_eq!(shared.len(), 1);
+    }
 
     fn var(n: &str) -> KeraRef {
         Kera::Var(Name::from(n)).rc()

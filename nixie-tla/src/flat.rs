@@ -15,7 +15,7 @@
 //! is the point of a closed kernel.
 
 use crate::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp, Temporal};
-use crate::memo::MemoTable;
+use crate::memo::{MemoTable, SharedMemo};
 use crate::value::Value;
 use std::rc::Rc;
 
@@ -221,7 +221,8 @@ pub enum Flat {
     /// A value computed ahead of time.
     Value(Value),
     /// A [`Kera::Memo`]: its variables and its body, and none of its table,
-    /// which is each thread's own and starts empty.
+    /// which is each thread's own and starts empty – asking the threads'
+    /// ([`SharedMemo`]) where the build is given one for the node.
     Memo {
         /// The memo's variables.
         vars: Box<[Name]>,
@@ -441,8 +442,12 @@ impl Encoder {
 
 impl Flat {
     /// The node, given the array's nodes built so far: its children are
-    /// before it.
-    fn to_kera(&self, nodes: &[KeraRef]) -> Result<Kera, String> {
+    /// before it. A memo node takes the shared table it is handed.
+    fn to_kera(
+        &self,
+        nodes: &[KeraRef],
+        shared: Option<&std::sync::Arc<SharedMemo>>,
+    ) -> Result<Kera, String> {
         let at = |i: u32| -> Result<KeraRef, String> {
             nodes.get(i as usize).cloned().ok_or_else(|| {
                 format!("a lowered node points at {i}, which the array does not hold")
@@ -585,7 +590,10 @@ impl Flat {
             Flat::Memo { vars, body } => Kera::Memo {
                 vars: Rc::from(vars.clone()),
                 body: at(*body)?,
-                table: Rc::new(MemoTable::default()),
+                table: Rc::new(match shared {
+                    None => MemoTable::default(),
+                    Some(shared) => MemoTable::default().with_shared(std::sync::Arc::clone(shared)),
+                }),
             },
             Flat::Enabled(a) => Kera::Enabled(at(*a)?),
         })
@@ -593,12 +601,42 @@ impl Flat {
 }
 
 impl FlatTerm {
+    /// The memo nodes of the array, by index: one shared table apiece is
+    /// what the threads holding copies of the term need ([`SharedMemo`]).
+    #[must_use]
+    pub fn memo_nodes(&self) -> Vec<u32> {
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| matches!(f, Flat::Memo { .. }))
+            .filter_map(|(i, _)| u32::try_from(i).ok())
+            .collect()
+    }
+
     /// The array's nodes as a thread's own terms, in index order: each
-    /// built after its children, shared where the array shares.
+    /// built after its children, shared where the array shares, with no
+    /// shared memo tables.
     pub fn build(&self) -> Result<Decoded, String> {
+        self.build_shared(&[])
+    }
+
+    /// As [`Self::build`], the memo nodes at the given indices asking the
+    /// given shared tables (`memos` sorted by index).
+    pub fn build_shared(
+        &self,
+        memos: &[(u32, std::sync::Arc<SharedMemo>)],
+    ) -> Result<Decoded, String> {
         let mut nodes: Vec<KeraRef> = Vec::with_capacity(self.nodes.len());
-        for f in &self.nodes {
-            nodes.push(f.to_kera(&nodes)?.rc());
+        let mut next = 0;
+        for (i, f) in self.nodes.iter().enumerate() {
+            let shared = if memos.get(next).is_some_and(|(at, _)| *at as usize == i) {
+                let shared = &memos[next].1;
+                next += 1;
+                Some(shared)
+            } else {
+                None
+            };
+            nodes.push(f.to_kera(&nodes, shared)?.rc());
         }
         Ok(Decoded { nodes })
     }
