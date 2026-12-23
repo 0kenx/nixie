@@ -14,7 +14,20 @@ impl<'a> Lowerer<'a> {
         let mut values: Vec<KeraRef> = Vec::new();
         let mut steps = 0usize;
 
-        while let Some(frame) = stack.pop() {
+        // The value on top once seen: a frame leaves what it built there, and
+        // it is shared ([`Self::share`]) before the next one reads it.
+        let mut top: *const Kera = std::ptr::null();
+
+        loop {
+            if self.shared.is_some()
+                && values.last().is_some_and(|v| Arc::as_ptr(v) != top)
+                && let Some(v) = values.pop()
+            {
+                let v = self.share(v);
+                top = Arc::as_ptr(&v);
+                values.push(v);
+            }
+            let Some(frame) = stack.pop() else { break };
             // Inlining splices a definition's body in at every use, so a term
             // can be enormous without being deep. The budget bounds total work
             // and exists only to keep a pathological input from exhausting
@@ -48,7 +61,7 @@ impl<'a> Lowerer<'a> {
                             root_span,
                         ));
                     };
-                    let read = Kera::FunApp(Rc::clone(&fun), Kera::Var(elem).rc()).rc();
+                    let read = Kera::FunApp(Arc::clone(&fun), Kera::Var(elem).rc()).rc();
                     let mut scope = HashMap::default();
                     scope.insert(p0, Binding::Value(read));
                     scope.insert(p1, Binding::Value(Kera::Var(acc).rc()));
@@ -148,7 +161,7 @@ impl<'a> Lowerer<'a> {
                         let Some(idx) = values.get(cursor + k) else {
                             break;
                         };
-                        at = Kera::FunApp(at, Rc::clone(idx)).rc();
+                        at = Kera::FunApp(at, Arc::clone(idx)).rc();
                     }
                     let mut scope = HashMap::default();
                     scope.insert("@".to_string(), Binding::Value(at));
@@ -171,7 +184,7 @@ impl<'a> Lowerer<'a> {
                 }
                 Frame::CacheStore(name) => {
                     if let Some(v) = values.last() {
-                        self.cache.insert(name, Rc::clone(v));
+                        self.cache.insert(name, Arc::clone(v));
                     }
                 }
                 Frame::Inline {
@@ -282,7 +295,7 @@ impl<'a> Lowerer<'a> {
                             args: applied.0.iter().collect(),
                             module,
                             bound: if applied.0.is_empty() {
-                                Rc::from([])
+                                Arc::from([])
                             } else {
                                 self.bound_surface_names()
                             },
@@ -401,7 +414,7 @@ impl<'a> Lowerer<'a> {
                             Binding::Bound(Name::from(INSTANCE_BOUNDARY)),
                         );
                     }
-                    self.ctx.push(Rc::new(InstanceCtx {
+                    self.ctx.push(Arc::new(InstanceCtx {
                         module,
                         subst,
                         ops,
@@ -532,12 +545,12 @@ impl<'a> Lowerer<'a> {
                         Kera::Times(doms).rc()
                     };
                     values.push(match recursive {
-                        Some(name) => Kera::RecFun {
+                        Some(name) => Kera::RecFun(Box::new(crate::kera::RecFun {
                             name,
                             var,
                             set,
                             body,
-                        }
+                        }))
                         .rc(),
                         None => Kera::FunDef { var, set, body }.rc(),
                     });
@@ -572,7 +585,7 @@ impl<'a> Lowerer<'a> {
                             )
                         })?;
                     values.push(
-                        Kera::Fold {
+                        Kera::Fold(Box::new(crate::kera::Fold {
                             over: FoldOver::Set,
                             acc,
                             elem,
@@ -585,7 +598,7 @@ impl<'a> Lowerer<'a> {
                             })?,
                             collection: Kera::Domain(bag).rc(),
                             body: step,
-                        }
+                        }))
                         .rc(),
                     );
                 }
@@ -601,21 +614,21 @@ impl<'a> Lowerer<'a> {
                         f_of_elem,
                         Kera::Opaque(
                             Name::from("Append"),
-                            vec![Kera::Var(acc.clone()).rc(), Kera::Var(elem.clone()).rc()],
+                            vec![Kera::Var(acc.clone()).rc(), Kera::Var(elem.clone()).rc()].into(),
                         )
                         .rc(),
                         Kera::Var(acc.clone()).rc(),
                     )
                     .rc();
                     values.push(
-                        Kera::Fold {
+                        Kera::Fold(Box::new(crate::kera::Fold {
                             over: FoldOver::SeqLeft,
                             acc,
                             elem,
                             base: Kera::Tuple(Vec::new()).rc(),
                             collection: seq,
                             body: keep,
-                        }
+                        }))
                         .rc(),
                     );
                 }
@@ -675,7 +688,7 @@ impl<'a> Lowerer<'a> {
                     values.push(
                         Kera::RecCall {
                             name: Name::from(name),
-                            args,
+                            args: args.into(),
                         }
                         .rc(),
                     );
@@ -700,7 +713,7 @@ impl<'a> Lowerer<'a> {
                             root_span,
                         ));
                     };
-                    values.push(Kera::Opaque(Name::from("FunAsSeq"), vec![f, len]).rc());
+                    values.push(Kera::Opaque(Name::from("FunAsSeq"), vec![f, len].into()).rc());
                 }
                 Frame::BuildVariant { tag } => {
                     let Some(value) = values.pop() else {
@@ -710,7 +723,13 @@ impl<'a> Lowerer<'a> {
                             root_span,
                         ));
                     };
-                    values.push(Kera::Variant { tag, value }.rc());
+                    values.push(
+                        Kera::Variant {
+                            tag: tag.into(),
+                            value,
+                        }
+                        .rc(),
+                    );
                 }
                 Frame::BuildVariantTag => {
                     let Some(v) = values.pop() else {
@@ -740,7 +759,7 @@ impl<'a> Lowerer<'a> {
                     }
                     values.push(
                         Kera::VariantGet {
-                            tag,
+                            tag: tag.into(),
                             value: v,
                             or_else: else_v,
                         }
@@ -755,7 +774,13 @@ impl<'a> Lowerer<'a> {
                             root_span,
                         ));
                     };
-                    values.push(Kera::VariantFilter { tag, set }.rc());
+                    values.push(
+                        Kera::VariantFilter {
+                            tag: tag.into(),
+                            set,
+                        }
+                        .rc(),
+                    );
                 }
                 Frame::BuildMkSeq { var, n } => {
                     let Some(body) = values.pop() else {
@@ -784,7 +809,7 @@ impl<'a> Lowerer<'a> {
                             root_span,
                         ));
                     };
-                    values.push(Kera::Opaque(name, vec![arg]).rc());
+                    values.push(Kera::Opaque(name, vec![arg].into()).rc());
                 }
                 Frame::BuildMkSeqOver { var } => {
                     let (Some(body), Some(n)) = (values.pop(), values.pop()) else {
@@ -814,14 +839,14 @@ impl<'a> Lowerer<'a> {
                         ));
                     };
                     values.push(
-                        Kera::Fold {
+                        Kera::Fold(Box::new(crate::kera::Fold {
                             over,
                             acc,
                             elem,
                             base,
                             collection,
                             body,
-                        }
+                        }))
                         .rc(),
                     );
                 }
@@ -865,7 +890,7 @@ impl<'a> Lowerer<'a> {
                     let idx = Kera::Int((i + 1).to_string()).rc();
                     scope.insert(
                         id.name.clone(),
-                        Binding::Value(Kera::FunApp(Rc::clone(&tv), idx).rc()),
+                        Binding::Value(Kera::FunApp(Arc::clone(&tv), idx).rc()),
                     );
                 }
                 fresh
@@ -929,16 +954,18 @@ impl<'a> Lowerer<'a> {
         for b in bounds {
             for p in &b.patterns {
                 i += 1;
-                let proj = Kera::FunApp(Rc::clone(&tvar), Kera::Int(i.to_string()).rc()).rc();
+                let proj = Kera::FunApp(Arc::clone(&tvar), Kera::Int(i.to_string()).rc()).rc();
                 match p {
                     Pattern::Name(id) => {
                         scope.insert(id.name.clone(), Binding::Value(proj));
                     }
                     Pattern::Tuple(ids) => {
                         for (j, id) in ids.iter().enumerate() {
-                            let inner =
-                                Kera::FunApp(Rc::clone(&proj), Kera::Int((j + 1).to_string()).rc())
-                                    .rc();
+                            let inner = Kera::FunApp(
+                                Arc::clone(&proj),
+                                Kera::Int((j + 1).to_string()).rc(),
+                            )
+                            .rc();
                             scope.insert(id.name.clone(), Binding::Value(inner));
                         }
                     }
@@ -1561,7 +1588,7 @@ impl<'a> Lowerer<'a> {
                 CtxResolution::Def(def) if def.params.is_empty() => {
                     stack.push(Frame::Inline {
                         name: id.name.clone(),
-                        params: Rc::from([]),
+                        params: Arc::from([]),
                         body: def.body,
                         span,
                         cache_as: None,
@@ -1625,7 +1652,7 @@ impl<'a> Lowerer<'a> {
             // all, and an assumption arrives far too late for that.
             None if self.constants.contains_key(&id.name) => {
                 if let Some(v) = self.constants.get(&id.name) {
-                    values.push(Rc::clone(v));
+                    values.push(Arc::clone(v));
                 }
             }
             None => match self.defs.get(&id.name).cloned() {
@@ -1637,12 +1664,12 @@ impl<'a> Lowerer<'a> {
                         && self.ctx.is_empty()
                         && !crate::lower::polymorphic_body(def.body);
                     if shareable && let Some(v) = self.cache.get(&id.name) {
-                        values.push(Rc::clone(v));
+                        values.push(Arc::clone(v));
                         return Ok(());
                     }
                     stack.push(Frame::Inline {
                         name: id.name.clone(),
-                        params: Rc::from([]),
+                        params: Arc::from([]),
                         body: def.body,
                         span,
                         cache_as: shareable.then(|| id.name.clone()),
@@ -1656,7 +1683,9 @@ impl<'a> Lowerer<'a> {
                 // `ApaFoldSet`). Recorded as a zero-argument opaque
                 // reference so the operator's identity survives; the
                 // encoder must recognise it or decline.
-                Some(_) => values.push(Kera::Opaque(Name::from(id.name.clone()), Vec::new()).rc()),
+                Some(_) => {
+                    values.push(Kera::Opaque(Name::from(id.name.clone()), Vec::new().into()).rc())
+                }
                 None => match self.funs.get(&id.name).cloned() {
                     // A reference from *inside* the definition is the
                     // recursion itself: kept as a free name, which
@@ -1765,7 +1794,7 @@ impl<'a> Lowerer<'a> {
                 body: op.def.body,
                 span,
                 cache_as: None,
-                env: Some(Rc::clone(&op.env)),
+                env: Some(Arc::clone(&op.env)),
                 applied: (args, self.current_module()),
             });
             stack.push(Frame::EnterCtx(op.ctx.clone()));

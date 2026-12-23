@@ -172,9 +172,13 @@ all six identical.
    arithmetic check runs it, so it is a solving-path change with everything
    that entails; #148's history (`set_lower_value` not monotone) says read
    the row path's discipline first. **#260.**
-2. **The cycle explanation**: explain from the seeded run's parent forest,
-   or bound the full run once a cycle is known. Soundness-critical; the new
-   property test is the net to build it under. **#261.**
+2. **Done 2026-12-22** – from the seeded run's own forest, every walk
+   weighed, the fallback complete –
+   [`2026-12-22-dl-cycle-from-the-seeded-forest.md`](2026-12-22-dl-cycle-from-the-seeded-forest.md).
+   What the item said: **The cycle explanation**: explain from the seeded
+   run's parent forest, or bound the full run once a cycle is known.
+   Soundness-critical; the new property test is the net to build it under.
+   **#261.**
 3. **Finish the evidence of this landing if it is unfinished below**: the
    identity passes over QF_UFIDL and QF_IDL (resumable; `ident.py` skips what
    its file already holds), and walls on a quiet box.

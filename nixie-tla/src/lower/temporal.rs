@@ -367,7 +367,7 @@ impl<'a> Lowerer<'a> {
 
     /// The body of the temporal-level, zero-argument definition `name`
     /// stands for in `home`'s scope, and the module it was written in:
-    /// expanded as the temporal walk expands such a name ([`Self::temporal_body`]),
+    /// expanded as the temporal walk expands such a name (`temporal_body`),
     /// for a reader that walks a clause naming one (`Delivers`) itself.
     /// `None` where the name is no such definition: it is not defined
     /// there, takes arguments, or is below the temporal level.
@@ -469,13 +469,13 @@ impl<'a> Lowerer<'a> {
     /// The level report of `module`: the one the caller gave
     /// ([`Lowerer::with_levels`]), else the module checked on its own, kept
     /// for the next member reached through the same instance.
-    fn module_levels(&mut self, module: &'a Module) -> Rc<nixie_tla_syntax::LevelReport> {
+    fn module_levels(&mut self, module: &'a Module) -> Arc<nixie_tla_syntax::LevelReport> {
         if let Some(r) = self.module_levels.get(&module.name.name) {
-            return Rc::clone(r);
+            return Arc::clone(r);
         }
-        let r = Rc::new(nixie_tla_syntax::level::check_module(module));
+        let r = Arc::new(nixie_tla_syntax::level::check_module(module));
         self.module_levels
-            .insert(module.name.name.clone(), Rc::clone(&r));
+            .insert(module.name.name.clone(), Arc::clone(&r));
         r
     }
 
@@ -550,7 +550,7 @@ impl<'a> Lowerer<'a> {
             for c in &combos {
                 for l in lits {
                     let mut c2 = c.clone();
-                    c2.push(Rc::clone(l));
+                    c2.push(Arc::clone(l));
                     next.push(c2);
                 }
             }
@@ -599,7 +599,7 @@ impl<'a> Lowerer<'a> {
     /// `UNCHANGED v` as a step term: componentwise for a tuple, as
     /// `UNCHANGED <<a, b>>` is.
     pub(crate) fn step_unchanged(subscript: &KeraRef) -> KeraRef {
-        let same = |x: &KeraRef| Kera::Eq(Kera::Prime(Rc::clone(x)).rc(), Rc::clone(x)).rc();
+        let same = |x: &KeraRef| Kera::Eq(Kera::Prime(Arc::clone(x)).rc(), Arc::clone(x)).rc();
         if let Kera::Tuple(items) = subscript.as_ref() {
             return Kera::And(items.iter().map(same).collect()).rc();
         }
@@ -618,7 +618,7 @@ impl<'a> Lowerer<'a> {
 
     /// `x' # x`.
     pub(crate) fn differs(x: &KeraRef) -> KeraRef {
-        Kera::Not(Kera::Eq(Kera::Prime(Rc::clone(x)).rc(), Rc::clone(x)).rc()).rc()
+        Kera::Not(Kera::Eq(Kera::Prime(Arc::clone(x)).rc(), Arc::clone(x)).rc()).rc()
     }
 
     /// Whether a state-level leaf hides a prime, an `ENABLED`, a

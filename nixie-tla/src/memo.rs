@@ -25,7 +25,8 @@
 //! membership test, which the evaluator answers without building the set.
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crate::eval::Map;
 use crate::kera::{Kera, KeraRef, Name};
@@ -34,10 +35,6 @@ use crate::value::Value;
 /// The most free names a memoised subterm may read: the key is an array of
 /// this many identities, built without allocating.
 pub const MAX_INPUTS: usize = 6;
-
-/// Entries a generation of a table holds: a table keeps at most two
-/// ([`Entries`]).
-const GENERATION: usize = 1 << 14;
 
 /// A value's identity: equal identities are equal values, while the
 /// value lives.
@@ -74,9 +71,10 @@ impl Ident {
     }
 }
 
-/// A memo key: the identities of the inputs, in the node's order, and the
+/// A memo key: the node, the identities of its inputs in its order, and the
 /// hash they are found by, taken once for both tables that are asked.
 pub(crate) struct Key {
+    node: u64,
     ids: [Ident; MAX_INPUTS],
     /// How many of `ids` the node has.
     n: usize,
@@ -86,24 +84,28 @@ pub(crate) struct Key {
 impl Key {
     /// The key of a node that reads `vars`, in `env`; `None` where an input
     /// is not there or has no identity.
-    pub(crate) fn of(vars: &[Name], env: &crate::eval::Env) -> Option<Self> {
+    pub(crate) fn of(node: MemoId, vars: &[Name], env: &crate::eval::Env) -> Option<Self> {
         let mut ids = [Ident::None; MAX_INPUTS];
         for (slot, n) in ids.iter_mut().zip(vars) {
             *slot = env.get(n).and_then(Ident::of)?;
         }
-        Some(Self::new(ids, vars.len().min(MAX_INPUTS)))
+        Some(Self::new(node, ids, vars.len().min(MAX_INPUTS)))
     }
 
-    fn new(ids: [Ident; MAX_INPUTS], n: usize) -> Self {
+    fn new(node: MemoId, ids: [Ident; MAX_INPUTS], n: usize) -> Self {
         use std::hash::{BuildHasher, Hash, Hasher};
         let mut h = crate::eval::BuildHasher::default().build_hasher();
+        node.0.hash(&mut h);
         for id in &ids[..n] {
             id.hash(&mut h);
         }
+        // Spread to the low bits, which pick the set.
+        let h = h.finish();
         Self {
+            node: node.0,
             ids,
             n,
-            hash: h.finish(),
+            hash: (h ^ (h >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 16,
         }
     }
 }
@@ -112,8 +114,8 @@ impl Key {
 /// kept alive, so that their addresses stay theirs – and the value last.
 ///
 /// The key is not kept beside them: it is the inputs' identities, read
-/// back off the inputs where a lookup's hash matches. A copy's own table
-/// and the threads' hold the same entry, not one each.
+/// back off the inputs where a lookup's hash matches. A thread's own table
+/// and the shared one hold the same entry, not one each.
 pub(crate) type Entry = std::sync::Arc<[Value]>;
 
 /// The entry of a node that reads `vars`, evaluated to `value` in `env`.
@@ -126,187 +128,232 @@ pub(crate) fn entry(vars: &[Name], env: &crate::eval::Env, value: &Value) -> Ent
         .collect()
 }
 
-/// The entries of a table, each with its hash: found by the hash, then by
-/// the identities of the inputs it keeps. A slot is the hash and a pointer,
-/// where one that held the key and the value was ten times that – and a
-/// table's empty slots cost what its full ones do.
+/// Entries a set of a table holds.
+const WAYS: usize = 4;
+
+/// One kept entry, by its node and its hash.
+#[derive(Default)]
+struct Kept {
+    node: u64,
+    hash: u64,
+    entry: Option<Entry>,
+}
+
+/// The entries one hash may be among, the last asked for first.
+#[derive(Default)]
+struct Ways([Kept; WAYS]);
+
+impl Ways {
+    fn get(&mut self, key: &Key) -> Option<Entry> {
+        let at = self.0.iter().position(|k| {
+            k.hash == key.hash
+                && k.node == key.node
+                && k.entry.as_ref().is_some_and(|e| {
+                    e.len() == key.n + 1
+                        && e.iter()
+                            .zip(&key.ids[..key.n])
+                            .all(|(v, id)| Ident::of(v).as_ref() == Some(id))
+                })
+        })?;
+        self.0[..=at].rotate_right(1);
+        self.0[0].entry.clone()
+    }
+
+    /// Keep `entry` in the place of the one asked for longest ago, which is
+    /// handed back: a value can be large to drop, and a lock may be held.
+    fn put(&mut self, key: &Key, entry: Entry) -> Option<Entry> {
+        self.0.rotate_right(1);
+        let first = &mut self.0[0];
+        first.node = key.node;
+        first.hash = key.hash;
+        first.entry.replace(entry)
+    }
+}
+
+/// Sets of a thread's own table, and of the one a search's threads share: a
+/// power of two each.
 ///
-/// In two generations, as a copying collector's nursery and a segmented
-/// cache are: a table that is full forgets what was not asked for since it
-/// last was, not everything. The search goes through the states layer by
-/// layer, so a projection of the state recurs within a layer or two of where
-/// it was first met, and hardly after – while a table that kept every one
-/// was most of what a long run held.
-#[derive(Default)]
-struct Entries {
-    /// What was put or asked for since the generations last turned.
-    young: hashbrown::HashTable<(u64, Entry)>,
-    /// What was young before that, and was not asked for since.
-    old: hashbrown::HashTable<(u64, Entry)>,
-}
+/// Measured on a model of 37,484 states, on eight threads, and on six small
+/// ones on one (`agent/memory/studies/2026-12-22-explicit-memory.md`): a
+/// shared table four times this size saves 2 % of the large run's
+/// instructions and doubles what the small ones hold.
+const OWN_SETS: usize = 1 << 7;
+const SHARED_SETS: usize = 1 << 13;
 
-impl Entries {
-    fn get(&mut self, key: &Key) -> Option<Value> {
-        let is = |(h, e): &(u64, Entry)| {
-            *h == key.hash
-                && e.len() == key.n + 1
-                && e.iter()
-                    .zip(&key.ids[..key.n])
-                    .all(|(v, id)| Ident::of(v).as_ref() == Some(id))
-        };
-        if let Some((_, e)) = self.young.find(key.hash, is) {
-            return e.last().cloned();
-        }
-        let ((_, e), _) = self.old.find_entry(key.hash, is).ok()?.remove();
-        let value = e.last().cloned();
-        self.put(key, e);
-        value
-    }
-
-    /// Keep `entry`, which the table does not hold – or, of a table the
-    /// threads share, may hold since it was asked: the first one found
-    /// answers, and the two are equal.
-    fn put(&mut self, key: &Key, entry: Entry) {
-        if self.young.len() >= GENERATION {
-            std::mem::swap(&mut self.young, &mut self.old);
-            self.young.clear();
-        }
-        self.young
-            .insert_unique(key.hash, (key.hash, entry), |(h, _)| *h);
-    }
-
-    fn len(&self) -> usize {
-        self.young.len() + self.old.len()
-    }
-}
-
-/// One memo node's values: per key, the inputs (kept alive, so their
-/// addresses stay theirs) and the value. A node that is one thread's copy
-/// of a lowered term also asks the threads' table ([`SharedMemo`]) when
-/// its own misses.
-#[derive(Default)]
-pub struct MemoTable {
-    entries: RefCell<Entries>,
-    shared: Option<std::sync::Arc<SharedMemo>>,
-}
-
-impl MemoTable {
-    /// This table, asking the threads' as well when its own misses.
-    #[must_use]
-    pub fn with_shared(mut self, shared: std::sync::Arc<SharedMemo>) -> Self {
-        self.shared = Some(shared);
-        self
-    }
-
-    pub(crate) fn get(&self, key: &Key) -> Option<Value> {
-        if let Some(v) = self.entries.borrow_mut().get(key) {
-            return Some(v);
-        }
-        self.shared.as_ref().and_then(|s| s.get(key))
-    }
-
-    /// How many entries it keeps of its own.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.entries.borrow().len()
-    }
-
-    /// Whether it keeps no entry of its own.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    pub(crate) fn put(&self, key: &Key, entry: Entry) {
-        if let Some(shared) = &self.shared {
-            shared.put(key, std::sync::Arc::clone(&entry));
-        }
-        self.entries.borrow_mut().put(key, entry);
-    }
-}
-
-/// A memo node's values, shared by the threads that hold copies of the
-/// node: each copy's own table is asked first, this one when it misses.
+/// The table a search's threads ask when their own misses.
 ///
-/// The copies a search's threads built of one lowered term have a table
-/// of their own apiece, and a key means the same in each – the identities
-/// of the state's values, which the search's tables hand to every thread
-/// alike – so one thread's miss is often another's hit: on the
-/// record-heavy family's cell, eight threads evaluated the memoised
-/// bodies half again as often as one thread did, and two and a half times
-/// as often on a small cell. The inputs are kept alive by the entry, which
-/// this table and the copy's own that evaluated it share.
-#[derive(Default)]
-pub struct SharedMemo {
-    entries: std::sync::Mutex<Entries>,
+/// # One table for every node
+///
+/// It is a decision-diagram package's *computed table*: of a fixed size,
+/// for every operation at once, and an entry that finds no room takes the
+/// place of another. What it forgets is evaluated again, so its size is a
+/// choice of speed and never of a verdict. A table in every node, however
+/// small, had no bound that a model's size did not move: eighteen thousand
+/// nodes, each with a table per thread, held three quarters of a long run.
+///
+/// A key means the same to every thread – the identities of the state's
+/// values, which the search's tables hand to every thread alike – so one
+/// thread's miss is often another's hit.
+pub struct SharedMemo(Box<[Mutex<Ways>]>);
+
+impl Default for SharedMemo {
+    fn default() -> Self {
+        Self((0..SHARED_SETS).map(|_| Mutex::default()).collect())
+    }
+}
+
+impl std::fmt::Debug for SharedMemo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SharedMemo({} sets)", self.0.len())
+    }
 }
 
 impl SharedMemo {
-    /// An empty table.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub(crate) fn get(&self, key: &Key) -> Option<Value> {
-        self.entries
+    #[allow(clippy::cast_possible_truncation)]
+    fn ways(&self, key: &Key) -> std::sync::MutexGuard<'_, Ways> {
+        self.0[key.hash as usize & (self.0.len() - 1)]
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(key)
     }
+}
 
-    pub(crate) fn put(&self, key: &Key, entry: Entry) {
-        self.entries
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .put(key, entry);
-    }
+/// What this thread keeps: a table no other thread touches, made when
+/// something is first kept, and the search's while it is in one.
+#[derive(Default)]
+struct Mine {
+    own: Vec<Ways>,
+    shared: Option<Arc<SharedMemo>>,
+}
 
-    /// How many entries it keeps.
+thread_local! {
+    static MINE: RefCell<Mine> = RefCell::default();
+}
+
+/// While it lives, this thread asks a search's table when its own misses,
+/// and keeps there what it evaluates.
+#[derive(Debug)]
+pub struct MemoScope(Option<Arc<SharedMemo>>);
+
+impl MemoScope {
+    /// Enter `shared`.
     #[must_use]
-    pub fn len(&self) -> usize {
-        self.entries.lock().unwrap_or_else(|e| e.into_inner()).len()
+    pub fn enter(shared: Arc<SharedMemo>) -> Self {
+        Self(MINE.with(|m| m.borrow_mut().shared.replace(shared)))
     }
+}
 
-    /// Whether it keeps no entry.
+impl Drop for MemoScope {
+    fn drop(&mut self) {
+        let left = MINE.with(|m| std::mem::replace(&mut m.borrow_mut().shared, self.0.take()));
+        drop(left);
+    }
+}
+
+impl Mine {
+    #[allow(clippy::cast_possible_truncation)]
+    fn keep(&mut self, key: &Key, entry: Entry) {
+        if self.own.is_empty() {
+            self.own.resize_with(OWN_SETS, Ways::default);
+        }
+        let at = key.hash as usize & (self.own.len() - 1);
+        self.own[at].put(key, entry);
+    }
+}
+
+/// The value kept for `key`.
+#[allow(clippy::cast_possible_truncation)]
+pub(crate) fn get(key: &Key) -> Option<Value> {
+    MINE.with(|m| {
+        let m = &mut *m.borrow_mut();
+        if !m.own.is_empty() {
+            let at = key.hash as usize & (m.own.len() - 1);
+            if let Some(e) = m.own[at].get(key) {
+                return e.last().cloned();
+            }
+        }
+        let e = m.shared.as_ref()?.ways(key).get(key)?;
+        let value = e.last().cloned();
+        m.keep(key, e);
+        value
+    })
+}
+
+/// Keep `entry`, which was not kept when it was asked for. Another thread
+/// may have kept its own since: the first one found answers, and the two
+/// are equal.
+pub(crate) fn put(key: &Key, entry: Entry) {
+    MINE.with(|m| {
+        let m = &mut *m.borrow_mut();
+        if let Some(s) = &m.shared {
+            let gone = s.ways(key).put(key, Arc::clone(&entry));
+            drop(gone);
+        }
+        m.keep(key, entry);
+    });
+}
+
+/// Which memo node a kept value is of: one number per node made, never one
+/// of another's, so that the tables need not know when a node goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MemoId(u64);
+
+impl MemoId {
+    /// A number no other node has.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
-
-impl std::fmt::Debug for MemoTable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "MemoTable({} entries)", self.entries.borrow().len())
-    }
-}
-
-/// Two tables are equal when they are one table: a memo node is equal to
-/// another only as the same node.
-impl PartialEq for MemoTable {
-    fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self, other)
-    }
-}
-
-/// Two tables are equal exactly when they are one, so the derived `Eq` and
-/// `Hash` of a term holding one are the pointer's.
-impl Eq for MemoTable {}
-
-impl std::hash::Hash for MemoTable {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        (std::ptr::from_ref(self) as usize).hash(state);
+    pub fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
 }
 
 /// What the plan knows of a node.
-struct Facts {
+#[derive(Clone, Copy)]
+struct Facts<'a> {
     /// Free names, sorted.
-    free: Rc<[Name]>,
+    free: &'a Arc<[Name]>,
     /// Reads the successor, or a recursive definition: never memoised.
     impure: bool,
     /// Builds or iterates: worth a lookup.
     heavy: bool,
+}
+
+/// The [`Facts`] of every node of a term, by its address: an index into the
+/// distinct lists of free names, of which a term of a million nodes has a
+/// few thousand, and the two answers in its low bits. A count of the list in
+/// every entry made the table twice this, on top of the terms it is of – the
+/// most a run on a large model held at once.
+#[derive(Default)]
+struct FactTable {
+    nodes: Map<*const Kera, u32>,
+    lists: Vec<Arc<[Name]>>,
+    by_list: Map<Arc<[Name]>, u32>,
+}
+
+impl FactTable {
+    const IMPURE: u32 = 1;
+    const HEAVY: u32 = 2;
+
+    fn get(&self, t: &KeraRef) -> Option<Facts<'_>> {
+        let bits = *self.nodes.get(&Arc::as_ptr(t))?;
+        Some(Facts {
+            free: &self.lists[(bits >> 2) as usize],
+            impure: bits & Self::IMPURE != 0,
+            heavy: bits & Self::HEAVY != 0,
+        })
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn insert(&mut self, t: &KeraRef, free: Arc<[Name]>, impure: bool, heavy: bool) {
+        let lists = &mut self.lists;
+        let list = *self.by_list.entry(free).or_insert_with_key(|free| {
+            debug_assert!(lists.len() < 1 << 30, "more lists than an entry indexes");
+            lists.push(Arc::clone(free));
+            lists.len() as u32 - 1
+        });
+        let bits =
+            list << 2 | if impure { Self::IMPURE } else { 0 } | if heavy { Self::HEAVY } else { 0 };
+        self.nodes.insert(Arc::as_ptr(t), bits);
+    }
 }
 
 /// `term` with its loop-invariant subterms wrapped in [`Kera::Memo`].
@@ -331,7 +378,7 @@ pub fn plan_mapped(term: &KeraRef) -> (KeraRef, Rewrites) {
     let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack = vec![term];
     while let Some(t) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(t)) {
+        if !seen.insert(Arc::as_ptr(t)) {
             continue;
         }
         if let Some((vars, body)) = loop_body(t) {
@@ -340,7 +387,7 @@ pub fn plan_mapped(term: &KeraRef) -> (KeraRef, Rewrites) {
         stack.extend(t.children());
     }
     if marked.is_empty() {
-        return (Rc::clone(term), Rewrites::default());
+        return (Arc::clone(term), Rewrites::default());
     }
     drop((facts, seen));
     wrap(term, &marked)
@@ -388,10 +435,10 @@ pub fn plan_state(term: &KeraRef, recursive: &Map<String, crate::kera::RecDef>) 
     let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack = vec![term];
     while let Some(t) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(t)) {
+        if !seen.insert(Arc::as_ptr(t)) {
             continue;
         }
-        let Some(f) = facts.get(&Rc::as_ptr(t)) else {
+        let Some(f) = facts.get(t) else {
             continue;
         };
         if f.heavy
@@ -401,7 +448,7 @@ pub fn plan_state(term: &KeraRef, recursive: &Map<String, crate::kera::RecDef>) 
             && !structural(t)
             && !matches!(t.as_ref(), Kera::In(..))
         {
-            marked.insert(Rc::as_ptr(t), Rc::clone(&f.free));
+            marked.insert(Arc::as_ptr(t), Arc::clone(f.free));
             continue;
         }
         if let Kera::In(x, _) = t.as_ref() {
@@ -411,7 +458,7 @@ pub fn plan_state(term: &KeraRef, recursive: &Map<String, crate::kera::RecDef>) 
         stack.extend(t.children());
     }
     if marked.is_empty() {
-        return Rc::clone(term);
+        return Arc::clone(term);
     }
     drop((facts, seen));
     wrap(term, &marked).0
@@ -420,17 +467,17 @@ pub fn plan_state(term: &KeraRef, recursive: &Map<String, crate::kera::RecDef>) 
 /// Per recursive operator: the names its body reads that its parameters do
 /// not bind, and those of every operator it calls – to a fixed point, as
 /// two operators may call one another.
-fn reads_of(recursive: &Map<String, crate::kera::RecDef>) -> Map<String, Rc<[Name]>> {
-    let mut reads: Map<String, Rc<[Name]>> = recursive
+fn reads_of(recursive: &Map<String, crate::kera::RecDef>) -> Map<String, Arc<[Name]>> {
+    let mut reads: Map<String, Arc<[Name]>> = recursive
         .keys()
-        .map(|k| (k.clone(), Rc::<[Name]>::from(vec![])))
+        .map(|k| (k.clone(), Arc::<[Name]>::from(vec![])))
         .collect();
     loop {
         let mut changed = false;
         for (name, def) in recursive {
             let facts = facts(&def.body, Some(&reads));
             let mut extra: Vec<Name> = facts
-                .get(&Rc::as_ptr(&def.body))
+                .get(&def.body)
                 .map(|f| f.free.to_vec())
                 .unwrap_or_default()
                 .into_iter()
@@ -439,7 +486,7 @@ fn reads_of(recursive: &Map<String, crate::kera::RecDef>) -> Map<String, Rc<[Nam
             extra.sort();
             extra.dedup();
             if reads.get(name).is_none_or(|old| old[..] != extra[..]) {
-                reads.insert(name.clone(), Rc::from(extra));
+                reads.insert(name.clone(), Arc::from(extra));
                 changed = true;
             }
         }
@@ -464,30 +511,36 @@ fn loop_body(t: &KeraRef) -> Option<(Vec<&Name>, &KeraRef)> {
         | Kera::Map {
             var, expr: body, ..
         } => Some((vec![var], body)),
-        Kera::RecFun {
-            name, var, body, ..
-        } => Some((vec![name, var], body)),
-        Kera::Fold {
-            acc, elem, body, ..
-        } => Some((vec![acc, elem], body)),
+        Kera::RecFun(it) => {
+            let crate::kera::RecFun {
+                name, var, body, ..
+            } = &**it;
+            Some((vec![name, var], body))
+        }
+        Kera::Fold(it) => {
+            let crate::kera::Fold {
+                acc, elem, body, ..
+            } = &**it;
+            Some((vec![acc, elem], body))
+        }
         _ => None,
     }
 }
 
 /// The nodes to wrap, each with its free names, the inputs its values are
 /// kept by.
-type Marked = Map<*const Kera, Rc<[Name]>>;
+type Marked = Map<*const Kera, Arc<[Name]>>;
 
 /// Mark the maximal subterms of a loop body that read none of `vars` and
 /// are worth memoising.
-fn search(body: &KeraRef, vars: &[&Name], facts: &Map<*const Kera, Facts>, marked: &mut Marked) {
+fn search(body: &KeraRef, vars: &[&Name], facts: &FactTable, marked: &mut Marked) {
     let mut seen: crate::eval::Set<*const Kera> = crate::eval::Set::default();
     let mut stack = vec![body];
     while let Some(t) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(t)) {
+        if !seen.insert(Arc::as_ptr(t)) {
             continue;
         }
-        let Some(f) = facts.get(&Rc::as_ptr(t)) else {
+        let Some(f) = facts.get(t) else {
             continue;
         };
         if !f.heavy {
@@ -511,7 +564,7 @@ fn search(body: &KeraRef, vars: &[&Name], facts: &Map<*const Kera, Facts>, marke
             && f.free.len() <= MAX_INPUTS
             && !structural(t)
         {
-            marked.insert(Rc::as_ptr(t), Rc::clone(&f.free));
+            marked.insert(Arc::as_ptr(t), Arc::clone(f.free));
             continue;
         }
         stack.extend(t.children());
@@ -538,12 +591,12 @@ fn structural(t: &KeraRef) -> bool {
 /// With `reads`, a recursive call is pure and reads what its definition's
 /// body reads beyond its parameters; without it, a call is impure: its
 /// reads are not known here, and nothing containing it is memoised.
-fn facts(term: &KeraRef, reads: Option<&Map<String, Rc<[Name]>>>) -> Map<*const Kera, Facts> {
-    let mut out: Map<*const Kera, Facts> = Map::default();
+fn facts(term: &KeraRef, reads: Option<&Map<String, Arc<[Name]>>>) -> FactTable {
+    let mut out = FactTable::default();
     let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
     while let Some((t, expanded)) = stack.pop() {
-        let key = Rc::as_ptr(t);
-        if out.contains_key(&key) {
+        let key = Arc::as_ptr(t);
+        if out.nodes.contains_key(&key) {
             continue;
         }
         let kids = t.children();
@@ -556,7 +609,7 @@ fn facts(term: &KeraRef, reads: Option<&Map<String, Rc<[Name]>>>) -> Map<*const 
             );
             continue;
         }
-        let mut free: Rc<[Name]> = match t.as_ref() {
+        let mut free: Arc<[Name]> = match t.as_ref() {
             Kera::Var(n) => vec![n.clone()].into(),
             _ => crate::eval::no_names(),
         };
@@ -575,7 +628,7 @@ fn facts(term: &KeraRef, reads: Option<&Map<String, Rc<[Name]>>>) -> Map<*const 
                 | Kera::Filter { .. }
                 | Kera::Map { .. }
                 | Kera::FunDef { .. }
-                | Kera::RecFun { .. }
+                | Kera::RecFun(..)
                 | Kera::Forall { .. }
                 | Kera::Exists { .. }
                 | Kera::Choose { .. }
@@ -583,7 +636,7 @@ fn facts(term: &KeraRef, reads: Option<&Map<String, Rc<[Name]>>>) -> Map<*const 
                 | Kera::SetBin(..)
                 | Kera::BigUnion(_)
                 | Kera::Domain(_)
-                | Kera::Fold { .. }
+                | Kera::Fold(..)
                 | Kera::Let { .. }
                 | Kera::RecCall { .. }
                 | Kera::Opaque(..)
@@ -594,21 +647,21 @@ fn facts(term: &KeraRef, reads: Option<&Map<String, Rc<[Name]>>>) -> Map<*const 
         for c in kids.clone() {
             if let Kera::Var(n) = c.as_ref() {
                 free = crate::eval::with_name(free, n);
-            } else if let Some(f) = out.get(&Rc::as_ptr(c)) {
+            } else if let Some(f) = out.get(c) {
                 impure |= f.impure;
                 heavy |= f.heavy;
                 if !f.free.is_empty() {
                     free = if free.is_empty() {
-                        Rc::clone(&f.free)
+                        Arc::clone(f.free)
                     } else {
-                        crate::eval::merged(&free, &f.free)
+                        crate::eval::merged(&free, f.free)
                     };
                 }
             }
         }
         if let Some(extra) = call_reads {
             free = if free.is_empty() {
-                Rc::clone(extra)
+                Arc::clone(extra)
             } else {
                 crate::eval::merged(&free, extra)
             };
@@ -617,14 +670,7 @@ fn facts(term: &KeraRef, reads: Option<&Map<String, Rc<[Name]>>>) -> Map<*const 
         if !bound.is_empty() {
             free = crate::eval::without(free, &bound);
         }
-        out.insert(
-            key,
-            Facts {
-                free,
-                impure,
-                heavy,
-            },
-        );
+        out.insert(t, free, impure, heavy);
     }
     out
 }
@@ -636,7 +682,7 @@ fn wrap(term: &KeraRef, marked: &Marked) -> (KeraRef, Rewrites) {
     let mut done: Map<*const Kera, KeraRef> = Map::default();
     let mut stack: Vec<(&KeraRef, bool)> = vec![(term, false)];
     while let Some((t, expanded)) = stack.pop() {
-        let key = Rc::as_ptr(t);
+        let key = Arc::as_ptr(t);
         if done.contains_key(&key) {
             continue;
         }
@@ -647,7 +693,7 @@ fn wrap(term: &KeraRef, marked: &Marked) -> (KeraRef, Rewrites) {
         // enumeration reads an assignment's target by its shape. No memo is
         // looked up there anyway.
         if matches!(t.as_ref(), Kera::Prime(_) | Kera::Enabled(_)) {
-            done.insert(key, Rc::clone(t));
+            done.insert(key, Arc::clone(t));
             continue;
         }
         let kids = t.children();
@@ -663,30 +709,31 @@ fn wrap(term: &KeraRef, marked: &Marked) -> (KeraRef, Rewrites) {
         }
         // The list of the children is built only where one of them stands
         // for another node than itself.
-        let changed = kids
-            .clone()
-            .any(|c| done.get(&Rc::as_ptr(c)).is_some_and(|n| !Rc::ptr_eq(n, c)));
+        let changed = kids.clone().any(|c| {
+            done.get(&Arc::as_ptr(c))
+                .is_some_and(|n| !Arc::ptr_eq(n, c))
+        });
         let mut new = if changed {
             let new_kids: Vec<KeraRef> = kids
-                .map(|c| Rc::clone(done.get(&Rc::as_ptr(c)).unwrap_or(c)))
+                .map(|c| Arc::clone(done.get(&Arc::as_ptr(c)).unwrap_or(c)))
                 .collect();
             crate::lower::rebuild(t, true, &new_kids)
         } else {
-            Rc::clone(t)
+            Arc::clone(t)
         };
         if let Some(free) = marked.get(&key) {
             new = Kera::Memo {
-                vars: Rc::clone(free),
+                vars: Arc::new(Box::from(&free[..])),
                 body: new,
-                table: Rc::new(MemoTable::default()),
+                node: MemoId::fresh(),
             }
             .rc();
         }
         done.insert(key, new);
     }
-    let root = Rc::clone(done.get(&Rc::as_ptr(term)).unwrap_or(term));
+    let root = Arc::clone(done.get(&Arc::as_ptr(term)).unwrap_or(term));
     // A node that stands for itself went nowhere.
-    done.retain(|at, new| Rc::as_ptr(new) != *at);
+    done.retain(|at, new| Arc::as_ptr(new) != *at);
     done.shrink_to_fit();
     (root, Rewrites(done))
 }
@@ -697,20 +744,16 @@ mod tests {
     use crate::eval::{Env, Evaluator, Map, RecursiveScope};
     use crate::kera::{ArithOp, Kera, KeraRef, Name, RecDef};
     use crate::value::Value;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
-    /// A copy's own miss is the threads' hit, and a table with no threads'
-    /// table is asked alone.
+    /// A thread's own miss is the threads' hit, inside a search and not
+    /// outside one; and a value is its node's alone.
     #[test]
-    fn a_copys_own_miss_is_the_threads_hit() {
-        use super::{Key, MemoTable, SharedMemo, entry};
-        use crate::value::Value;
-        use std::sync::Arc;
+    fn a_thread_s_own_miss_is_the_threads_hit() {
+        use super::{Key, MemoId, MemoScope, SharedMemo, entry, get, put};
 
-        let shared = Arc::new(SharedMemo::new());
-        let a = MemoTable::default().with_shared(Arc::clone(&shared));
-        let b = MemoTable::default().with_shared(Arc::clone(&shared));
-        let alone = MemoTable::default();
+        let shared = Arc::new(SharedMemo::default());
+        let node = MemoId::fresh();
         let vars = [Name::from("x"), Name::from("b")];
         let env: Env = [
             (vars[0].clone(), Value::Int(7)),
@@ -718,57 +761,71 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let key = Key::of(&vars, &env).expect("both have an identity");
-        let kept = || entry(&vars, &env, &Value::Int(14));
-        assert!(b.get(&key).is_none());
-        a.put(&key, kept());
-        // `b`'s own table is empty: the threads' answered.
-        assert_eq!(b.get(&key), Some(Value::Int(14)));
-        assert!(b.is_empty());
-        assert_eq!(a.len(), 1);
-        assert_eq!(shared.len(), 1);
-        // A table of a term no thread copies is asked alone.
-        assert!(alone.get(&key).is_none());
-        alone.put(&key, kept());
-        assert_eq!(alone.get(&key), Some(Value::Int(14)));
-        assert_eq!(shared.len(), 1);
-        // Another input is another key, though the hashes be alike.
-        let mut other = env.clone();
-        other.insert(vars[0].clone(), Value::Int(8));
-        let other = Key::of(&vars, &other).expect("both have an identity");
-        assert!(alone.get(&other).is_none());
-        let alike = Key {
-            hash: key.hash,
-            ..other
-        };
-        assert!(alone.get(&alike).is_none());
+        let key = Key::of(node, &vars, &env).expect("both have an identity");
+        {
+            let _search = MemoScope::enter(Arc::clone(&shared));
+            assert!(get(&key).is_none());
+            put(&key, entry(&vars, &env, &Value::Int(14)));
+            assert_eq!(get(&key), Some(Value::Int(14)));
+        }
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                assert!(get(&key).is_none(), "outside the search");
+                let search = MemoScope::enter(Arc::clone(&shared));
+                assert_eq!(get(&key), Some(Value::Int(14)));
+                drop(search);
+                assert_eq!(get(&key), Some(Value::Int(14)), "and is its own now");
+            });
+        });
+        // Another node's, or another input's, is another key, though the
+        // hashes be alike.
+        let other = Key::of(MemoId::fresh(), &vars, &env).expect("an identity");
+        assert!(
+            get(&Key {
+                hash: key.hash,
+                ..other
+            })
+            .is_none()
+        );
+        let mut env = env.clone();
+        env.insert(vars[0].clone(), Value::Int(8));
+        let other = Key::of(node, &vars, &env).expect("an identity");
+        assert!(
+            get(&Key {
+                hash: key.hash,
+                ..other
+            })
+            .is_none()
+        );
         // And a name the environment does not hold keys nothing.
-        assert!(Key::of(&[Name::from("y")], &env).is_none());
+        assert!(Key::of(node, &[Name::from("y")], &env).is_none());
     }
 
-    /// A full table forgets what was not asked for while a generation went
-    /// by, keeps what was, and never holds more than two.
+    /// A full set forgets what was asked for longest ago, and keeps what is
+    /// asked for however much else is kept.
     #[test]
-    fn a_full_table_keeps_what_is_asked_for() {
-        use super::{Entries, GENERATION, Key, entry};
+    fn a_full_set_keeps_what_is_asked_for() {
+        use super::{Key, MemoId, WAYS, Ways, entry};
 
+        let node = MemoId::fresh();
         let vars = [Name::from("x")];
         let at = |i: usize| -> (Key, Env) {
             let env: Env = [(vars[0].clone(), Value::Int(i as i128))]
                 .into_iter()
                 .collect();
-            (Key::of(&vars, &env).expect("an identity"), env)
+            (Key::of(node, &vars, &env).expect("an identity"), env)
         };
-        let mut table = Entries::default();
-        for i in 0..3 * GENERATION {
+        let answer = |ways: &mut Ways, i: usize| ways.get(&at(i).0).and_then(|e| e.last().cloned());
+        let mut ways = Ways::default();
+        for i in 0..3 * WAYS {
             let (key, env) = at(i);
-            table.put(&key, entry(&vars, &env, &Value::Int(i as i128 + 1)));
-            assert_eq!(table.get(&at(0).0), Some(Value::Int(1)), "after {i}");
-            assert!(table.len() <= 2 * GENERATION);
+            let gone = ways.put(&key, entry(&vars, &env, &Value::Int(i as i128 + 1)));
+            assert_eq!(gone.is_some(), i >= WAYS);
+            assert_eq!(answer(&mut ways, 0), Some(Value::Int(1)), "after {i}");
         }
-        assert!(table.get(&at(1).0).is_none());
-        let last = 3 * GENERATION - 1;
-        assert_eq!(table.get(&at(last).0), Some(Value::Int(last as i128 + 1)));
+        assert!(answer(&mut ways, 1).is_none());
+        let last = 3 * WAYS - 1;
+        assert_eq!(answer(&mut ways, last), Some(Value::Int(last as i128 + 1)));
     }
 
     /// A name beside a heavy subterm is among the memo's inputs, and what
@@ -784,13 +841,13 @@ mod tests {
         let set = Kera::SetEnum(vec![int(1)]).rc();
         let term = Kera::Exists {
             var: Name::from("v"),
-            set: Rc::clone(&set),
-            body: Kera::Eq(Rc::clone(&record), var("v")).rc(),
+            set: Arc::clone(&set),
+            body: Kera::Eq(Arc::clone(&record), var("v")).rc(),
         }
         .rc();
         let (planned, went) = super::plan_mapped(&term);
-        assert!(!Rc::ptr_eq(&planned, &term));
-        let Some(memo) = went.get(Rc::as_ptr(&record)) else {
+        assert!(!Arc::ptr_eq(&planned, &term));
+        let Some(memo) = went.get(Arc::as_ptr(&record)) else {
             panic!("the record is memoised");
         };
         let Kera::Memo { vars, .. } = memo.as_ref() else {
@@ -799,7 +856,7 @@ mod tests {
         let mut names: Vec<&str> = vars.iter().map(Name::as_str).collect();
         names.sort_unstable();
         assert_eq!(names, ["x", "y"]);
-        assert!(went.get(Rc::as_ptr(&set)).is_none());
+        assert!(went.get(Arc::as_ptr(&set)).is_none());
     }
 
     fn var(n: &str) -> KeraRef {
@@ -837,7 +894,7 @@ mod tests {
                     var("x"),
                     Kera::RecCall {
                         name: Name::from("Twice"),
-                        args: vec![Kera::Arith(ArithOp::Sub, var("T"), int(1)).rc()],
+                        args: vec![Kera::Arith(ArithOp::Sub, var("T"), int(1)).rc()].into(),
                     }
                     .rc(),
                 )
@@ -847,7 +904,7 @@ mod tests {
         );
         let term = Kera::RecCall {
             name: Name::from("Twice"),
-            args: vec![int(2)],
+            args: vec![int(2)].into(),
         }
         .rc();
         (term, [d].into_iter().collect())
@@ -855,14 +912,14 @@ mod tests {
 
     /// The call `Twice(t)` in a state where `x` is `x` and `t` is `t`.
     fn eval(term: &KeraRef, recursive: Map<String, RecDef>, x: i64, t: i64) -> i128 {
-        let _scope = RecursiveScope::enter(Rc::new(recursive));
+        let _scope = RecursiveScope::enter(Arc::new(recursive));
         let mut env: Env = [
             (Name::from("x"), Value::Int(i128::from(x))),
             (Name::from("t"), Value::Int(i128::from(t))),
         ]
         .into_iter()
         .collect();
-        let vars = Rc::new([Name::from("x"), Name::from("t")].into_iter().collect());
+        let vars = Arc::new([Name::from("x"), Name::from("t")].into_iter().collect());
         match Evaluator::new().eval_in(term, &mut env, None, &vars) {
             Ok(Value::Int(i)) => i,
             other => panic!("an integer, not {other:?}"),
@@ -909,7 +966,7 @@ mod tests {
         assert_eq!(eval(&planned, recursive.clone(), 5, 0), 10);
         let arg = Kera::RecCall {
             name: Name::from("Twice"),
-            args: vec![var("t")],
+            args: vec![var("t")].into(),
         }
         .rc();
         let planned = plan_state(&arg, &recursive);
@@ -929,7 +986,7 @@ mod tests {
             let call = |name: &str| {
                 Kera::RecCall {
                     name: Name::from(name),
-                    args: vec![],
+                    args: vec![].into(),
                 }
                 .rc()
             };
@@ -942,7 +999,7 @@ mod tests {
             .collect();
             let term = Kera::RecCall {
                 name: Name::from(&a),
-                args: vec![var("b")],
+                args: vec![var("b")].into(),
             }
             .rc();
             let keys = keyed(&plan_state(&term, &recursive)).expect("memoised");

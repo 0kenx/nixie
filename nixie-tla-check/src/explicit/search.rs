@@ -9,11 +9,11 @@
 //! it was given, which state it was first reached from. So a layer is
 //! expanded on several threads and **merged** when they are all done.
 //!
-//! Each thread builds its own copy of the lowered terms from the calling
-//! thread's ([`super::packed`]; the terms carry memo tables of their own),
-//! keeps its own enumerator and evaluators, and reads the search's tables
-//! of states and values without a lock: nothing writes them while a layer
-//! runs. A successor whose row the index holds is known
+//! The threads read one set of lowered terms, and one table of what
+//! the memoised subterms were evaluated to, each behind a small one of its
+//! own ([`nixie_tla::memo::SharedMemo`]); each keeps its own
+//! enumerator and evaluators, and reads the search's tables of states and
+//! values without a lock: nothing writes them while a layer runs. A successor whose row the index holds is known
 //! at once; one it does not hold is a **candidate**, its values in the
 //! thread's own tables until the merge.
 //!
@@ -60,9 +60,8 @@ use crate::bmc::prove::Facts;
 use crate::compact::{Bits, Candidates, Projections, Steps, Values, hash_value};
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
-use nixie_tla::memo::Ident;
+use nixie_tla::memo::{Ident, SharedMemo};
 use nixie_tla::{Evaluator, KeraRef, Name, Value};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 
@@ -446,7 +445,7 @@ impl<'s> Thread<'s> {
         Self {
             w,
             spec,
-            succ: Gen::new(Rc::clone(&spec.var_set)),
+            succ: Gen::new(Arc::clone(&spec.var_set), Arc::clone(&spec.primes)),
             ev,
             ev_step,
             ev_fair: Evaluator::new(),
@@ -1111,7 +1110,7 @@ impl<'s> Thread<'s> {
         // the layer, already holds is one by its values, not only by its
         // row: a row is spelled in value indices, and an index a value's
         // identity found must be the value's own.
-        let debug_rows = std::env::var_os("NIXIE_TLA_DEBUG_ROWS").is_some();
+        let debug_rows = super::debug_rows();
         if let Some(Target::Known(t)) = known
             && debug_rows
             && !same_values(&self.spec.vars, &read.ex.env(&self.spec.vars, t), a)
@@ -1424,8 +1423,8 @@ type Found = (usize, (u32, u32), bool);
 
 /// Take what the threads handed back, as the one-threaded search would
 /// have found it. `whole` is the specification the search was handed, which
-/// holds the properties' formulas where a thread's copy does not
-/// ([`super::packed`]).
+/// holds the properties' formulas where a thread's does not
+/// ([`Spec::for_thread`]).
 #[allow(clippy::too_many_lines)]
 fn merge(
     whole: &Spec,
@@ -1885,8 +1884,6 @@ struct Pool<'a> {
     done: Condvar,
     /// Per thread: what it handed back from the layer.
     out: Vec<Mutex<Option<Handback>>>,
-    /// Why a thread could not run.
-    stuck: Mutex<Option<String>>,
 }
 
 /// Quits the pool when dropped, whichever way the layer goes.
@@ -1918,9 +1915,14 @@ impl Drop for Active<'_, '_> {
 /// `ENABLED A`, wherever it is evaluated: one successor of `A` from the
 /// state, by the same enumeration `Next` gets.
 pub(super) fn enabled_oracle(spec: &Spec) -> nixie_tla::eval::EnabledOracle {
-    let vars = Rc::clone(&spec.var_set);
-    Rc::new(move |a, env| {
-        let mut succ = Gen::for_enabled(Rc::clone(&vars));
+    let (vars, primes) = (Arc::clone(&spec.var_set), Arc::clone(&spec.primes));
+    // The enumerator is kept from one asking to the next, for what it knows
+    // of the terms; an `ENABLED` met inside another's walk has its own.
+    let kept = std::cell::Cell::new(None);
+    std::rc::Rc::new(move |a, env| {
+        let mut succ = kept
+            .take()
+            .unwrap_or_else(|| Gen::for_enabled(Arc::clone(&vars), Arc::clone(&primes)));
         let mut env = env.clone();
         let mut found = false;
         succ.enumerate(Mode::Action, a, &mut env, &mut |_, _| {
@@ -1928,51 +1930,30 @@ pub(super) fn enabled_oracle(spec: &Spec) -> nixie_tla::eval::EnabledOracle {
             false
         })
         .map_err(|s| format!("`ENABLED`: {}", s.0))?;
+        // One a refusal stopped part way is not kept.
+        kept.set(Some(succ));
         Ok(found)
     })
 }
 
-/// One thread of the pool, from its waking to `Quit`: it builds its own
-/// copy of the specification the calling thread lowered, then takes states
-/// of each layer in turn.
-fn pool_thread(
+/// One thread of the pool, from its waking to `Quit`: it takes states of
+/// each layer in turn, over the terms the calling thread lowered.
+fn pool_thread<'a>(
     w: usize,
-    pool: &Pool<'_>,
+    pool: &Pool<'a>,
     ex: &RwLock<Explored>,
     memo: &RwLock<Memo>,
-    packed: &super::packed::Packed,
+    whole: &Spec,
+    kept: Arc<SharedMemo>,
     memory: Option<&Memory>,
 ) {
-    // A thread that could not build its copy says so and stays: it takes
-    // part in every layer's count and hands nothing back, and the calling
-    // thread reads why as soon as the layer is done. So does one whose copy
-    // took the process past the memory limit: each copy is a lowered
-    // specification's worth, and eight of them are most of a large model.
-    let spec = Spec::unpacked(packed)
-        .inspect_err(|e| {
-            let mut stuck = pool.stuck.lock().unwrap_or_else(|e| e.into_inner());
-            *stuck = Some(format!(
-                "a search thread could not build its copy of the specification: {e}"
-            ));
-        })
-        .ok();
-    let over = memory.is_some_and(|m| m.resident().is_some_and(|r| r > m.limit));
-    if over && let Some(m) = memory {
-        let mut stuck = pool.stuck.lock().unwrap_or_else(|e| e.into_inner());
-        *stuck = Some(m.reason(0, "while a thread built its copy of the specification"));
-    }
-    let spec = spec.filter(|_| !over);
+    let _memo = nixie_tla::memo::MemoScope::enter(kept);
+    let spec = whole.for_thread();
     // The scopes the calling thread enters in `check`: each thread has its
     // own, a thread-local being what an evaluator reads.
-    let _recursive = spec
-        .as_ref()
-        .map(|s| nixie_tla::RecursiveScope::enter(Rc::clone(&s.recursive)));
-    let _enabled = spec
-        .as_ref()
-        .map(|s| nixie_tla::EnabledScope::enter(enabled_oracle(s)));
-    let mut thread = spec
-        .as_ref()
-        .map(|s| Thread::new(s, u32::try_from(w).unwrap_or(u32::MAX) + 1));
+    let _recursive = nixie_tla::RecursiveScope::enter(Arc::clone(&spec.recursive));
+    let _enabled = nixie_tla::EnabledScope::enter(enabled_oracle(&spec));
+    let mut thread = Thread::new(&spec, u32::try_from(w).unwrap_or(u32::MAX) + 1);
     // The last layer this thread took. A layer it has already taken is
     // still published until the calling thread has collected it: left alone.
     let mut taken = 0u64;
@@ -1997,25 +1978,23 @@ fn pool_thread(
             }
         };
         let _active = Active { pool };
-        if let Some(thread) = thread.as_mut() {
-            let mut hb = Handback::new(
-                thread.spec.vars.len(),
-                thread.spec.invariants.len(),
-                thread.spec.step_reads.len(),
-            );
-            {
-                let ex = ex.read().unwrap_or_else(|e| e.into_inner());
-                let memo = memo.read().unwrap_or_else(|e| e.into_inner());
-                let read = Read {
-                    ex: &ex,
-                    memo: &memo,
-                    layer: &layer,
-                    memory,
-                };
-                thread.run(&read, &mut hb);
-            }
-            *pool.out[w].lock().unwrap_or_else(|e| e.into_inner()) = Some(hb);
+        let mut hb = Handback::new(
+            thread.spec.vars.len(),
+            thread.spec.invariants.len(),
+            thread.spec.step_reads.len(),
+        );
+        {
+            let ex = ex.read().unwrap_or_else(|e| e.into_inner());
+            let memo = memo.read().unwrap_or_else(|e| e.into_inner());
+            let read = Read {
+                ex: &ex,
+                memo: &memo,
+                layer: &layer,
+                memory,
+            };
+            thread.run(&read, &mut hb);
         }
+        *pool.out[w].lock().unwrap_or_else(|e| e.into_inner()) = Some(hb);
     }
 }
 
@@ -2079,9 +2058,6 @@ fn layer_of<'a>(
         {
             let mut job = pool.job.lock().unwrap_or_else(|e| e.into_inner());
             *job = Job::Idle;
-        }
-        if let Some(why) = pool.stuck.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            return Err(why);
         }
         for slot in &pool.out {
             hands.push(
@@ -2189,16 +2165,10 @@ pub(super) fn run(
     );
     let mut facts: Vec<StateFacts> = Vec::new();
     let mut fair_errors: Vec<FairError> = Vec::new();
-    // With a pool, the calling thread works on a copy too: its memo tables
-    // are the pool's ([`super::packed::Packed::memos`]). The specification
-    // it was handed is read for the rest as it is.
-    let packed = (opts.workers > 1)
-        .then(|| spec.packed())
-        .transpose()?
-        .map(Arc::new);
-    let own = packed.as_deref().map(Spec::unpacked).transpose()?;
-    let main_spec: &Spec = own.as_ref().unwrap_or(spec);
-    let mut main = Thread::new(main_spec, 0);
+    // What the memoised subterms were evaluated to, for every thread.
+    let kept = Arc::new(SharedMemo::default());
+    let _memo = nixie_tla::memo::MemoScope::enter(Arc::clone(&kept));
+    let mut main = Thread::new(spec, 0);
     // The threads, woken per layer. Their state outlives the scope they run
     // in, as what they borrow must.
     let pool = Pool {
@@ -2209,12 +2179,11 @@ pub(super) fn run(
         out: (0..opts.workers.saturating_sub(1))
             .map(|_| Mutex::new(None))
             .collect(),
-        stuck: Mutex::new(None),
     };
     let threads = (opts.workers > 1).then_some(&pool);
     // The memory limit's first reading: the search's tables as they are
-    // before the first state. What the threads build for themselves from
-    // here on is the process's growth, which the resident size reads.
+    // before the first state. What the threads and the evaluators build
+    // from here on is the process's growth, which the resident size reads.
     if let Some(m) = memory {
         let held = ex.read().unwrap_or_else(|e| e.into_inner()).held()
             + memo_bytes(&memo.read().unwrap_or_else(|e| e.into_inner()));
@@ -2224,11 +2193,11 @@ pub(super) fn run(
         // Whichever way the layers end, the threads are told to go before
         // the scope joins them: the guard lives as long as the scope.
         let _quit = threads.map(|p| QuitOnDrop { pool: p });
-        if let (Some(p), Some(packed)) = (threads, packed.as_ref()) {
+        if let Some(p) = threads {
             let (ex, memo) = (&ex, &memo);
             for w in 0..opts.workers - 1 {
-                let packed = Arc::clone(packed);
-                scope.spawn(move || pool_thread(w, p, ex, memo, &packed, memory));
+                let kept = Arc::clone(&kept);
+                scope.spawn(move || pool_thread(w, p, ex, memo, spec, kept, memory));
             }
         }
         let mut frontier: Arc<[u32]> = Arc::from(Vec::new());

@@ -1,6 +1,6 @@
 {
   "name": "@0kenx/nixie",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "Pure Rust SMT solver for the web",
   "main": "nixie.js",
   "types": "nixie.d.ts",

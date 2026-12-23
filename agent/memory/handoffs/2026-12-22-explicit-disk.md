@@ -15,9 +15,11 @@ and awaiting review.
   resident size, the search's share of it, `over`/`within`/`reason`),
   `Spec::prepare_limited` (the limit while lowering; `SetupError::Memory`),
   the check between layers (`explicit::between_layers`), within a layer
-  (`Layer::held`, `Thread::account`, `Layer::halted`), after a pool
-  thread's copy (`pool_thread`), and in the graph's search
-  (`prove::search`, after its product and its reachability).
+  (`Layer::held`, `Thread::account`, `Layer::halted`), and in the graph's
+  search (`prove::search`, after its product and its reachability). The
+  branch is merged with `main` at `75781e0d` (#296's one shared term for
+  the threads took the per-thread copies away, and with them a check
+  after a thread had built its copy).
 - **Step 2, `--disk=DIR` and `--disk-after-states=N`**: `explicit/disk.rs`
   (`Disk`: `states.bin` by number, sorted runs by row, `probe` as one
   merge-join per run, compaction past 16 runs, the filter of the rows

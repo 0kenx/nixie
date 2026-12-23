@@ -37,6 +37,7 @@ use nixie_core::{SortId, TermId, TermManager};
 use nixie_tla::kera::{ArithOp, CmpOp, FoldOver, Kera, KeraRef, Name, SetOp};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use thiserror::Error;
 
 /// Why a kernel term could not be encoded.
@@ -262,7 +263,7 @@ impl Encoder {
         let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
         let mut stack = vec![root];
         while let Some(t) = stack.pop() {
-            if !seen.insert(Rc::as_ptr(t)) {
+            if !seen.insert(Arc::as_ptr(t)) {
                 continue;
             }
             match t.as_ref() {
@@ -280,7 +281,7 @@ fn mentions_skolem_witness(root: &KeraRef) -> bool {
     let mut seen: std::collections::HashSet<*const Kera> = std::collections::HashSet::new();
     let mut stack = vec![root];
     while let Some(t) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(t)) {
+        if !seen.insert(Arc::as_ptr(t)) {
             continue;
         }
         if let Kera::Var(n) = t.as_ref()
@@ -432,7 +433,7 @@ impl Encoder {
     /// Only consulted where a term cannot sort itself; see [`Encoder`]'s
     /// `node_sorts`.
     pub fn declare_node_sort(&mut self, node: &KeraRef, sort: SortId) {
-        self.node_sorts.insert(Rc::as_ptr(node), sort);
+        self.node_sorts.insert(Arc::as_ptr(node), sort);
     }
 
     /// Declare the sort of a rigid name – a `CONSTANT`, or a parameter.
@@ -639,7 +640,7 @@ impl Encoder {
         // declined "a set where a single value is needed" (KeyValueStore,
         // `mis.tla`'s `rem_nbrs` and `msgs`, `TestBags`, `Bug540`).
         if let Value::Set(cell) = &*v
-            && let Some(sort) = self.node_sorts.get(&Rc::as_ptr(term)).copied()
+            && let Some(sort) = self.node_sorts.get(&Arc::as_ptr(term)).copied()
             && let Some(nixie_core::SortKind::Set(e)) = tm.sorts.get(sort).map(|s| s.kind.clone())
         {
             return self.native_set_of(&cell.members, e, tm);
@@ -1140,9 +1141,9 @@ impl Encoder {
         let mut out = Vec::with_capacity(elems.len());
         for e in elems {
             if mentions_skolem_witness(e) || self.mentions_state(e) {
-                out.extend((0..=step).map(|at| (Rc::clone(e), at)));
+                out.extend((0..=step).map(|at| (Arc::clone(e), at)));
             } else {
-                out.push((Rc::clone(e), step));
+                out.push((Arc::clone(e), step));
             }
         }
         out
@@ -1175,7 +1176,8 @@ impl Encoder {
     ) -> Result<Rc<Value>> {
         nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         if let (Kera::Variant { tag, value }, Some(target)) = (e.as_ref(), target) {
-            let Some(payload_sort) = crate::sorts::variant_ctor_payload(target, tag, tm) else {
+            let Some(payload_sort) = crate::sorts::variant_ctor_payload(target, tag.as_str(), tm)
+            else {
                 return Err(EncodeError::Unsupported(format!(
                     "the variant row of sort {target:?} has no constructor for the tag `{tag}`"
                 )));
@@ -1612,7 +1614,7 @@ impl Encoder {
             Kera::Filter { set, .. } => self.symbolic_element_sort(set, tm),
             Kera::VariantFilter { tag, set } => {
                 let base = self.symbolic_element_sort(set, tm)?;
-                crate::sorts::variant_ctor_payload(base, tag, tm).ok_or_else(|| {
+                crate::sorts::variant_ctor_payload(base, tag.as_str(), tm).ok_or_else(|| {
                     EncodeError::Unsupported(format!(
                         "`VariantFilter` on a variant row without the tag `{tag}`"
                     ))
@@ -1675,7 +1677,7 @@ impl Encoder {
             Kera::VariantFilter { tag, set: base } => {
                 // `(exists w (and (member w base) (is@tag w) (= x (@vp w))))`
                 let base_sort = self.symbolic_element_sort(base, tm)?;
-                let payload_sort = crate::sorts::variant_ctor_payload(base_sort, tag, tm)
+                let payload_sort = crate::sorts::variant_ctor_payload(base_sort, tag.as_str(), tm)
                     .ok_or_else(|| {
                         EncodeError::Unsupported(format!(
                             "`VariantFilter` on a variant row without the tag `{tag}`"
@@ -1684,7 +1686,7 @@ impl Encoder {
                 let wname = Name::from(format!("@@q{}_w", self.fresh));
                 self.fresh = self.fresh.wrapping_add(1);
                 let w = tm.mk_var(wname.as_str(), base_sort);
-                let w_term = Rc::new(Kera::Var(wname.clone()));
+                let w_term = Arc::new(Kera::Var(wname.clone()));
                 let saved = self.bound.insert(wname.clone(), Rc::new(Value::Scalar(w)));
                 let in_base = self.symbolic_membership(&w_term, base, tm);
                 match saved {
@@ -1716,7 +1718,7 @@ impl Encoder {
                 })
             }
             _ => {
-                let in_set = self.value(&Kera::In(Rc::clone(v), Rc::clone(set)).rc(), tm)?;
+                let in_set = self.value(&Kera::In(Arc::clone(v), Arc::clone(set)).rc(), tm)?;
                 match &*in_set {
                     Value::Scalar(t) => Ok(*t),
                     _ => Err(EncodeError::Unsupported("a set-valued predicate".into())),
@@ -1762,7 +1764,7 @@ impl Encoder {
         let name = Name::from(format!("@@q{}_{}", self.fresh, var));
         self.fresh = self.fresh.wrapping_add(1);
         let x = tm.mk_var(name.as_str(), elem_sort);
-        let v = Rc::new(Kera::Var(var.clone()));
+        let v = Arc::new(Kera::Var(var.clone()));
         let saved = self.bound.insert(var.clone(), Rc::new(Value::Scalar(x)));
         // Membership through the domain's structure: the native set, the
         // range, the sequence window and a comprehension each read as they
@@ -2519,7 +2521,7 @@ impl Encoder {
         nixie_core::stack_guard!(Err(EncodeError::StackBudgetExhausted));
         let name = Name::from(format!("@img{}", self.fresh));
         self.fresh = self.fresh.wrapping_add(1);
-        let node: KeraRef = Rc::new(Kera::In(Rc::new(Kera::Var(name.clone())), Rc::clone(set)));
+        let node: KeraRef = Arc::new(Kera::In(Arc::new(Kera::Var(name.clone())), Arc::clone(set)));
         let saved = self.bound.insert(name.clone(), v);
         let out = self.value(&node, tm);
         match saved {
@@ -2706,12 +2708,15 @@ impl Encoder {
             }
             Kera::Arith(op, a, b) => self.encode_arith(*op, a, b, tm),
             Kera::FunDef { var, set, body } => self.encode_fun_def(term, var, set, body, tm),
-            Kera::RecFun {
-                name,
-                var,
-                set,
-                body,
-            } => self.encode_rec_fun(term, name, var, set, body, tm),
+            Kera::RecFun(it) => {
+                let nixie_tla::kera::RecFun {
+                    name,
+                    var,
+                    set,
+                    body,
+                } = &**it;
+                self.encode_rec_fun(term, name, var, set, body, tm)
+            }
             Kera::FunApp(f, i) => self.encode_fun_app(term, f, i, tm),
             Kera::Except { fun, index, value } => self.encode_except(term, fun, index, value, tm),
             Kera::Cmp(op, a, b) => {
@@ -2729,14 +2734,17 @@ impl Encoder {
             // function it is not represented at all, and is refused rather
             // than answered with something plausible.
             Kera::Domain(f) => self.encode_domain(f, tm),
-            Kera::Fold {
-                over,
-                acc,
-                elem,
-                base,
-                collection,
-                body,
-            } => self.encode_fold(term, over, acc, elem, base, collection, body, tm),
+            Kera::Fold(it) => {
+                let nixie_tla::kera::Fold {
+                    over,
+                    acc,
+                    elem,
+                    base,
+                    collection,
+                    body,
+                } = &**it;
+                self.encode_fold(term, over, acc, elem, base, collection, body, tm)
+            }
             Kera::Choose { var, set, body } => self.encode_choose(term, var, set, body, tm),
             Kera::ChooseUnbounded { var, body } => {
                 self.encode_choose_unbounded(term, var, body, tm)
@@ -3131,7 +3139,7 @@ fn is_bag_addition(e: &KeraRef, acc: &Name, elem: &Name) -> bool {
         if !matches!(eb.as_ref(), Kera::Int(_)) {
             return None;
         }
-        Some(Rc::clone(p1))
+        Some(Arc::clone(p1))
     };
     // The domain union must be exactly the two operands' domains.
     let Kera::Arith(ArithOp::Add, x, y) = body.as_ref() else {
@@ -3170,7 +3178,7 @@ fn acc_read_only_at(e: &KeraRef, acc: &Name, elem: &Name) -> bool {
             return false;
         }
         budget -= 1;
-        if !seen.insert(Rc::as_ptr(&t)) {
+        if !seen.insert(Arc::as_ptr(&t)) {
             continue;
         }
         match t.as_ref() {
@@ -3192,7 +3200,7 @@ fn mentions(term: &KeraRef, name: &Name) -> bool {
     let mut seen: HashSet<*const Kera> = HashSet::new();
     let mut stack = vec![term];
     while let Some(t) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(t)) {
+        if !seen.insert(Arc::as_ptr(t)) {
             continue;
         }
         if matches!(t.as_ref(), Kera::Var(n) if n == name) {

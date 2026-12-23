@@ -1086,7 +1086,7 @@ fn eval_recursive(
         .expect("the bodies lower")
         .into_iter()
         .collect();
-    let mut ev = Evaluator::new().with_recursive(std::rc::Rc::new(defs));
+    let mut ev = Evaluator::new().with_recursive(std::sync::Arc::new(defs));
     let out = match then {
         Some(then) => ev.eval_action(&k, &state(now), &state(then)),
         None => ev.eval_state(&k, &state(now)),
@@ -1304,7 +1304,7 @@ fn an_except_on_a_shared_record_evaluates_as_the_record_it_stands_for() {
     use std::collections::HashSet;
     let term = lower_action("A == [s EXCEPT !.a = 10, !.b = 20]");
     let (mut ev, mut env, flat) = shared(&[("a", 1), ("b", 2), ("c", 3), ("d", 4)]);
-    let vars: std::rc::Rc<nixie_tla::Set<nixie_tla::Name>> = std::rc::Rc::default();
+    let vars: std::sync::Arc<nixie_tla::Set<nixie_tla::Name>> = std::sync::Arc::default();
     let r = ev.eval_in(&term, &mut env, None, &vars).expect("evaluates");
     let copy = record(&[("a", 10), ("b", 20), ("c", 3), ("d", 4)]);
     assert_eq!(r, copy);

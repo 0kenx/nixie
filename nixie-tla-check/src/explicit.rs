@@ -28,7 +28,7 @@
 //! own before it is reported, or a proof that none exists. The fairness a
 //! lasso is held to is the specification's own and, for a property that
 //! assumes fairness in its antecedent (`Delivers => …`), that too
-//! ([`Spec::property_fairness`]).
+//! (`Spec::property_fairness`).
 //!
 //! `NoError` is therefore a **proof** for the configuration, as TLC's is:
 //! the reachable states were exhausted. What it rests on is the evaluator
@@ -104,7 +104,6 @@ pub(crate) mod disk;
 pub use memory::describe_bytes;
 pub(crate) mod memory;
 pub(crate) mod names;
-pub(crate) mod packed;
 pub(crate) mod search;
 pub(crate) mod successors;
 
@@ -127,15 +126,15 @@ use std::sync::RwLock;
 
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
-use std::rc::Rc;
+use std::sync::Arc;
 use successors::Assignment;
 use successors::{Gen, Mode};
 
 /// A specification lowered for the explicit-state engine.
 ///
-/// A thread of the search (`search`) copies it for itself (`packed`):
-/// its terms carry memo tables that no two threads may write at once, so
-/// each thread has its own.
+/// The threads of the search (`search`) read one: its terms are as they
+/// were lowered, and what their memo nodes were evaluated to is in tables
+/// beside them ([`nixie_tla::memo::SharedMemo`]). See `Spec::for_thread`.
 pub struct Spec {
     /// The state variables, sorted: the order a state's values are kept in.
     vars: Vec<Name>,
@@ -148,12 +147,12 @@ pub struct Spec {
     /// the variables' positions in a row: the conjuncts of each property
     /// in order, at [`Self::property_step_slots`]. `None` when not known in
     /// full, or everything: nothing to keep a verdict by.
-    step_reads: Vec<Option<Rc<[usize]>>>,
+    step_reads: Vec<Option<Arc<[usize]>>>,
     /// Per property: where its step conjuncts start in [`Self::step_reads`].
     property_step_slots: Vec<usize>,
     /// Per step conjunct: its property's name, for a message.
     step_names: Vec<String>,
-    var_set: Rc<HashSet<Name>>,
+    var_set: Arc<HashSet<Name>>,
     init: KeraRef,
     next: KeraRef,
     invariants: Vec<(String, KeraRef)>,
@@ -172,10 +171,12 @@ pub struct Spec {
     property_fairness: Vec<Vec<(Temporal, Vec<Instance>)>>,
     state_constraints: Vec<KeraRef>,
     action_constraints: Vec<KeraRef>,
-    recursive: Rc<nixie_tla::Map<String, nixie_tla::kera::RecDef>>,
+    recursive: Arc<nixie_tla::Map<String, nixie_tla::kera::RecDef>>,
     /// TLC's split of `next` into named actions, by node: what names a step
     /// ([`crate::explicit::names`]).
-    actions: Rc<names::Actions>,
+    actions: Arc<names::Actions>,
+    /// Which nodes of the terms the search evaluates mention `'`.
+    primes: Arc<successors::Primes>,
     /// What of the configuration was read and not acted on, said out loud.
     pub notes: Vec<String>,
 }
@@ -229,8 +230,8 @@ fn split_property(name: &str, prop: &Temporal) -> Split {
                 stack.push(a);
             }
             Temporal::Always(x) => match x.as_ref() {
-                Temporal::Node(k) if crate::bmc::mentions_prime(k) => out.steps.push(Rc::clone(k)),
-                Temporal::Node(k) => out.states.push(Rc::clone(k)),
+                Temporal::Node(k) if crate::bmc::mentions_prime(k) => out.steps.push(Arc::clone(k)),
+                Temporal::Node(k) => out.states.push(Arc::clone(k)),
                 _ => rest.push(t.clone()),
             },
             other => rest.push(other.clone()),
@@ -444,6 +445,69 @@ pub enum Verdict {
 }
 
 /// Lowering, without the solver.
+impl Spec {
+    /// Every term the search evaluates, for the memo nodes in them.
+    fn searched(&self) -> impl Iterator<Item = &KeraRef> {
+        let named = self.invariants.iter().chain(&self.action_invariants);
+        let split = self
+            .split
+            .iter()
+            .flat_map(|s| s.states.iter().chain(&s.steps));
+        let fair = self
+            .fairness
+            .iter()
+            .flat_map(|i| i.guards.iter().chain([&i.action, &i.subscript, &i.step]));
+        [&self.init, &self.next]
+            .into_iter()
+            .chain(named.map(|(_, t)| t))
+            .chain(split)
+            .chain(fair)
+            .chain(&self.state_constraints)
+            .chain(&self.action_constraints)
+            .chain(self.recursive.values().map(|d| &d.body))
+    }
+
+    /// The specification as one more thread of the search holds it: the
+    /// same terms, and of its own what an evaluation counts a reference to
+    /// – the set of variables, the table of definitions – which the threads
+    /// would otherwise pass a cache line about for. A property's formula is
+    /// read once the search is over, by the calling thread, and is not here.
+    fn for_thread(&self) -> Self {
+        let var_set = Arc::new(HashSet::clone(&self.var_set));
+        Self {
+            vars: self.vars.clone(),
+            invariant_reads: self.invariant_reads.clone(),
+            step_reads: self.step_reads.clone(),
+            property_step_slots: self.property_step_slots.clone(),
+            step_names: self.step_names.clone(),
+            init: Arc::clone(&self.init),
+            next: Arc::clone(&self.next),
+            invariants: self.invariants.clone(),
+            action_invariants: self.action_invariants.clone(),
+            properties: Vec::new(),
+            split: self
+                .split
+                .iter()
+                .map(|s| Split {
+                    name: s.name.clone(),
+                    states: s.states.clone(),
+                    steps: s.steps.clone(),
+                    rest: None,
+                })
+                .collect(),
+            fairness: self.fairness.clone(),
+            property_fairness: Vec::new(),
+            state_constraints: self.state_constraints.clone(),
+            action_constraints: self.action_constraints.clone(),
+            recursive: Arc::new(nixie_tla::Map::clone(&self.recursive)),
+            actions: Arc::new(self.actions.for_thread(&var_set)),
+            primes: Arc::clone(&self.primes),
+            var_set,
+            notes: Vec::new(),
+        }
+    }
+}
+
 impl<'a> Spec {
     /// Lower `roles`, the invariants and the temporal properties under
     /// `config`, with recursive operators called rather than inlined, under
@@ -514,6 +578,7 @@ impl<'a> Spec {
             .with_enabled()
             .with_let_bindings()
             .with_action_names()
+            .with_shared_terms()
             .with_step_budget(LOWERING_BUDGET);
         low.add_spec(spec);
         let mut notes: Vec<String> = Vec::new();
@@ -585,6 +650,7 @@ impl<'a> Spec {
             1 => init_parts.pop().unwrap_or_else(Kera::t),
             _ => Kera::And(init_parts).rc(),
         };
+        low.name_binders_by_height(true);
         let next = crate::bmc::lower_role(&mut low, spec, root, &roles.next)?;
         // What names the steps of `next` ([`names`]), and nothing else's.
         let recorded = low.take_action_marks(&next);
@@ -698,9 +764,9 @@ impl<'a> Spec {
             })?
             .into_iter()
             .collect();
-        let recursive = Rc::new(recursive);
+        let recursive = Arc::new(recursive);
         {
-            let _scope = nixie_tla::RecursiveScope::enter(Rc::clone(&recursive));
+            let _scope = nixie_tla::RecursiveScope::enter(Arc::clone(&recursive));
             for (label, a) in &assumptions {
                 match Evaluator::new().eval(a) {
                     Ok(Value::Bool(true)) => {}
@@ -718,7 +784,7 @@ impl<'a> Spec {
             .map(Name::from)
             .collect();
         vars.sort();
-        let var_set = Rc::new(vars.iter().cloned().collect::<HashSet<_>>());
+        let var_set = Arc::new(vars.iter().cloned().collect::<HashSet<_>>());
         // Lowering is done: what it kept to share its work goes, and with it
         // every term nothing below reads. Each step from here on frees what
         // it alone needed before the next begins – a large model's tables
@@ -726,6 +792,63 @@ impl<'a> Spec {
         drop(assumptions);
         drop(low);
         within("while lowering the specification")?;
+        // The copies that inlining made of one definition are one term from
+        // here on (`nixie_tla::lower::Canonical`), each term freed as its
+        // own is made. Not `Init`, whose binders are enumerated.
+        let mut one = nixie_tla::lower::Canonical::new(recursive.values());
+        let (next, recorded) = {
+            let lowered = next;
+            let asked = recorded.keys().copied().collect();
+            let (next, went) = one.apart(&lowered, &asked);
+            // A mark on a node with no `'` names no step.
+            let marks: nixie_tla::Map<*const Kera, nixie_tla::lower::ActionMark<'_>> = recorded
+                .into_iter()
+                .filter_map(|(at, mark)| Some((Arc::as_ptr(went.get(&at)?), mark)))
+                .collect();
+            (next, marks)
+        };
+        let recursive: Arc<HashMap<String, nixie_tla::kera::RecDef>> = Arc::new(
+            Arc::unwrap_or_clone(recursive)
+                .into_iter()
+                .map(|(n, mut d)| {
+                    d.body = one.share(&d.body);
+                    (n, d)
+                })
+                .collect(),
+        );
+        let mut name = |k: &KeraRef| one.name(k);
+        let mut named = |ks: Vec<(String, KeraRef)>| -> Vec<(String, KeraRef)> {
+            ks.into_iter().map(|(n, k)| (n, name(&k))).collect()
+        };
+        let invs = named(invs);
+        let action_invs = named(action_invs);
+        let props: Vec<(String, Temporal)> = props
+            .into_iter()
+            .map(|(n, t)| (n, fold_temporal(&t, &mut name)))
+            .collect();
+        let instances: Vec<Instance> = instances
+            .into_iter()
+            .map(|i| fold_instance(i, &mut name))
+            .collect();
+        let own_raw: Vec<Vec<(Temporal, Vec<Instance>)>> = own_raw
+            .into_iter()
+            .map(|parts| {
+                parts
+                    .into_iter()
+                    .map(|(t, inst)| {
+                        (
+                            fold_temporal(&t, &mut name),
+                            inst.into_iter()
+                                .map(|i| fold_instance(i, &mut name))
+                                .collect(),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let state_constraints: Vec<KeraRef> = state_constraints.iter().map(&mut name).collect();
+        let action_constraints: Vec<KeraRef> = action_constraints.iter().map(&mut name).collect();
+        drop(one);
         // Every term the run evaluates, its ground subterms folded once.
         let mut folder = nixie_tla::Folder::answering(recorded.keys().copied().collect());
         let mut f = |k: &KeraRef| folder.fold(k);
@@ -766,7 +889,7 @@ impl<'a> Spec {
             state_constraints.into_iter().map(|k| f(&k)).collect();
         let action_constraints: Vec<KeraRef> =
             action_constraints.into_iter().map(|k| f(&k)).collect();
-        let folded_recursive = Rc::new(
+        let folded_recursive = Arc::new(
             recursive
                 .iter()
                 .map(|(n, d)| {
@@ -793,9 +916,9 @@ impl<'a> Spec {
         let mut marks: nixie_tla::Map<*const Kera, nixie_tla::lower::ActionMark<'_>> =
             nixie_tla::Map::default();
         for (folded, mark) in &recorded {
-            let at = Rc::as_ptr(folded);
+            let at = Arc::as_ptr(folded);
             // A plan that wrapped nothing keeps every node as it was.
-            let now = planned.get(at).map_or(at, |now| Rc::as_ptr(&now));
+            let now = planned.get(at).map_or(at, |now| Arc::as_ptr(&now));
             marks.insert(now, mark.clone());
         }
         // A next-state action read through an instance (`Spec == Y!Spec`) is
@@ -813,8 +936,8 @@ impl<'a> Spec {
             _ => Name::from("UnnamedAction"),
         };
         let actions = {
-            let _scope = nixie_tla::RecursiveScope::enter(Rc::clone(&folded_recursive));
-            Rc::new(names::Actions::build(
+            let _scope = nixie_tla::RecursiveScope::enter(Arc::clone(&folded_recursive));
+            Arc::new(names::Actions::build(
                 &next,
                 &marks,
                 &mut levels,
@@ -838,7 +961,7 @@ impl<'a> Spec {
         // What each property's step conjunct reads, read before the plan
         // wraps the term: a verdict on a step is kept by the two states'
         // values of what the conjunct reads.
-        let projection = |k: &KeraRef| -> Option<Rc<[usize]>> {
+        let projection = |k: &KeraRef| -> Option<Arc<[usize]>> {
             let read = actions::reads_of(k, &var_set, &recursive)?;
             let pos: Vec<usize> = vars
                 .iter()
@@ -848,7 +971,7 @@ impl<'a> Spec {
                 .collect();
             (!(read.is_empty() || read.len() == vars.len())).then_some(pos.into())
         };
-        let mut step_reads: Vec<Option<Rc<[usize]>>> = Vec::new();
+        let mut step_reads: Vec<Option<Arc<[usize]>>> = Vec::new();
         let mut property_step_slots: Vec<usize> = Vec::new();
         let mut step_names: Vec<String> = Vec::new();
         for (name, p) in &props {
@@ -904,7 +1027,7 @@ impl<'a> Spec {
             })
             .collect();
         within("while preparing the specification")?;
-        Ok(Self {
+        let mut prepared = Self {
             vars,
             invariant_reads,
             var_set,
@@ -923,8 +1046,11 @@ impl<'a> Spec {
             action_constraints,
             recursive,
             actions,
+            primes: Arc::default(),
             notes,
-        })
+        };
+        prepared.primes = Arc::new(successors::Primes::of(prepared.searched()));
+        Ok(prepared)
     }
 
     /// The state variables, in the order states are kept in.
@@ -1009,7 +1135,7 @@ pub fn inductive(
     }
     // ======== the base case, by evaluation ========
     let base = scoped(prepared, || {
-        let mut succ = Gen::new(Rc::clone(&prepared.var_set));
+        let mut succ = Gen::new(Arc::clone(&prepared.var_set), Arc::clone(&prepared.primes));
         let inits = initial_states(prepared, &mut succ)?;
         let mut ev = Evaluator::new().with_max_depth(100_000);
         ev.set_call_memo(true);
@@ -1056,7 +1182,7 @@ pub fn inductive(
                      checks it"
                 ));
             } else {
-                left.push((name.clone(), Rc::clone(term)));
+                left.push((name.clone(), Arc::clone(term)));
             }
         }
         Ok::<_, String>(left)
@@ -1230,7 +1356,7 @@ fn primed_outside_enabled(term: &KeraRef) -> bool {
     let mut seen: HashSet<*const Kera> = HashSet::default();
     let mut stack = vec![term];
     while let Some(t) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(t)) {
+        if !seen.insert(Arc::as_ptr(t)) {
             continue;
         }
         match t.as_ref() {
@@ -1258,13 +1384,21 @@ struct Table {
     by_ident: Idents,
 }
 
+/// Whether `NIXIE_TLA_DEBUG_ROWS` is set: read once, being asked at every
+/// value of every successor.
+fn debug_rows() -> bool {
+    static SET: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("NIXIE_TLA_DEBUG_ROWS").is_some());
+    *SET
+}
+
 impl Table {
     /// The index of the value whose identity `id` is, that of `v`.
     fn by_ident(&self, id: Option<&Ident>, v: &Value) -> Option<u32> {
         let i = self.by_ident.find(&self.values, id?)?;
         // `NIXIE_TLA_DEBUG_ROWS=1`: an index found by identity is the
         // value's own (`search::Thread::admit`).
-        if std::env::var_os("NIXIE_TLA_DEBUG_ROWS").is_some() && self.values.get(i) != v {
+        if debug_rows() && self.values.get(i) != v {
             eprintln!(
                 "NIXIE_TLA_DEBUG_ROWS: a value's identity found index {i} of a table whose \
                  value is another"
@@ -1642,7 +1776,7 @@ fn initial_states(spec: &Spec, succ: &mut Gen) -> Result<Vec<Assignment>, String
 /// Evaluate under a run's scopes: the recursive definitions, the ground
 /// values, and `ENABLED` answered by the enumeration.
 fn scoped<T>(spec: &Spec, f: impl FnOnce() -> T) -> T {
-    let _scope = nixie_tla::RecursiveScope::enter(Rc::clone(&spec.recursive));
+    let _scope = nixie_tla::RecursiveScope::enter(Arc::clone(&spec.recursive));
     // `ENABLED A`, wherever it is evaluated during the run: one successor
     // of `A` from the state, by the same enumeration `Next` gets.
     let _enabled = nixie_tla::EnabledScope::enter(search::enabled_oracle(spec));
@@ -1654,7 +1788,7 @@ fn holds(
     t: &KeraRef,
     env: &mut nixie_tla::Env,
     next: Option<&mut nixie_tla::Env>,
-    vars: &Rc<HashSet<Name>>,
+    vars: &Arc<HashSet<Name>>,
     what: &str,
 ) -> Result<bool, String> {
     match ev.eval_in(t, env, next, vars) {
@@ -1734,7 +1868,7 @@ fn between_layers(
             // Over by either reading: the disk takes the earliest states
             // until the search's share is under half the limit, less what
             // the process holds past the limit, which the share does not
-            // see – the specification's copies, the evaluator's tables.
+            // see – the lowered terms, the evaluator's tables.
             let excess = m
                 .used(held)
                 .max(m.resident().unwrap_or(0))
@@ -1785,9 +1919,13 @@ fn search_inner(
     // With the graph written, every successor comes under the name TLC
     // gives its step; without it, the walk reads no roles.
     let mut succ = if dump.is_some() {
-        Gen::with_actions(Rc::clone(&spec.var_set), Rc::clone(&spec.actions))
+        Gen::with_actions(
+            Arc::clone(&spec.var_set),
+            Arc::clone(&spec.primes),
+            Arc::clone(&spec.actions),
+        )
     } else {
-        Gen::new(Rc::clone(&spec.var_set))
+        Gen::new(Arc::clone(&spec.var_set), Arc::clone(&spec.primes))
     };
     // Two evaluators, each keeping recursive calls' values for one state:
     // `ev` for a new state's invariants, `ev_step` for the steps out of the
@@ -1849,7 +1987,7 @@ fn search_inner(
         spec.invariants
             .iter()
             .filter(|(n, _)| !skip.contains(n))
-            .map(|(_, p)| Rc::clone(p))
+            .map(|(_, p)| Arc::clone(p))
             .chain(spec.split.iter().flat_map(|sp| sp.states.iter().cloned()))
             .collect()
     };
@@ -2456,11 +2594,11 @@ fn fold_instance(mut i: Instance, mut f: &mut dyn FnMut(&KeraRef) -> KeraRef) ->
 /// (`nixie_tla::memo::plan_state`).
 fn finish_instance(mut i: Instance, plan_state: &dyn Fn(&KeraRef) -> KeraRef) -> Instance {
     i.step = Kera::And(vec![
-        Rc::clone(&i.action),
+        Arc::clone(&i.action),
         Kera::Not(
             Kera::Eq(
-                Kera::Prime(Rc::clone(&i.subscript)).rc(),
-                Rc::clone(&i.subscript),
+                Kera::Prime(Arc::clone(&i.subscript)).rc(),
+                Arc::clone(&i.subscript),
             )
             .rc(),
         )
@@ -2535,55 +2673,48 @@ fn fairness_clauses<'a>(
     reports: &[(String, nixie_tla_syntax::LevelReport)],
     low: &mut Lowerer<'a>,
 ) -> Option<Vec<FairnessClause<'a>>> {
-    let mut e = h;
-    let mut m = home;
-    // The conjuncts of `K!Fairness` are read through `K`, as it is.
-    let mut inner = through.to_vec();
-    while let ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } = &e.kind {
-        e = inner;
-    }
-    let expanded = match &e.kind {
-        ExprKind::Name(q) if q.is_qualified() => low.named_temporal_member(home, q),
-        ExprKind::Name(q) => q.base().and_then(|id| low.temporal_named(m, &id.name)),
-        _ => None,
-    };
-    let body = match expanded {
-        Some((module, body)) => {
-            m = module;
-            if let ExprKind::Name(q) = &e.kind
+    let mut clauses = Vec::new();
+    // The conjuncts still to read, the next one last, each with its module
+    // and the instances it is read through.
+    let mut pending = vec![(h, home, through.to_vec())];
+    while let Some((h, home, through)) = pending.pop() {
+        let mut e = h;
+        while let ExprKind::Paren(inner) | ExprKind::Label { body: inner, .. } = &e.kind {
+            e = inner;
+        }
+        let expanded = match &e.kind {
+            ExprKind::Name(q) if q.is_qualified() => low.named_temporal_member(home, q),
+            ExprKind::Name(q) => q.base().and_then(|id| low.temporal_named(home, &id.name)),
+            _ => None,
+        };
+        let (m, body) = expanded.unwrap_or((home, e));
+        if let ExprKind::Junction {
+            kind: Junct::And,
+            items,
+        } = &body.kind
+        {
+            // The conjuncts of `K!Fairness` are read through `K`, as it is.
+            let mut inner = through;
+            if expanded.is_some()
+                && let ExprKind::Name(q) = &e.kind
                 && q.is_qualified()
             {
                 inner.extend(q.path.first().map(|i| i.name.clone()));
             }
-            body
+            pending.extend(items.iter().rev().map(|item| (item, m, inner.clone())));
+            continue;
         }
-        None => e,
-    };
-    let (weak, quantified) = match &body.kind {
-        ExprKind::Junction {
-            kind: Junct::And,
-            items,
-        } => {
-            let mut clauses = Vec::new();
-            for item in items {
-                clauses.extend(fairness_clauses(item, m, &inner, spec, reports, low)?);
-            }
-            return Some(clauses);
-        }
-        _ => (
-            nixie_tla_syntax::fairness_only(spec, m, &level_in(spec, reports), body)?,
-            false,
-        ),
-    };
-    Some(vec![FairnessClause {
-        weak,
-        quantified,
-        rendered: nixie_tla_syntax::behavior::brief(h),
-        span: h.span,
-        expr: h,
-        home,
-        through: through.to_vec(),
-    }])
+        clauses.push(FairnessClause {
+            weak: nixie_tla_syntax::fairness_only(spec, m, &level_in(spec, reports), body)?,
+            quantified: false,
+            rendered: nixie_tla_syntax::behavior::brief(h),
+            span: h.span,
+            expr: h,
+            home,
+            through,
+        });
+    }
+    Some(clauses)
 }
 
 /// The property `body` as the tree the search reads, and its conjuncts at
@@ -2666,7 +2797,7 @@ fn property_parts<'a>(
         let claim = lowered(low, claim)?;
         let tree = match rest.as_slice() {
             [] => claim,
-            [one] => Temporal::Implies(Box::new(Temporal::Node(Rc::clone(one))), Box::new(claim)),
+            [one] => Temporal::Implies(Box::new(Temporal::Node(Arc::clone(one))), Box::new(claim)),
             many => Temporal::Implies(
                 Box::new(Temporal::Node(Kera::And(many.to_vec()).rc())),
                 Box::new(claim),

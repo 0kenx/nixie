@@ -45,7 +45,7 @@
 //! user-controlled input and this pass must not grow the native stack.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use nixie_tla::kera::{Kera, KeraRef};
 use nixie_tla::lower::subst_term;
@@ -298,7 +298,7 @@ fn merge_into(
     for (v, elems) in grown {
         if let Ok(cur) = state.entry(v.clone()).or_insert_with(|| Ok(Vec::new())) {
             // Deduplicated by value, not by pointer: a round's inherited
-            // candidates come back as fresh `Rc`s of values already
+            // candidates come back as fresh `Arc`s of values already
             // present, and pointer identity would grow the universe with
             // value-duplicates until the budget poisons a variable whose
             // true universe is small.
@@ -312,7 +312,7 @@ fn merge_into(
             let mut poisoned = false;
             for e in elems {
                 let e = eval_literal(&e).unwrap_or(e);
-                if !seen.insert(Rc::clone(&e)) {
+                if !seen.insert(Arc::clone(&e)) {
                     continue;
                 }
                 if cur.len() >= max_candidates {
@@ -370,9 +370,9 @@ fn collect_assignments(
             Kera::Exists { var, set, body } | Kera::Forall { var, set, body } => {
                 let bound = match set.as_ref() {
                     Kera::Powerset(base) => elements(base, state, scope, max_candidates)
-                        .map(|_| Bound::Subset(Rc::clone(base))),
+                        .map(|_| Bound::Subset(Arc::clone(base))),
                     Kera::FunSet { set: keys, .. } => elements(keys, state, scope, max_candidates)
-                        .map(|_| Bound::Keys(Rc::clone(keys))),
+                        .map(|_| Bound::Keys(Arc::clone(keys))),
                     _ => None,
                 };
                 match bound {
@@ -478,7 +478,7 @@ fn collect_assignments(
                             Some(ms) => {
                                 let cur = out.entry(range_key(&v)).or_default();
                                 for m in ms {
-                                    if !cur.iter().any(|c| Rc::ptr_eq(c, &m)) {
+                                    if !cur.iter().any(|c| Arc::ptr_eq(c, &m)) {
                                         cur.push(m);
                                     }
                                 }
@@ -629,7 +629,7 @@ fn offer(
                 Some(ms) => {
                     let cur = out.entry(range_key).or_default();
                     for m in ms {
-                        if !cur.iter().any(|c| Rc::ptr_eq(c, &m)) {
+                        if !cur.iter().any(|c| Arc::ptr_eq(c, &m)) {
                             cur.push(m);
                         }
                     }
@@ -656,7 +656,7 @@ fn offer(
     if let Some(elems) = elems {
         let cur = out.entry(v.to_string()).or_default();
         for e in elems {
-            if !cur.iter().any(|c| Rc::ptr_eq(c, &e)) {
+            if !cur.iter().any(|c| Arc::ptr_eq(c, &e)) {
                 cur.push(e);
             }
         }
@@ -680,7 +680,12 @@ fn range_members(
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {
         match cur.as_ref() {
-            Kera::FunDef { var, set, body, .. } | Kera::RecFun { var, set, body, .. } => {
+            Kera::FunDef { .. } | Kera::RecFun(_) => {
+                let (var, set, body) = match cur.as_ref() {
+                    Kera::FunDef { var, set, body } => (var, set, body),
+                    Kera::RecFun(f) => (&f.var, &f.set, &f.body),
+                    _ => return None,
+                };
                 // The domain as a *set* (a literal is one): its elements.
                 for k in elements(set, state, scope, max_candidates)? {
                     let at = subst_term(body, var, &k);
@@ -696,7 +701,7 @@ fn range_members(
                 work.push(b);
             }
             Kera::Var(n) => match state.get(&range_key(n.as_str())) {
-                Some(Ok(u)) => out.extend(u.iter().map(Rc::clone)),
+                Some(Ok(u)) => out.extend(u.iter().map(Arc::clone)),
                 _ => return None,
             },
             _ => return None,
@@ -739,10 +744,13 @@ fn members_of_sets(
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {
         match cur.as_ref() {
-            Kera::SetEnum(xs) => out.sets.extend(xs.iter().map(Rc::clone)),
+            Kera::SetEnum(xs) => out.sets.extend(xs.iter().map(Arc::clone)),
             // A ground set folded ahead of time (the explicit engine's): its
             // members, each as the literal it is.
-            Kera::Value(nixie_tla::Value::Set(m)) => {
+            Kera::Value(v) => {
+                let nixie_tla::Value::Set(m) = &**v else {
+                    return None;
+                };
                 for x in m.iter() {
                     out.sets.push(nixie_tla::kera::value_literal(x)?);
                 }
@@ -762,7 +770,7 @@ fn members_of_sets(
             // A set-valued variable read: its own universe, which for a
             // set-of-sets variable is a list of set terms.
             Kera::Var(n) => match state.get(n.as_str()) {
-                Some(Ok(u)) => out.sets.extend(u.iter().map(Rc::clone)),
+                Some(Ok(u)) => out.sets.extend(u.iter().map(Arc::clone)),
                 _ => return None,
             },
             // The keys of a function whose keys are sets.
@@ -773,7 +781,7 @@ fn members_of_sets(
                 work.push(b);
             }
             // Every member of `SUBSET T` is a subset of `T`.
-            Kera::Powerset(base) => out.covers.push(Rc::clone(base)),
+            Kera::Powerset(base) => out.covers.push(Arc::clone(base)),
             // The members of `UNION S` are the members of `S`'s members; a
             // cover on `S`'s members says nothing certain about the shape of
             // *their* members, so it is refused.
@@ -848,7 +856,7 @@ fn offer_in_set_of_sets(
     }
     let cur = out.entry(v.to_string()).or_default();
     for e in elems {
-        if !cur.iter().any(|c| Rc::ptr_eq(c, &e)) {
+        if !cur.iter().any(|c| Arc::ptr_eq(c, &e)) {
             cur.push(e);
         }
     }
@@ -881,10 +889,13 @@ fn elements(
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {
         match cur.as_ref() {
-            Kera::SetEnum(xs) => out.extend(xs.iter().map(Rc::clone)),
+            Kera::SetEnum(xs) => out.extend(xs.iter().map(Arc::clone)),
             // A ground set folded ahead of time (the explicit engine's): its
             // members, each as the literal it is.
-            Kera::Value(nixie_tla::Value::Set(m)) => {
+            Kera::Value(v) => {
+                let nixie_tla::Value::Set(m) = &**v else {
+                    return None;
+                };
                 for x in m.iter() {
                     out.push(nixie_tla::kera::value_literal(x)?);
                 }
@@ -913,18 +924,18 @@ fn elements(
                 // for two such functions) is its range.
                 _ if state.contains_key(&range_key(n.as_str())) => {
                     match state.get(&range_key(n.as_str())) {
-                        Some(Ok(u)) => out.extend(u.iter().map(Rc::clone)),
+                        Some(Ok(u)) => out.extend(u.iter().map(Arc::clone)),
                         _ => return None,
                     }
                 }
-                (_, Some(Ok(u))) => out.extend(u.iter().map(Rc::clone)),
+                (_, Some(Ok(u))) => out.extend(u.iter().map(Arc::clone)),
                 _ => return None,
             },
             // `f[a]` in a set position: the members some `f[a]` may hold –
             // the range universe, an over-approximation per key.
             Kera::FunApp(f, _) if state.contains_key(&range_key(name_of(f)?)) => {
                 match state.get(&range_key(name_of(f)?)) {
-                    Some(Ok(u)) => out.extend(u.iter().map(Rc::clone)),
+                    Some(Ok(u)) => out.extend(u.iter().map(Arc::clone)),
                     _ => return None,
                 }
             }
@@ -967,20 +978,20 @@ fn elements(
                 if count > MAX_FUNCTIONS {
                     return None;
                 }
-                let domain = Kera::SetEnum(keys.iter().map(Rc::clone).collect()).rc();
+                let domain = Kera::SetEnum(keys.iter().map(Arc::clone).collect()).rc();
                 let mut choice = vec![0usize; keys.len()];
                 for n in 0..count {
                     let var = nixie_tla::kera::Name::from(format!("@fs_{n}"));
                     // `ite(x = k1, v1, ite(x = k2, v2, … x))`, built from the end.
                     let mut body = Kera::Var(var.clone()).rc();
                     for (k, c) in keys.iter().zip(choice.iter()).rev() {
-                        let eq = Kera::Eq(Kera::Var(var.clone()).rc(), Rc::clone(k)).rc();
-                        body = Kera::Ite(eq, Rc::clone(&values[*c]), body).rc();
+                        let eq = Kera::Eq(Kera::Var(var.clone()).rc(), Arc::clone(k)).rc();
+                        body = Kera::Ite(eq, Arc::clone(&values[*c]), body).rc();
                     }
                     out.push(
                         Kera::FunDef {
                             var,
-                            set: Rc::clone(&domain),
+                            set: Arc::clone(&domain),
                             body,
                         }
                         .rc(),
@@ -1026,7 +1037,7 @@ fn elements(
                         };
                         for e in &es {
                             let mut items = prefix.clone();
-                            items.push(Rc::clone(e));
+                            items.push(Arc::clone(e));
                             next.push(Kera::Tuple(items).rc());
                         }
                     }
@@ -1049,7 +1060,7 @@ fn elements(
                         };
                         for e in &es {
                             let mut items = prefix.clone();
-                            items.push((name.clone(), Rc::clone(e)));
+                            items.push((name.clone(), Arc::clone(e)));
                             next.push(Kera::Record(items).rc());
                         }
                     }
@@ -1164,7 +1175,7 @@ fn normalize_elements(elems: Vec<KeraRef>) -> Vec<KeraRef> {
             },
             Err(_) => e,
         };
-        if seen.insert(Rc::clone(&e)) {
+        if seen.insert(Arc::clone(&e)) {
             out.push(e);
         }
     }
@@ -1217,9 +1228,11 @@ fn dom_keys(
         match cur.as_ref() {
             // `[x \in S |-> e]` (and a recursive function over `S`): the
             // domain is exactly `S`.
-            Kera::FunDef { set, .. } | Kera::RecFun { set, .. } => {
-                let dom = elements(set, state, scope, max_candidates)?;
-                out.extend(dom);
+            Kera::FunDef { set, .. } => {
+                out.extend(elements(set, state, scope, max_candidates)?);
+            }
+            Kera::RecFun(f) => {
+                out.extend(elements(&f.set, state, scope, max_candidates)?);
             }
             // `f \in [S -> T]` pins the domain to exactly `S`.
             Kera::FunSet { set, .. } => {
@@ -1231,7 +1244,7 @@ fn dom_keys(
             Kera::Except { fun, index, .. } => {
                 let base = dom_keys(fun, state, scope, max_candidates)?;
                 out.extend(base);
-                out.push(Rc::clone(index));
+                out.push(Arc::clone(index));
             }
             // A function-valued variable read: a binder in scope first (its
             // keys are covered by its domain's, [`Bound::Keys`]), then its
@@ -1240,7 +1253,7 @@ fn dom_keys(
                 (Some(Bound::Keys(keys)), _) => {
                     out.extend(elements(keys, state, scope, max_candidates)?)
                 }
-                (_, Some(Ok(u))) => out.extend(u.iter().map(Rc::clone)),
+                (_, Some(Ok(u))) => out.extend(u.iter().map(Arc::clone)),
                 _ => return None,
             },
             // `DOMAIN (DOMAIN f)` is not a TLA+ shape a function value has;

@@ -144,8 +144,9 @@ struct Args {
     /// progress rule proved by `nixie-spacer`; no counterexample is
     /// searched for.
     prove: Option<Prove>,
-    /// `--max-states=N`: the proof's budget, in reachable states.
-    max_states: usize,
+    /// `--max-states=N`: the proof's budget, in reachable states. `None`
+    /// where it was not given: the default is the engine's own.
+    max_states: Option<usize>,
     /// `--workers=N` with `--engine=explicit`: the threads a layer of the
     /// search is expanded on.
     workers: usize,
@@ -315,7 +316,7 @@ OPTIONS:
     --output-traces     write example<k>.itf.json (simulate)
     --no-cfg            accepted, no effect (a .cfg is not read by default)
     -h, --help          this text
-    --version, -V       the version, `nixie-tla 0.4.4`
+    --version, -V       the version, `nixie-tla 0.4.5`
 
 A TLC configuration is read only when --config names it, which is Apalache's
 default since 0.25.0; a SPEC.cfg next to the spec produces a hint, nothing
@@ -408,7 +409,7 @@ fn parse_args() -> Result<Args, String> {
         paranoid: false,
         no_stutter: false,
         prove: None,
-        max_states: 10_000,
+        max_states: None,
         workers: 1,
         explicit: false,
         reduce: Reduce::None,
@@ -523,9 +524,11 @@ fn parse_args() -> Result<Args, String> {
                     };
                 }
                 "max-states" => {
-                    a.max_states = need(value)?
-                        .parse()
-                        .map_err(|_| "`--max-states` needs a whole number".to_string())?;
+                    a.max_states = Some(
+                        need(value)?
+                            .parse()
+                            .map_err(|_| "`--max-states` needs a whole number".to_string())?,
+                    );
                 }
                 "workers" => {
                     a.workers = need(value)?
@@ -812,6 +815,9 @@ fn install_tracing() {
 /// time in the system allocator.
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// The solver's proof budget where `--max-states` does not give one.
+const PROOF_STATES: usize = 10_000;
 
 /// This binary's version, as a script that pins one reads it back.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -1794,7 +1800,7 @@ fn run_pass(
         let outcome = match if proving {
             match ctx.args.prove {
                 Some(Prove::Ranking) => bmc.prove_progress(tm),
-                _ => bmc.prove(ctx.args.max_states, tm),
+                _ => bmc.prove(ctx.args.max_states.unwrap_or(PROOF_STATES), tm),
             }
         } else {
             bmc.check(ctx.args.length, tm)
@@ -2250,11 +2256,9 @@ fn run_explicit(
     }
     let opts = explicit::Options {
         check_deadlock: check_deadlocks,
-        max_states: if args.max_states == 10_000 {
-            explicit::Options::default().max_states
-        } else {
-            args.max_states
-        },
+        max_states: args
+            .max_states
+            .unwrap_or(explicit::Options::default().max_states),
         workers: args.workers,
         small_layer: explicit::Options::default().small_layer,
         reduce,

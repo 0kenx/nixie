@@ -51,7 +51,7 @@
 //! caller asks the specification about it; an `Unsat` is the answer.
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::kera::{Kera, KeraRef};
 use crate::lower::is_skolem_witness;
@@ -82,9 +82,9 @@ fn per_step(name: &str, state: &HashSet<String>) -> bool {
 /// Every per-step name `root` reads, into `out`.
 fn reads(root: &KeraRef, state: &HashSet<String>, out: &mut HashSet<String>) {
     let mut seen: HashSet<*const Kera> = HashSet::new();
-    let mut stack = vec![Rc::clone(root)];
+    let mut stack = vec![Arc::clone(root)];
     while let Some(t) = stack.pop() {
-        if !seen.insert(Rc::as_ptr(&t)) {
+        if !seen.insert(Arc::as_ptr(&t)) {
             continue;
         }
         if let Kera::Var(n) = t.as_ref()
@@ -105,13 +105,16 @@ fn marked(roots: &[KeraRef], relevant: &HashSet<String>) -> Mark {
     let mut mark: Mark = HashSet::new();
     for root in roots {
         let mut seen: HashSet<*const Kera> = HashSet::new();
-        let mut stack = vec![(Rc::clone(root), false)];
+        let mut stack = vec![(Arc::clone(root), false)];
         while let Some((t, visited)) = stack.pop() {
-            let at = Rc::as_ptr(&t);
+            let at = Arc::as_ptr(&t);
             if visited {
                 let hit = match t.as_ref() {
                     Kera::Var(n) => relevant.contains(n.as_str()),
-                    _ => t.as_ref().children().any(|c| mark.contains(&Rc::as_ptr(c))),
+                    _ => t
+                        .as_ref()
+                        .children()
+                        .any(|c| mark.contains(&Arc::as_ptr(c))),
                 };
                 if hit {
                     mark.insert(at);
@@ -121,9 +124,9 @@ fn marked(roots: &[KeraRef], relevant: &HashSet<String>) -> Mark {
             if !seen.insert(at) {
                 continue;
             }
-            stack.push((Rc::clone(&t), true));
+            stack.push((Arc::clone(&t), true));
             for c in t.as_ref().children() {
-                stack.push((Rc::clone(c), false));
+                stack.push((Arc::clone(c), false));
             }
         }
     }
@@ -140,7 +143,7 @@ fn marked(roots: &[KeraRef], relevant: &HashSet<String>) -> Mark {
 /// and keeping it is always sound.
 fn project(t: &KeraRef, mark: &Mark, left_out: &mut usize) -> Option<KeraRef> {
     nixie_base::stack_guard!(None);
-    if !mark.contains(&Rc::as_ptr(t)) {
+    if !mark.contains(&Arc::as_ptr(t)) {
         *left_out += 1;
         return None;
     }
@@ -152,14 +155,14 @@ fn project(t: &KeraRef, mark: &Mark, left_out: &mut usize) -> Option<KeraRef> {
                 match project(x, mark, left_out) {
                     None => as_written = false,
                     Some(y) => {
-                        as_written &= Rc::ptr_eq(&y, x);
+                        as_written &= Arc::ptr_eq(&y, x);
                         ys.push(y);
                     }
                 }
             }
             debug_assert!(!ys.is_empty(), "a marked conjunction keeps a conjunct");
             if as_written {
-                Some(Rc::clone(t))
+                Some(Arc::clone(t))
             } else if ys.len() == 1 {
                 ys.pop()
             } else {
@@ -169,7 +172,7 @@ fn project(t: &KeraRef, mark: &Mark, left_out: &mut usize) -> Option<KeraRef> {
         Kera::Or(xs) => {
             // A disjunct that says nothing about the cone, taken, leaves its
             // next values free: so does the whole disjunction then.
-            if xs.iter().any(|x| !mark.contains(&Rc::as_ptr(x))) {
+            if xs.iter().any(|x| !mark.contains(&Arc::as_ptr(x))) {
                 *left_out += 1;
                 return None;
             }
@@ -178,14 +181,14 @@ fn project(t: &KeraRef, mark: &Mark, left_out: &mut usize) -> Option<KeraRef> {
             for x in xs {
                 // A marked disjunct keeps itself; were it ever not to, the
                 // disjunct as written stands in – kept, never lost.
-                let y = project(x, mark, left_out).unwrap_or_else(|| Rc::clone(x));
-                as_written &= Rc::ptr_eq(&y, x);
+                let y = project(x, mark, left_out).unwrap_or_else(|| Arc::clone(x));
+                as_written &= Arc::ptr_eq(&y, x);
                 if !ys.contains(&y) {
                     ys.push(y);
                 }
             }
             if as_written {
-                Some(Rc::clone(t))
+                Some(Arc::clone(t))
             } else if ys.len() == 1 {
                 ys.pop()
             } else {
@@ -197,16 +200,16 @@ fn project(t: &KeraRef, mark: &Mark, left_out: &mut usize) -> Option<KeraRef> {
             let pb = project(b, mark, left_out);
             match (pa, pb) {
                 (Some(pa), Some(pb)) => {
-                    if Rc::ptr_eq(&pa, a) && Rc::ptr_eq(&pb, b) {
-                        Some(Rc::clone(t))
+                    if Arc::ptr_eq(&pa, a) && Arc::ptr_eq(&pb, b) {
+                        Some(Arc::clone(t))
                     } else {
-                        Some(Kera::Ite(Rc::clone(c), pa, pb).rc())
+                        Some(Kera::Ite(Arc::clone(c), pa, pb).rc())
                     }
                 }
                 // `IF c THEN a ELSE b` with `a` gone: when `c` holds,
                 // anything goes.
-                (None, Some(pb)) => Some(Kera::Or(vec![Kera::Not(Rc::clone(c)).rc(), pb]).rc()),
-                (Some(pa), None) => Some(Kera::Ite(Rc::clone(c), pa, Kera::Bool(true).rc()).rc()),
+                (None, Some(pb)) => Some(Kera::Or(vec![Kera::Not(Arc::clone(c)).rc(), pb]).rc()),
+                (Some(pa), None) => Some(Kera::Ite(Arc::clone(c), pa, Kera::Bool(true).rc()).rc()),
                 (None, None) => None,
             }
         }
@@ -216,16 +219,16 @@ fn project(t: &KeraRef, mark: &Mark, left_out: &mut usize) -> Option<KeraRef> {
             // leaves the quantifier as a condition on the state its range
             // reads – which is why the node is marked at all.
             let Some(pb) = project(body, mark, left_out) else {
-                return Some(Rc::clone(t));
+                return Some(Arc::clone(t));
             };
-            if Rc::ptr_eq(&pb, body) {
-                return Some(Rc::clone(t));
+            if Arc::ptr_eq(&pb, body) {
+                return Some(Arc::clone(t));
             }
             match t.as_ref() {
                 Kera::Forall { var, set, .. } => Some(
                     Kera::Forall {
                         var: var.clone(),
-                        set: Rc::clone(set),
+                        set: Arc::clone(set),
                         body: pb,
                     }
                     .rc(),
@@ -233,15 +236,15 @@ fn project(t: &KeraRef, mark: &Mark, left_out: &mut usize) -> Option<KeraRef> {
                 Kera::Exists { var, set, .. } => Some(
                     Kera::Exists {
                         var: var.clone(),
-                        set: Rc::clone(set),
+                        set: Arc::clone(set),
                         body: pb,
                     }
                     .rc(),
                 ),
-                _ => Some(Rc::clone(t)),
+                _ => Some(Arc::clone(t)),
             }
         }
-        _ => Some(Rc::clone(t)),
+        _ => Some(Arc::clone(t)),
     }
 }
 
@@ -265,7 +268,7 @@ pub fn slice(
         reads(p, &state, &mut relevant);
     }
     let (pinit, pnext, left_out) = loop {
-        let mark = marked(&[Rc::clone(init), Rc::clone(next)], &relevant);
+        let mark = marked(&[Arc::clone(init), Arc::clone(next)], &relevant);
         let mut left_out = 0usize;
         let pinit = project(init, &mark, &mut left_out);
         let pnext = project(next, &mark, &mut left_out);
@@ -542,7 +545,7 @@ mod tests {
         let (init, _) = counters(2);
         let c = Kera::Cmp(CmpOp::Lt, var("x0"), int(3)).rc();
         let next = Kera::Ite(
-            Rc::clone(&c),
+            Arc::clone(&c),
             eq(prime("x0"), int(9)),
             and(vec![eq(prime("x0"), var("x0")), eq(prime("x1"), var("x1"))]),
         )

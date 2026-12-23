@@ -497,7 +497,13 @@ impl DiffLogicSolver {
     /// fixpoint keeps `d̂` a valid potential set for the extended graph
     /// (every decrease propagates through out-edges, restoring the
     /// inequality).  A detected negative cycle (a node enqueued |V|+1
-    /// times) falls back to the full multi-source SPFA for the explanation.
+    /// times) is explained from the seeded run's own parent forest: the
+    /// loop of parent edges above the flagged node, weighed – `Spfa::seed_from`
+    /// says why that loop always closes, and it costs a walk of at most
+    /// 2|V| + 2 parent edges.  A full multi-source SPFA on a graph that holds
+    /// a negative cycle relaxes until the detector trips, |V| · |E| steps; it
+    /// stays only as the fallback for a forest that closed no negative walk,
+    /// and weighs what it returns the same way.
     ///
     /// (An earlier revision replaced this with a fresh single-source SPFA
     /// per added edge on the belief that absorption could hide a cycle –
@@ -515,20 +521,23 @@ impl DiffLogicSolver {
         if self.distances.len() < n {
             self.distances.resize(n, None);
         }
-        let cycle = {
+        let Some(flagged) = ({
             let graph = &self.graph;
             let distances = &mut self.distances;
             self.spfa.seed_from(graph, distances, y)
+        }) else {
+            return DiffLogicResult::Ok;
         };
-        if cycle.is_some() {
-            // A negative cycle exists, but the seeded run's partial parent
-            // forest cannot explain it – re-run the full multi-source SPFA
-            // (complete forest) and extract the genuine conflict terms.
+        // The labels the seeded run left are no potential: some fell without
+        // bound around the cycle.
+        self.distances_valid = false;
+        if let Some(cycle) = self.spfa.parent_cycle(&self.graph, flagged) {
             self.stats.conflicts += 1;
-            self.distances_valid = false;
-            return self.check();
+            return DiffLogicResult::Conflict(self.cycle_to_conflict(&cycle));
         }
-        DiffLogicResult::Ok
+        // The forest closed no negative walk: the full run explains, and
+        // weighs what it returns as the seeded run does.
+        self.check()
     }
 
     /// Add `x - y ≤ c` and incrementally check for a negative cycle

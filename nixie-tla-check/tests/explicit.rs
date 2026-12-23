@@ -646,6 +646,135 @@ fn a_property_s_antecedent_fairness_is_assumed_of_its_own_search() {
     );
 }
 
+/// What follows a conjunct is walked inside it, once per member, so the
+/// `LET`s of two conjuncts that branch must not share a name: with every
+/// binder named by height they did, the second member of the first read the
+/// second's value, and one of three states was lost without a word.
+#[test]
+fn two_conjuncts_that_branch_under_a_let_keep_their_values() {
+    let src = r#"---- MODULE Lets ----
+EXTENDS Integers
+VARIABLES x, y
+Init == x = 0 /\ y = 0
+Next == /\ LET a == x + 10 IN \E m \in {1, 2} : a + m > 10 /\ y' = a + m
+        /\ LET b == x - 50 IN \E n \in {1, 2} : b + n < 0
+        /\ x' = x
+Spec == Init /\ [][Next]_<<x, y>>
+Seen == y \in {0, 11, 12}
+NotLast == y # 12
+====
+"#;
+    let (v, _) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT Seen\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    let (v, _) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT NotLast\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::Invariant { .. }), "{v:?}");
+}
+
+/// Binders named by height share names, and a `LET` read under a `'` that it
+/// was declared outside of is its definition, not what the environment has: a
+/// `k` bound under the `'` was read as the `LET` of a guard before it
+/// (`Stale`), or of the operator that reads an argument with the `'` in it
+/// (`Forced`, `Exact`). The step was lost, and what it violates "proved".
+#[test]
+fn a_binder_under_a_prime_is_not_read_as_a_let_of_its_name() {
+    let src = r#"---- MODULE Primed ----
+EXTENDS Integers
+VARIABLES x, y
+Init == x = 0 /\ y = {}
+Stale == /\ LET low == x - 1 IN low < 5
+         /\ x' = x + 1
+         /\ y' = {k \in {1, 2, 3} : k > 0}
+         /\ ({k \in {1, 2, 3} : k + x > 2})' = {k \in {1, 2, 3} : k + x + 1 > 2}
+Read(v) == LET low == x - 1 IN low < 5 /\ v # {}
+Forced == /\ x' = x + 1 /\ y' = y
+          /\ Read(({k \in {1, 2, 3} : k + x > 2})')
+Count(v) == LET low == 9 IN v = {2, 3} /\ low = 9
+Exact == /\ x = 0 /\ x' = 1 /\ y' = {9}
+         /\ Count(({k \in {1, 2, 3} : k + x > 2})')
+SpecS == Init /\ [][Stale]_<<x, y>>
+SpecF == Init /\ [][Forced]_<<x, y>>
+SpecE == Init /\ [][Exact]_<<x, y>>
+Low == x < 5
+Zero == x = 0
+====
+"#;
+    for (spec, inv) in [("SpecS", "Low"), ("SpecF", "Low"), ("SpecE", "Zero")] {
+        let cfg = format!("SPECIFICATION {spec}\nINVARIANT {inv}\nCHECK_DEADLOCK FALSE\n");
+        let (v, _) = run(src, &cfg);
+        assert!(matches!(v, Verdict::Invariant { .. }), "{spec}: {v:?}");
+    }
+}
+
+/// A step conjunct's verdict is kept by what it reads, and it reads the
+/// `x'` it equates: the second step out of `s = 1` has the `s` of the first and
+/// another `x'`, and the property it breaks was reported proved. `Told` reads
+/// it through a field, which was seen.
+#[test]
+fn a_step_that_breaks_an_equation_of_a_primed_variable_is_found() {
+    let src = r#"---- MODULE Steps ----
+EXTENDS Integers
+VARIABLES s, x, other
+Init == s = 0 /\ x = [o |-> "none"] /\ other = 0
+Next == \/ s' = 1 /\ x' = [o |-> "none"] /\ UNCHANGED other
+        \/ s = 1 /\ s' = s /\ x' = [o |-> "file"] /\ UNCHANGED other
+Spec == Init /\ [][Next]_<<s, x, other>>
+Kept == [][s = 1 => x' = [o |-> "none"]]_<<s, x, other>>
+Not == [][s = 1 => x' # [o |-> "file"]]_<<s, x, other>>
+Same == [][s = 1 => UNCHANGED x]_<<s, x, other>>
+Told == [][s = 1 => x'.o = "none"]_<<s, x, other>>
+====
+"#;
+    for p in ["Kept", "Not", "Same", "Told"] {
+        let cfg = format!("SPECIFICATION Spec\nPROPERTY {p}\nCHECK_DEADLOCK FALSE\n");
+        let (v, _) = run(src, &cfg);
+        assert!(
+            matches!(v, Verdict::Safety { ref name, .. } if name == p),
+            "{p}: {v:?}"
+        );
+    }
+}
+
+/// A `LET RECURSIVE` operator reads what is bound around it: the names of the
+/// quantifier and of the `LET` its call is under, which the engine renames by
+/// height where nothing but evaluation reads them.
+#[test]
+fn a_recursive_operator_reads_the_binders_around_its_call() {
+    let src = r#"---- MODULE Around ----
+EXTENDS Integers, FiniteSets
+VARIABLE x
+Init == x = {1, 2}
+Next == \E e \in {3, 4} : x' = x \cup {e}
+Spec == Init /\ [][Next]_x
+Sum(f, S) ==
+  LET RECURSIVE Add(_)
+      Add(T) == IF T = {} THEN 0
+                ELSE LET t == CHOOSE v \in T : \A w \in T : v <= w
+                     IN f[t] + Add(T \ {t})
+  IN Add(S)
+Right == \A k \in {2, 3} : LET g == [i \in x |-> i * k]
+                          IN Sum(g, x) = k * Sum([i \in x |-> i], x)
+Wrong == \A k \in {2, 3} : LET g == [i \in x |-> i * k]
+                          IN Sum(g, x) # 3 * 6
+====
+"#;
+    let (v, _) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT Right\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::NoError { .. }), "{v:?}");
+    let (v, _) = run(
+        src,
+        "SPECIFICATION Spec\nINVARIANT Wrong\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(matches!(v, Verdict::Invariant { .. }), "{v:?}");
+}
+
 /// A recursive operator reached through an instance with a `WITH` clause
 /// (mitos's `Rows`: `C == INSTANCE Capabilities WITH life <- c_life, …`, and
 /// Capabilities' `RECURSIVE Under(_)`, reached from `C!Revoke`). It is called
