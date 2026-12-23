@@ -1,0 +1,11 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file W.tla
+Parsing file Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module W
+Starting... (<T>)
+Error: The configuration file did not specify the initial state predicate.
+Can also be caused by trying to run TLC on a specification from
+a module imported with a parameterized INSTANCE statement.
+Finished in <D> at (<T>)
+exit 151

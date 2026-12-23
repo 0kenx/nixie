@@ -1,0 +1,24 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file R.tla
+Parsing file Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module R
+Starting... (<T>)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at <T>.
+Error: Invariant Safe is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+x = 0
+
+State 2: <A line 5, col 6 to line 5, col 24 of module R>
+x = 1
+
+State 3: <A line 5, col 6 to line 5, col 24 of module R>
+x = 2
+
+3 states generated, 3 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 3.
+The average outdegree of the complete state graph is 1 (minimum is 1, the maximum 1 and the 95th percentile is 1).
+Finished in <D> at (<T>)
+exit 12

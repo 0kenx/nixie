@@ -686,6 +686,38 @@ rather than slipping through a catch-all.
     of (16) are of the distinct projections. `NIXIE_TLA_DEBUG_READS=1`
     evaluates what is kept as well, and refuses (`Unknown`) where it does
     not hold.
+22. **A run as TLC's** (`--compat=tlc`; `--compat=apalache`, the default,
+    is the command line of the rest of this section): `check` SHALL read
+    its input as TLC 2.19 does – the configuration is `SPEC.cfg` unless
+    `--config` names another, and says all there is to check – search with
+    the explicit-state engine, and write TLC's report on the standard
+    output, line by line, and end with TLC's exit code. `--workers`,
+    `--coverage`, `--dump` and `--no-deadlock` stand for TLC's `-workers`,
+    `-coverage`, `-dump dot,actionlabels` and `-deadlock`, `NIXIE_TLA_LIB`
+    for its library path; any other option but `--max-states` is refused by
+    name. The orders a report shows are TLC's: the variables of a state
+    come in the order of the hash table its parser keeps them in; strings,
+    record fields and model values sort by when TLC first read each, which
+    also decides what `CHOOSE` picks among them
+    (`nixie_tla::order_names`, set once per process, before anything is
+    evaluated); a value past eighty columns is broken as `tlc2.pprint`
+    breaks it. The coverage is what TLC counts, the evaluations it makes
+    again to print a trace included.
+
+    `tests/tlc_io` holds saved outputs of TLC that a run SHALL reproduce.
+    What it does not: the times (written in UTC), the seed, the fingerprint
+    function and the memory figures; the wording of an error inside the
+    specification – a parse error, an evaluation that fails – with TLC's
+    list of nested positions, which stand in TLC's frame and under its exit
+    code in this checker's words; the coverage inside an action; the counts
+    TLC adds where a property leaves the graph several ways to violate it,
+    and where it prints the trace of an invariant that failed to evaluate;
+    which of several fair behaviours that violate a property is shown; an
+    empty function, `<<>>` for TLC's `<< >>`; an action that is `FALSE` by
+    a definition of its own, which the coverage leaves out; and the warning
+    about a subscript read through two instances. A run of TLC on several
+    workers repeats neither its counts nor its counterexample, and a run
+    here is TLC's on one.
 
 ## 5. The encoding
 

@@ -1,0 +1,18 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file B2.tla
+Parsing file Integers.tla
+Parsing file TLC.tla
+Parsing file Naturals.tla
+Parsing file Sequences.tla
+Parsing file FiniteSets.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module B2
+Starting... (<T>)
+Error: The invariant Nope specified in the configuration file
+is not defined in the specification.
+Finished in <D> at (<T>)
+exit 151

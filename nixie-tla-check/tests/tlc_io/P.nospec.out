@@ -1,0 +1,12 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file P.tla
+Parsing file Naturals.tla
+Parsing file Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module P
+Starting... (<T>)
+Error: The name Nope specified in the configuration file
+is not defined in the specification.
+Finished in <D> at (<T>)
+exit 151

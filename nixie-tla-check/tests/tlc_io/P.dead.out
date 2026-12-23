@@ -1,0 +1,40 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file P.tla
+Parsing file Naturals.tla
+Parsing file Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module P
+Starting... (<T>)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at <T>.
+Error: Deadlock reached.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ rec = (p1 :> "idle" @@ p2 :> "idle")
+/\ x = 0
+
+State 2: <Up line 7, col 10 to line 9, col 64 of module P>
+/\ rec = (p1 :> "up" @@ p2 :> "idle")
+/\ x = 1
+
+State 3: <Up line 7, col 10 to line 9, col 64 of module P>
+/\ rec = (p1 :> "up" @@ p2 :> "idle")
+/\ x = 3
+
+State 4: <Up line 7, col 10 to line 9, col 64 of module P>
+/\ rec = (p1 :> "up" @@ p2 :> "idle")
+/\ x = 5
+
+The coverage statistics at <T>
+<Init line 6, col 1 to line 6, col 4 of module P>: 2:2
+<Up line 7, col 1 to line 7, col 5 of module P>: 5:13
+<Wrap line 10, col 1 to line 10, col 4 of module P>: 1:1
+<Next line 11, col 1 to line 11, col 4 of module P (13 13 13 41)>: 0:1
+<All line 19, col 1 to line 19, col 3 of module P>
+End of statistics.
+11 states generated, 7 distinct states found, 1 states left on queue.
+The depth of the complete state graph search is 4.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 2 and the 95th percentile is 2).
+Finished in <D> at (<T>)
+exit 11

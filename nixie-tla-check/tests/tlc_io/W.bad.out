@@ -1,0 +1,34 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file W.tla
+Parsing file Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module W
+Starting... (<T>)
+Computing initial states...
+Computed 2 initial states...
+Finished computing initial states: 3 distinct states generated at <T>.
+Error: Invariant Bad is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ x = 0
+/\ y = 0
+
+State 2: <Many line 5, col 9 to line 5, col 38 of module W>
+/\ x = 0
+/\ y = 2
+
+State 3: <Few line 6, col 8 to line 6, col 46 of module W>
+/\ x = 0
+/\ y = 7
+
+The coverage statistics at <T>
+<Init line 4, col 1 to line 4, col 4 of module W>: 6:6
+<Many line 5, col 1 to line 5, col 4 of module W>: 15:20
+<Few line 6, col 1 to line 6, col 3 of module W>: 2:3
+<Bad line 9, col 1 to line 9, col 3 of module W>
+End of statistics.
+20 states generated, 20 distinct states found, 14 states left on queue.
+The depth of the complete state graph search is 3.
+The average outdegree of the complete state graph is 4 (minimum is 1, the maximum 5 and the 95th percentile is 5).
+Finished in <D> at (<T>)
+exit 12

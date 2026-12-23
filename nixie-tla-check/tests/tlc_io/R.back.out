@@ -1,0 +1,33 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file R.tla
+Parsing file Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module R
+Starting... (<T>)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at <T>.
+Progress(4) at <T>: 5 states generated, 4 distinct states found, 0 states left on queue.
+Checking temporal properties for the complete state space with 4 total distinct states at (<T>)
+Error: Temporal properties were violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+x = 0
+
+State 2: <A line 5, col 6 to line 5, col 24 of module R>
+x = 1
+
+State 3: <A line 5, col 6 to line 5, col 24 of module R>
+x = 2
+
+State 4: <A line 5, col 6 to line 5, col 24 of module R>
+x = 3
+
+Back to state 2: <B line 6, col 6 to line 6, col 20 of module R>
+
+Finished checking temporal properties in <D> at <T>
+5 states generated, 4 distinct states found, 0 states left on queue.
+Finished in <D> at (<T>)
+exit 13

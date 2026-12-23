@@ -1,0 +1,19 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file U.tla
+Parsing file Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module U
+Semantic errors:
+
+*** Errors: 1
+
+line 5, col 14 to line 5, col 15 of module U
+
+Unknown operator: `yy'.
+
+
+
+Starting... (<T>)
+Error: Parsing or semantic analysis failed.
+Finished in <D> at (<T>)
+exit 150

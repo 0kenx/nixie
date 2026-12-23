@@ -1,0 +1,33 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file Dir.tla
+Parsing file Naturals.tla
+Parsing file Base.tla
+Parsing file Mid.tla
+Semantic processing of module Naturals
+Semantic processing of module Base
+Semantic processing of module Mid
+Semantic processing of module Dir
+Starting... (<T>)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at <T>.
+Error: Invariant Low is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+y = 0
+
+State 2: <I!Next line 5, col 1 to line 5, col 40 of module Dir>
+y = 1
+
+State 3: <I!Next line 5, col 1 to line 5, col 40 of module Dir>
+y = 2
+
+The coverage statistics at <T>
+<I!Init line 5, col 1 to line 5, col 1 of module Dir>: 2:2
+<I!Next line 5, col 1 to line 5, col 1 of module Dir>: 2:4
+<Low line 11, col 1 to line 11, col 3 of module Dir>
+End of statistics.
+3 states generated, 3 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 3.
+The average outdegree of the complete state graph is 1 (minimum is 1, the maximum 1 and the 95th percentile is 1).
+Finished in <D> at (<T>)
+exit 12

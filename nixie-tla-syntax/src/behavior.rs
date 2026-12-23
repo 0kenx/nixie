@@ -1182,6 +1182,7 @@ impl<'s> Walk<'s, '_> {
         n: &str,
         depth: usize,
     ) -> Option<bool> {
+        nixie_base::stack_guard!(None);
         if depth >= MAX_GUARD_DEFINITIONS {
             return None;
         }
