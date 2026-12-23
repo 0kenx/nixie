@@ -41,14 +41,14 @@
 //!
 //! ```toml
 //! [dependencies]
-//! nixie = "0.4.8"  # Default: std + core solver
+//! nixie = "0.4.7"  # Default: std + core solver
 //! ```
 //!
 //! Without `std` (a hosted `no_std` target, a zkVM, a kernel):
 //!
 //! ```toml
 //! [dependencies]
-//! nixie = { version = "0.4.8", default-features = false }
+//! nixie = { version = "0.4.7", default-features = false }
 //! ```
 //!
 //! # The `no_std` configuration
@@ -80,14 +80,14 @@
 //!
 //! ```toml
 //! [dependencies]
-//! nixie = { version = "0.4.8", features = ["nlsat", "optimization"] }
+//! nixie = { version = "0.4.7", features = ["nlsat", "optimization"] }
 //! ```
 //!
 //! Or use all features:
 //!
 //! ```toml
 //! [dependencies]
-//! nixie = { version = "0.4.8", features = ["full"] }
+//! nixie = { version = "0.4.7", features = ["full"] }
 //! ```
 //!
 //! ### Basic SMT Solving

@@ -36,10 +36,10 @@ Exit codes:
   2  if --baseline is given and a regression is detected relative to it
      (agree_z3 down, or disagree_soundness up, or a previously-agreeing
      instance now disagrees). Reported in addition to the soundness exit.
-  Note: the 4 known-unsound instances pinned in
-  nixie-solver/tests/known_unsound_regressions.rs will trip exit 1 on every run;
-  that is expected and documented (see README.md). The completeness signal is
-  in summary.json, not the exit code.
+  Note: the instances pinned in nixie-solver/tests/known_unsound_regressions.rs
+  are regressions held by tests, not open bugs: four of them are in the sample
+  and answer correctly (unsat, or unknown at the cap), so they do not trip
+  exit 1. The completeness signal is in summary.json, not the exit code.
 
 TRUST MODEL (what "solved" means under model validation)
 --------------------------------------------------------
