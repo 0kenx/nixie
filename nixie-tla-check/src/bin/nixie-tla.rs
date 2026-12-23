@@ -169,6 +169,11 @@ struct Args {
     /// gate pays nothing. Not implied by `--reduce`: after the fast branch
     /// an invariant's evaluations cost less than its proof.
     induct: bool,
+    /// With `--engine=explicit`, unless `--no-values`: before the first
+    /// state, prove the state invariants that hold whatever values the
+    /// variables take together. One proved leaves the search, and a run left
+    /// with nothing to check searches nothing.
+    values: bool,
     /// `--dump=FILE` with `--engine=explicit`: write the state graph to
     /// `FILE` as TLC's `-dump dot,actionlabels` does, every step under the
     /// name of the action that took it.
@@ -183,6 +188,9 @@ struct Args {
     /// more than `N` are held in memory besides the frontier, whatever the
     /// memory.
     disk_after_states: Option<usize>,
+    /// `--progress=SECONDS` with `--engine=explicit`: how often a search that
+    /// goes on says on stderr how far it is; 0, never.
+    progress: u64,
     /// `--coverage` with `--engine=explicit`: report what each action of
     /// `Next` gave the search, those that took no step included.
     coverage: bool,
@@ -192,6 +200,14 @@ struct Args {
     tlc: bool,
     /// The options given that a run read as TLC's has no place for.
     not_tlc: Vec<String>,
+}
+
+/// How far an explicit search is, on stderr: stdout is the report's.
+fn say_progress(p: &nixie_tla_check::explicit::Progress) {
+    eprintln!(
+        "progress: {} distinct state(s) found, {} of {} expanded at depth {}",
+        p.states, p.expanded, p.layer, p.depth
+    );
 }
 
 /// `--max-memory=SIZE`: a whole number of bytes, or one with a unit – `K`,
@@ -292,9 +308,18 @@ OPTIONS:
                         holds of every reachable state and leaves the search, and the
                         reduction may apply to what is left (each query bounded by 4,000
                         conflicts and 5 s; a search that ends before the gate pays nothing)
+    --no-values         with --engine=explicit: check every state invariant on the
+                        states. Otherwise the values each variable can take are
+                        read off `Init` and `Next` before the first state, and an
+                        invariant true of all of them is proved and leaves the
+                        search; with --no-deadlock and nothing else to check, no
+                        state is searched
     --max-states=N      the proof's budget in reachable states   [default: 10000;
                         with --engine=explicit, 50000000]
                         (exceeded = Unknown, never a proof)
+    --progress=SECONDS  with --engine=explicit: how often a search that goes on
+                        says on stderr how far it is: the states found, and how many
+                        of the current depth's were expanded; 0 = never [default: 60]
     --workers=N         with --engine=explicit: the threads a layer of the breadth-first
                         search is expanded on. The states found, the depth, the states
                         generated and the trace a violation prints are those of one
@@ -434,10 +459,12 @@ fn parse_args() -> Result<Args, String> {
         explicit: false,
         reduce: Reduce::None,
         induct: false,
+        values: true,
         dump: None,
         max_memory: None,
         disk: None,
         disk_after_states: None,
+        progress: 60,
         coverage: false,
         tlc: false,
         not_tlc: Vec::new(),
@@ -518,6 +545,7 @@ fn parse_args() -> Result<Args, String> {
                 "deadlock" => a.deadlock = true,
                 "paranoid" => a.paranoid = true,
                 "induct" => a.induct = true,
+                "no-values" => a.values = false,
                 "dump" => a.dump = Some(PathBuf::from(need(value)?)),
                 "max-memory" => a.max_memory = Some(parse_size(&need(value)?)?),
                 "disk" => a.disk = Some(PathBuf::from(need(value)?)),
@@ -526,6 +554,11 @@ fn parse_args() -> Result<Args, String> {
                         Some(need(value)?.parse().map_err(|_| {
                             "`--disk-after-states` needs a whole number".to_string()
                         })?);
+                }
+                "progress" => {
+                    a.progress = need(value)?
+                        .parse()
+                        .map_err(|_| "`--progress` needs a whole number of seconds".to_string())?;
                 }
                 "coverage" => a.coverage = true,
                 "compat" => {
@@ -2252,7 +2285,7 @@ fn run_explicit(
             }
         }
     }
-    let whole = match lower(
+    let mut whole = match lower(
         args.max_memory,
         spec,
         module,
@@ -2267,6 +2300,36 @@ fn run_explicit(
     };
     for n in &whole.notes {
         eprintln!("note: {n}");
+    }
+    // ======== the invariants the variables' values prove ========
+    let mut by_values: Vec<String> = Vec::new();
+    if args.values {
+        by_values = explicit::proved_by_values(&whole);
+        whole.without(&by_values);
+        for name in &by_values {
+            println!(
+                "  the variables' values: `{name}` holds of every reachable state – it leaves \
+                 the search"
+            );
+        }
+        if !by_values.is_empty()
+            && whole.checks_nothing()
+            && !check_deadlocks
+            && args.dump.is_none()
+            && !args.coverage
+        {
+            println!(
+                "The outcome is: NoError (no state searched: nothing is left to check; \
+                 PROVED: {})",
+                by_values
+                    .iter()
+                    .map(|n| format!("`{n}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            println!("EXITCODE: OK");
+            return EXIT_OK;
+        }
     }
     let reduce = args.reduce != Reduce::None;
     if args.coverage && reduce {
@@ -2336,6 +2399,12 @@ fn run_explicit(
         disk_after_states: args.disk_after_states,
         coverage: args.coverage,
         shape: false,
+        progress: (args.progress > 0).then(|| {
+            (
+                std::time::Duration::from_secs(args.progress),
+                say_progress as _,
+            )
+        }),
     };
     println!(
         "checking by explicit-state search: {}{}{}",
@@ -2535,6 +2604,7 @@ fn run_explicit(
         } => {
             let mut proved: Vec<String> = property_proved;
             proved.extend(proved_named.iter().map(|p| p.name.clone()));
+            proved.extend(by_values);
             if proved.is_empty() {
                 if reduce && stats.not_reduced.is_none() {
                     println!(

@@ -57,13 +57,14 @@ use super::memory::Memory;
 use super::names::StepId;
 use super::reads::{Judged, Kept, holds_kept};
 use super::successors::{Gen, Mode};
-use super::{Explored, Options, Proved, Spec, Stats, Table, Verdict, holds, memo_bytes};
+use super::{Explored, Options, Progress, Proved, Spec, Stats, Table, Verdict, holds, memo_bytes};
 use crate::bmc::prove::Facts;
 use crate::compact::{Bits, Candidates, Projections, Steps, Values, hash_value};
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
 use nixie_tla::memo::{Ident, SharedMemo};
 use nixie_tla::{Evaluator, KeraRef, Name, Value};
+use std::collections::hash_map::Entry;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 
@@ -367,6 +368,14 @@ struct Layer<'a> {
     /// What the search's tables held when the layer began: a thread's
     /// count within the layer is read past it.
     base: usize,
+    /// How many more distinct states the budget (`Options::max_states`) has
+    /// room for as the layer begins.
+    room: usize,
+    /// The distinct new states offered in the layer: one per state, whoever
+    /// offered it, and none the disk may hold ([`Thread::fresh`]). Past
+    /// `room` the budget ends the search within this layer, whatever is left
+    /// of it, and the threads take no more ([`Thread::run`]).
+    found: AtomicUsize,
 }
 
 impl Layer<'_> {
@@ -456,6 +465,34 @@ struct Thread<'s> {
     checks: Arc<Kept>,
     judged: Judged,
     numbers: Numbers,
+    /// The calling thread's, where the run says how far it is
+    /// ([`Options::progress`]).
+    beat: Option<Beat>,
+}
+
+/// When the search last said how far it is ([`Options::progress`]).
+pub(super) struct Beat {
+    every: std::time::Duration,
+    say: fn(&Progress),
+    last: nixie_time::Instant,
+}
+
+impl Beat {
+    pub(super) fn of(opts: &Options) -> Option<Self> {
+        opts.progress.map(|(every, say)| Self {
+            every,
+            say,
+            last: nixie_time::Instant::now(),
+        })
+    }
+
+    /// Say it, when it is time to.
+    pub(super) fn tell(&mut self, now: impl FnOnce() -> Progress) {
+        if self.last.elapsed() >= self.every {
+            (self.say)(&now());
+            self.last = nixie_time::Instant::now();
+        }
+    }
 }
 
 /// The numbers of the checks in [`Thread::checks`]: the state invariants, the
@@ -513,6 +550,7 @@ impl<'s> Thread<'s> {
             checks,
             judged: Judged::new(numbers.len),
             numbers,
+            beat: None,
         }
     }
 
@@ -522,6 +560,26 @@ impl<'s> Thread<'s> {
         let layer = read.layer;
         let n = layer.len();
         loop {
+            // The budget, read before a chunk is taken and never within one.
+            // The chunks are taken in the layer's order and each is expanded
+            // to its end, so what was taken is a prefix of the layer; it
+            // offers more new states than there is room for, so the merge
+            // meets the state past the budget – or an event before it – in
+            // the prefix, where it would have met it with the layer whole.
+            // Without this a layer many times the budget was expanded, and
+            // held, to its end.
+            let found = layer.found.load(Ordering::Relaxed);
+            if found > layer.room {
+                return;
+            }
+            if let Some(beat) = &mut self.beat {
+                beat.tell(|| Progress {
+                    depth: layer.depth,
+                    expanded: layer.next.load(Ordering::Relaxed).min(n),
+                    layer: n,
+                    states: read.ex.rows.len() + found,
+                });
+            }
             let start = layer.next.fetch_add(layer.chunk, Ordering::Relaxed);
             if start >= n || start >= layer.stop_at.load(Ordering::Relaxed) {
                 return;
@@ -1426,6 +1484,7 @@ impl<'s> Thread<'s> {
             .map_err(|_| "more than 2^32 states were offered in one layer".to_string())?;
         hb.cands.push(c, &row, (f, k));
         hb.unchecked.push(deferred);
+        let mut first = true;
         if let Some(key) = key {
             let mut offers = read.layer.offers.lock().unwrap_or_else(|e| e.into_inner());
             // The first offer stands. Another thread may have offered the
@@ -1433,7 +1492,12 @@ impl<'s> Thread<'s> {
             // target already: written over, a third thread that steps to the
             // state twice from one of its own would find one offer and then
             // the other, and record two edges for one.
-            offers.by_values.entry(key.clone()).or_insert((self.w, c));
+            match offers.by_values.entry(key.clone()) {
+                Entry::Occupied(_) => first = false,
+                Entry::Vacant(at) => {
+                    at.insert((self.w, c));
+                }
+            }
             // Kept the other way where a fairness clause's step will be
             // read on an edge to the state, and where the merge may have to
             // check the state itself.
@@ -1443,6 +1507,9 @@ impl<'s> Thread<'s> {
         }
         if deferred {
             return Ok(Admission::Edge(Target::Pending { w: self.w, c }));
+        }
+        if first {
+            read.layer.found.fetch_add(1, Ordering::Relaxed);
         }
         for (kk, (name, inv)) in spec.invariants.iter().enumerate() {
             if read.layer.skipped[kk] {
@@ -2356,6 +2423,7 @@ pub(super) fn run(
     // The checks that held, by what each evaluation read, likewise.
     let checks = Arc::new(Kept::new(Numbers::of(spec).len, opts.max_memory));
     let mut main = Thread::new(spec, 0, counting, Arc::clone(&checks));
+    main.beat = Beat::of(opts);
     // The threads, woken per layer. Their state outlives the scope they run
     // in, as what they borrow must.
     let pool = Pool {
@@ -2587,6 +2655,8 @@ fn layers<'a>(
             halted: AtomicBool::new(false),
             since: memory.and_then(Memory::resident),
             base: held_at_start,
+            room: opts.max_states.saturating_sub(rows),
+            found: AtomicUsize::new(0),
         });
         match layer_of(
             whole,
@@ -2773,6 +2843,8 @@ Live == <>(x = 2)
                 halted: AtomicBool::new(false),
                 since: None,
                 base: 0,
+                room: usize::MAX,
+                found: AtomicUsize::new(0),
             };
             let checks = Arc::new(Kept::new(Numbers::of(&spec).len, None));
             let mut threads: Vec<Thread<'_>> = (0..3)
@@ -2874,6 +2946,32 @@ Corner == ~(x = N /\ y = N /\ z = 2)
 ====
 "#;
 
+    /// The grid under `cfg`.
+    fn prepared(spec: &LoadedSpec, cfg: &str) -> Spec {
+        let module = spec.root_module().expect("a root module");
+        let config: TlcConfig = nixie_tla_syntax::parse_config(cfg).expect("config parses");
+        let BehaviorSpec::Temporal(name) = &config.behavior else {
+            panic!("the configuration names a SPECIFICATION");
+        };
+        let form = nixie_tla_syntax::safety_form_under(
+            spec,
+            module,
+            &nixie_tla_syntax::check_spec(spec),
+            name,
+            &|_| None,
+        )
+        .expect("decomposes");
+        let roles = SpecRoles {
+            init: form.init.clone(),
+            next: form.next.clone(),
+            inv: &[],
+            constraints: &[],
+            subscript: None,
+        };
+        explicit::Spec::prepare(spec, module, &roles, &config.invariants, &[], &[], &config)
+            .expect("prepares")
+    }
+
     /// What a run says: the verdict with its trace, and every count.
     fn said(prepared: &Spec, opts: &Options) -> String {
         let mut stats = Stats::default();
@@ -2898,40 +2996,11 @@ Corner == ~(x = N /\ y = N /\ z = 2)
     #[test]
     fn an_unchecked_candidate_is_checked_by_the_merge_as_one_thread_would() {
         let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(GRID).expect("parses"));
-        let module = spec.root_module().expect("a root module");
         for cfg in [
             "CONSTANTS N = 5\nSPECIFICATION Spec\nINVARIANTS TypeOK Corner\n",
             "CONSTANTS N = 5\nSPECIFICATION Spec\nINVARIANTS TypeOK\n",
         ] {
-            let config: TlcConfig = nixie_tla_syntax::parse_config(cfg).expect("config parses");
-            let BehaviorSpec::Temporal(name) = &config.behavior else {
-                panic!("the configuration names a SPECIFICATION");
-            };
-            let form = nixie_tla_syntax::safety_form_under(
-                &spec,
-                module,
-                &nixie_tla_syntax::check_spec(&spec),
-                name,
-                &|_| None,
-            )
-            .expect("decomposes");
-            let roles = SpecRoles {
-                init: form.init.clone(),
-                next: form.next.clone(),
-                inv: &[],
-                constraints: &[],
-                subscript: None,
-            };
-            let prepared = explicit::Spec::prepare(
-                &spec,
-                module,
-                &roles,
-                &config.invariants,
-                &[],
-                &[],
-                &config,
-            )
-            .expect("prepares");
+            let prepared = prepared(&spec, cfg);
             for workers in [1, 2, 3, 8] {
                 let in_memory = said(
                     &prepared,
@@ -2960,5 +3029,76 @@ Corner == ~(x = N /\ y = N /\ z = 2)
                 assert_eq!(on_disk, in_memory, "{workers} thread(s), {cfg}");
             }
         }
+    }
+
+    /// The budget leaves the rest of a layer, and what the search says is
+    /// what it says with every layer expanded whole: that of the loop that
+    /// takes one state at a time (`--dump`'s), at every budget there is, on
+    /// every number of threads – the last budgets have room for the
+    /// violation, and for the whole grid.
+    #[test]
+    fn a_budget_met_within_a_layer_says_what_the_whole_layer_would() {
+        let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(GRID).expect("parses"));
+        for cfg in [
+            "CONSTANTS N = 3\nSPECIFICATION Spec\nINVARIANTS TypeOK Corner\n",
+            "CONSTANTS N = 3\nSPECIFICATION Spec\nINVARIANTS TypeOK\n",
+        ] {
+            let prepared = prepared(&spec, cfg);
+            let verdict = |opts: &Options| {
+                let mut stats = Stats::default();
+                let verdict = explicit::check(&prepared, opts, &mut stats);
+                format!("{verdict:?}; {}", stats.states)
+            };
+            let dir = tempfile::tempdir().expect("a scratch directory");
+            for max_states in 0..=49 {
+                let whole = verdict(&Options {
+                    max_states,
+                    dump: Some(dir.path().join("grid.dot")),
+                    ..Options::default()
+                });
+                for workers in [1, 2, 3, 8] {
+                    let left = verdict(&Options {
+                        max_states,
+                        workers,
+                        small_layer: 0,
+                        ..Options::default()
+                    });
+                    assert_eq!(left, whole, "{workers} thread(s), {max_states}, {cfg}");
+                }
+            }
+        }
+    }
+
+    /// A search says how far it is between the chunks it takes, as often as
+    /// it was asked to, and nothing when it was not.
+    #[test]
+    fn a_search_says_how_far_it_is() {
+        use std::sync::Mutex;
+        static SAID: Mutex<Vec<explicit::Progress>> = Mutex::new(Vec::new());
+        let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(GRID).expect("parses"));
+        let prepared = prepared(
+            &spec,
+            "CONSTANTS N = 3\nSPECIFICATION Spec\nINVARIANTS TypeOK\n",
+        );
+        let run = |every: std::time::Duration| {
+            SAID.lock().expect("not poisoned").clear();
+            let opts = Options {
+                check_deadlock: false,
+                progress: Some((every, |p| SAID.lock().expect("not poisoned").push(*p))),
+                ..Options::default()
+            };
+            let _ = explicit::check(&prepared, &opts, &mut Stats::default());
+            SAID.lock().expect("not poisoned").clone()
+        };
+        let said = run(std::time::Duration::ZERO);
+        assert!(said.len() > 9, "{said:?}");
+        assert!(said.iter().all(|p| p.expanded <= p.layer), "{said:?}");
+        assert!(
+            said.windows(2)
+                .all(|w| w[0].states <= w[1].states && w[0].depth <= w[1].depth),
+            "{said:?}"
+        );
+        assert_eq!(said.last().map(|p| p.states), Some(48));
+        assert_eq!(run(std::time::Duration::from_secs(3600)), []);
     }
 }

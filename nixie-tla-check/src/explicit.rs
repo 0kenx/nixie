@@ -108,6 +108,7 @@ mod reads;
 pub(crate) mod search;
 mod steps;
 pub(crate) mod successors;
+mod values;
 
 use crate::bmc::prove::{Collapsed, Constants, Envs, Facts, Graph, Out, States, Stop};
 use crate::bmc::{InvariantKind, SetupError, SpecRoles};
@@ -126,6 +127,7 @@ use nixie_tla_syntax::ast::{Expr, ExprKind, Junct};
 use nixie_tla_syntax::{FairnessClause, LoadedSpec, Module, TlcConfig, UnitKind};
 use std::cell::RefCell;
 use std::sync::RwLock;
+pub use values::proved_by_values;
 
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
@@ -310,6 +312,24 @@ pub struct Options {
     /// more than `N` are held in memory besides the frontier, whatever the
     /// memory – a repeatable run of the disk for a test.
     pub disk_after_states: Option<usize>,
+    /// Say how far the search is, no oftener than this, by this: between the
+    /// chunks of states the calling thread takes. `None`: nothing is said.
+    pub progress: Option<(std::time::Duration, fn(&Progress))>,
+}
+
+/// How far a search is, as it says it while it goes on
+/// ([`Options::progress`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    /// The depth of the states being expanded.
+    pub depth: usize,
+    /// How many of them were taken so far, and how many there are.
+    pub expanded: usize,
+    /// See `expanded`.
+    pub layer: usize,
+    /// The distinct states found so far, those the disk may hold left out
+    /// until the layer ends.
+    pub states: usize,
 }
 
 impl Default for Options {
@@ -331,6 +351,7 @@ impl Default for Options {
             max_memory: None,
             disk: None,
             disk_after_states: None,
+            progress: None,
         }
     }
 }
@@ -1230,6 +1251,29 @@ impl<'a> Spec {
     #[must_use]
     pub fn variables(&self) -> &[Name] {
         &self.vars
+    }
+
+    /// The same with these state invariants left out: proved, and nothing to
+    /// check in a state.
+    pub fn without(&mut self, proved: &[String]) {
+        let keep: Vec<bool> = self
+            .invariants
+            .iter()
+            .map(|(n, _)| !proved.contains(n))
+            .collect();
+        let mut kept = keep.iter();
+        self.invariants.retain(|_| kept.next() != Some(&false));
+        let mut kept = keep.iter();
+        self.invariant_reads.retain(|_| kept.next() != Some(&false));
+    }
+
+    /// Whether a state or a step has anything to be checked for, a missing
+    /// successor aside.
+    #[must_use]
+    pub fn checks_nothing(&self) -> bool {
+        self.invariants.is_empty()
+            && self.action_invariants.is_empty()
+            && self.properties.is_empty()
     }
 
     /// The names of the state invariants the search checks.
@@ -2296,6 +2340,7 @@ fn search_inner(
         }
         let i = u32::try_from(ex.rows.len()).map_err(|_| "more than 2^32 states".to_string())?;
         if ex.rows.len() >= opts.max_states {
+            stats.states = ex.rows.len();
             return Err(format!(
                 "the state space exceeds the budget of {} distinct states",
                 opts.max_states
@@ -2390,6 +2435,7 @@ fn search_inner(
     // of it holds a state expanded whole, or the states that close a cycle
     // are forced whole and the search is replayed. What each replay keeps is
     // the forced set; everything else is built again.
+    let mut beat = search::Beat::of(opts);
     let ex = 'search: loop {
         stats.replays += 1;
         // The evaluations of the state invariants, by the projection of the
@@ -2446,6 +2492,16 @@ fn search_inner(
         while !frontier.is_empty() {
             let mut deeper: Vec<u32> = Vec::new();
             for (at, &s) in frontier.iter().enumerate() {
+                if at % 256 == 0
+                    && let Some(beat) = &mut beat
+                {
+                    beat.tell(|| Progress {
+                        depth: stats.depth,
+                        expanded: at,
+                        layer: frontier.len(),
+                        states: ex.rows.len(),
+                    });
+                }
                 if at % 256 == 0
                     && let Some(m) = memory
                 {

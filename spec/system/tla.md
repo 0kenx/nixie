@@ -408,8 +408,13 @@ rather than slipping through a catch-all.
     configuration: the reachable states were exhausted. It rests on the
     evaluator and this enumeration, not on the solver; `--length` is not
     used, and a state space past `--max-states` (default 50,000,000) is
-    `Unknown`, never a verdict. The counterexample to an invariant is a
-    shortest one.
+    `Unknown`, never a verdict. The budget bounds the work, not only the
+    answer: a layer's states are taken in order, and once those taken offer
+    more new states than there is room for, the rest of the layer is left –
+    what the search says is what it would have said with the layer whole. The
+    counterexample to an invariant is a shortest one. A search that goes on
+    says how far it is on stderr every minute (`--progress=SECONDS`; 0,
+    never); with `--compat=tlc` it says nothing.
 
     `--dump=FILE` writes the state graph as TLC's `-dump dot,actionlabels`
     does, in its format: every state reached with its variables, every step
@@ -704,6 +709,22 @@ rather than slipping through a catch-all.
     evaluated); a value past eighty columns is broken as `tlc2.pprint`
     breaks it. The coverage is what TLC counts, the evaluations it makes
     again to print a trace included.
+
+    **The variables' values, asked before the first state** (with
+    `--engine=explicit`; `--no-values` turns it off, and `--compat=tlc` never
+    asks): the values each variable can take are read
+    off `Init` and `Next` – a few listed, past that the shape: a record's
+    fields, a function's domain and values, a set's members, or anything –
+    to a fixed point, the variables apart from one another, and a state
+    invariant that is `TRUE` of them all holds of every reachable state and
+    leaves the search. What the analysis does not model SHALL be anything:
+    it costs a proof and never makes one. An invariant whose evaluation
+    might fail on the way SHALL NOT be proved, the search being what
+    reports the failure; neither is one when the walk's budget or the
+    stack's ends it. With nothing left to check – no other invariant, no
+    property, `--no-deadlock` – no state is searched, and the outcome says
+    so: an evaluation of `Next` that would fail is then not met, and
+    `--no-values` is the run that meets it.
 
     `tests/tlc_io` holds saved outputs of TLC that a run SHALL reproduce.
     What it does not: the times (written in UTC), the seed, the fingerprint
