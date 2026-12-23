@@ -1620,6 +1620,37 @@ enum Merged {
     Stop(Verdict),
 }
 
+/// Add to `stats` the steps the one-threaded search generated of a layer it
+/// left at successor `stop.1` of state `stop.0`: every state before that one
+/// whole, that one up to and with the successor, and none after it. By action
+/// too: a state's are in the order of its successors.
+fn count_steps(hands: &[Handback], stop: (u32, u32), stats: &mut Stats) {
+    let (stop_f, stop_k) = stop;
+    let of_stop = stop_k as usize + 1;
+    for hb in hands {
+        for &(f, g) in &hb.gens {
+            if f < stop_f {
+                stats.generated += g as usize;
+            } else if f == stop_f {
+                stats.generated += of_stop.min(g as usize);
+            }
+        }
+        // One thread expands a state, so what is left of it is one thread's.
+        let mut left = of_stop;
+        for &(f, action, n) in &hb.taken {
+            let mut n = n as usize;
+            if f > stop_f {
+                continue;
+            }
+            if f == stop_f {
+                n = n.min(left);
+                left -= n;
+            }
+            stats.counts[action as usize].1 += n;
+        }
+    }
+}
+
 /// An event, with the thread that found it.
 type Found = (usize, (u32, u32), bool);
 
@@ -1943,31 +1974,7 @@ fn merge(
         // successor that failed; the states after it, as that search left
         // them, count nothing.
         let (at_f, at_k) = deferred_at.unwrap_or((u32::MAX, 0));
-        for hb in &hands {
-            for &(f, g) in &hb.gens {
-                if f < at_f {
-                    stats.generated += g as usize;
-                } else if f == at_f {
-                    stats.generated += at_k as usize + 1;
-                }
-            }
-            // The same by action: a state's are in the order of its
-            // successors.
-            let mut left = at_k as usize + 1;
-            for &(f, action, n) in &hb.taken {
-                let n = if f < at_f {
-                    n as usize
-                } else if f == at_f {
-                    left.min(n as usize)
-                } else {
-                    continue;
-                };
-                if f == at_f {
-                    left -= n;
-                }
-                stats.counts[action as usize].1 += n;
-            }
-        }
+        count_steps(&hands, (at_f, at_k), stats);
         if layer.inits.is_none() {
             stats.stopped = Some((layer.parent(at_f), true));
         }
@@ -2020,22 +2027,11 @@ fn merge(
     }
     // ======== the counters ========
     // The states up to the event's own were taken as the one-threaded
-    // search took them; the rest, by whichever thread got them, are not
-    // counted.
-    let mut generated = 0usize;
-    for hb in &hands {
-        for &(f, g) in &hb.gens {
-            if f <= stop_f {
-                generated += g as usize;
-            }
-        }
-        for &(f, action, n) in &hb.taken {
-            if f <= stop_f {
-                stats.counts[action as usize].1 += n as usize;
-            }
-        }
-    }
-    stats.generated += generated;
+    // search took them, the event's own up to the event; the rest, by
+    // whichever thread got them, are not counted. The event's own may have
+    // been expanded past it: its thread found the state offered, with the
+    // event left to the thread that had offered it.
+    count_steps(&hands, (stop_f, stop_k), stats);
     stats.invariant_evaluations += evaluations;
     stats.invariant_memo_hits += kept;
     for hb in &mut hands {
