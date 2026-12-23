@@ -1,0 +1,10 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file R.tla
+Parsing file Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module R
+Starting... (<T>)
+Error: The invariant Missing specified in the configuration file
+is not defined in the specification.
+Finished in <D> at (<T>)
+exit 151

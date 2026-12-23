@@ -1,0 +1,57 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file Z.tla
+Parsing file Naturals.tla
+Parsing file Sequences.tla
+Parsing file Lib.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module Lib
+Semantic processing of module Z
+Starting... (<T>)
+Computing initial states...
+Finished computing initial states: 2 distinct states generated at <T>.
+Error: Invariant Pos is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ msgs = {}
+/\ owner = n1
+/\ zeta = [zed |-> 1, abc |-> "x"]
+/\ alpha = {"zed", "a", "b", "lib"}
+/\ pc = (n1 :> "idle" @@ n2 :> "idle")
+/\ count = 0
+/\ queue = <<>>
+/\ kk = {FALSE, TRUE}
+
+State 2: <Send line 8, col 12 to line 9, col 64 of module Z>
+/\ msgs = {[to |-> n1, from |-> n1]}
+/\ owner = n1
+/\ zeta = [zed |-> 1, abc |-> "x"]
+/\ alpha = {"zed", "a", "b", "lib"}
+/\ pc = (n1 :> "wait" @@ n2 :> "idle")
+/\ count = 0
+/\ queue = <<>>
+/\ kk = {FALSE, TRUE}
+
+State 3: <Recv line 10, col 34 to line 10, col 170 of module Z>
+/\ msgs = {}
+/\ owner = n1
+/\ zeta = [zed |-> 1, abc |-> "x"]
+/\ alpha = {"zed", "a", "b", "lib"}
+/\ pc = (n1 :> "wait" @@ n2 :> "idle")
+/\ count = 1
+/\ queue = <<[to |-> n1, from |-> n1]>>
+/\ kk = {FALSE, TRUE}
+
+The coverage statistics at <T>
+<Init line 6, col 1 to line 6, col 4 of module Z>: 4:4
+<Send line 8, col 1 to line 8, col 7 of module Z>: 4:5
+<Recv line 10, col 1 to line 10, col 4 of module Z (10 34 10 170)>: 1:2
+<Recv line 10, col 1 to line 10, col 4 of module Z (11 34 11 62)>: 0:0
+<Rest line 12, col 1 to line 12, col 10 of module Z>: 0:0
+<Action line 20, col 11 to line 20, col 19 of module Z>
+End of statistics.
+7 states generated, 7 distinct states found, 3 states left on queue.
+The depth of the complete state graph search is 3.
+The average outdegree of the complete state graph is 2 (minimum is 2, the maximum 2 and the 95th percentile is 2).
+Finished in <D> at (<T>)
+exit 12

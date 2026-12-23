@@ -1,0 +1,43 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file G.tla
+Parsing file Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module G
+Starting... (<T>)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computing initial states...
+Computed 2 initial states...
+Computed 4 initial states...
+Finished computing initial states: 5 states generated, with 3 of them distinct at <T>.
+Progress(3) at <T>: 10 states generated, 5 distinct states found, 0 states left on queue.
+Checking temporal properties for the complete state space with 5 total distinct states at (<T>)
+Error: Temporal properties were violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+x = 1
+
+State 2: <A line 5, col 6 to line 5, col 24 of module G>
+x = 2
+
+State 3: <A line 5, col 6 to line 5, col 24 of module G>
+x = 3
+
+State 4: <A line 5, col 6 to line 5, col 24 of module G>
+x = 4
+
+State 5: <A line 5, col 6 to line 5, col 24 of module G>
+x = 5
+
+Back to state 1: <B line 6, col 6 to line 6, col 20 of module G>
+
+Finished checking temporal properties in <D> at <T>
+The coverage statistics at <T>
+<Init line 4, col 1 to line 4, col 4 of module G>: 10:10
+<A line 5, col 1 to line 5, col 1 of module G>: 2:8
+<B line 6, col 1 to line 6, col 1 of module G>: 0:2
+End of statistics.
+10 states generated, 5 distinct states found, 0 states left on queue.
+Finished in <D> at (<T>)
+exit 13

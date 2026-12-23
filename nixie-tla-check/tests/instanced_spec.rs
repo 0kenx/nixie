@@ -134,11 +134,7 @@ fn a_spec_and_its_claims_are_read_through_an_unnamed_instance() {
             let run = |claim: &str| check(modules, &format!("SPECIFICATION {spec}\n{claim}\n"));
             let of = format!("{from}: {spec}");
             assert_eq!(run("INVARIANT Small"), ("no error".into(), 4), "{of}");
-            assert_eq!(
-                run("INVARIANT Low"),
-                ("Low is violated".into(), 3),
-                "{of}"
-            );
+            assert_eq!(run("INVARIANT Low"), ("Low is violated".into(), 3), "{of}");
             let top = if spec.ends_with("Fair") {
                 "no error"
             } else {

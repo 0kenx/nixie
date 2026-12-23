@@ -713,7 +713,7 @@ impl<'s> Thread<'s> {
             if let Some(action) = action
                 && matches!(
                     admitted,
-                    Ok(Admission::Stopped | Admission::Edge(Target::Pending { .. }))
+                    Ok(Admission::Stopped | Admission::Edge(Target::Pending { .. })) | Err(_)
                 )
             {
                 hb.reached_by.push(((f, k), action));

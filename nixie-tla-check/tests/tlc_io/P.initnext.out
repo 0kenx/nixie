@@ -1,0 +1,36 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file P.tla
+Parsing file Naturals.tla
+Parsing file Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module P
+Starting... (<T>)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at <T>.
+Error: Invariant Inv is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ rec = (p1 :> "idle" @@ p2 :> "idle")
+/\ x = 0
+
+State 2: <Up line 7, col 10 to line 9, col 64 of module P>
+/\ rec = (p1 :> "up" @@ p2 :> "idle")
+/\ x = 1
+
+State 3: <Up line 7, col 10 to line 9, col 64 of module P>
+/\ rec = (p1 :> "up" @@ p2 :> "idle")
+/\ x = 3
+
+The coverage statistics at <T>
+<Init line 6, col 1 to line 6, col 4 of module P>: 2:2
+<Up line 7, col 1 to line 7, col 5 of module P>: 3:7
+<Wrap line 10, col 1 to line 10, col 4 of module P>: 0:0
+<Next line 11, col 1 to line 11, col 4 of module P (13 13 13 41)>: 0:0
+<Inv line 17, col 1 to line 17, col 3 of module P>
+End of statistics.
+5 states generated, 4 distinct states found, 1 states left on queue.
+The depth of the complete state graph search is 3.
+The average outdegree of the complete state graph is 2 (minimum is 2, the maximum 2 and the 95th percentile is 2).
+Finished in <D> at (<T>)
+exit 12

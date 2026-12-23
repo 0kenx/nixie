@@ -1,0 +1,32 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Parsing file Y.tla
+Parsing file Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Y
+Starting... (<T>)
+Computing initial states...
+Computed 2 initial states...
+Computed 4 initial states...
+Computed 8 initial states...
+Finished computing initial states: 10 distinct states generated at <T>.
+Error: Invariant Ok is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+x = 9
+
+State 2: <Action line 6, col 20 to line 6, col 39 of module Y>
+x = 10
+
+State 3: <Action line 6, col 20 to line 6, col 39 of module Y>
+x = 11
+
+The coverage statistics at <T>
+<Init line 4, col 1 to line 4, col 4 of module Y>: 20:20
+<Action line 6, col 20 to line 6, col 39 of module Y>: 2:13
+<Ok line 8, col 1 to line 8, col 2 of module Y>
+End of statistics.
+21 states generated, 12 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 3.
+The average outdegree of the complete state graph is 0 (minimum is 0, the maximum 1 and the 95th percentile is 1).
+Finished in <D> at (<T>)
+exit 12
