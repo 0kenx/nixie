@@ -254,7 +254,7 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "bench-profile"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "criterion",
  "nixie-core",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "bench-regression"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "anyhow",
  "criterion",
@@ -1743,7 +1743,7 @@ dependencies = [
 
 [[package]]
 name = "nixie"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "nixie-core",
  "nixie-math",
@@ -1760,7 +1760,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-base"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "hashbrown 0.17.2",
  "nixie-time",
@@ -1773,7 +1773,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-cli"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "anyhow",
  "axum",
@@ -1816,7 +1816,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-core"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "bumpalo",
  "hashbrown 0.17.2",
@@ -1842,7 +1842,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-heap"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "mimalloc",
  "nixie-core",
@@ -1855,7 +1855,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-math"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "criterion",
  "hashbrown 0.17.2",
@@ -1876,7 +1876,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-ml"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "criterion",
  "nixie-core",
@@ -1893,7 +1893,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-nlsat"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "criterion",
  "nixie-math",
@@ -1908,7 +1908,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-nostd-smoke"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "nixie-core",
  "nixie-sat",
@@ -1917,11 +1917,11 @@ dependencies = [
 
 [[package]]
 name = "nixie-obligation"
-version = "0.4.7"
+version = "0.4.8"
 
 [[package]]
 name = "nixie-opt"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "criterion",
  "nixie-base",
@@ -1940,7 +1940,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-proof"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "bumpalo",
  "criterion",
@@ -1960,7 +1960,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-sat"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "hashbrown 0.17.2",
  "libm",
@@ -1981,7 +1981,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-smtcomp"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "axum",
  "futures-util",
@@ -2006,7 +2006,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-solver"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "criterion",
  "hashbrown 0.17.2",
@@ -2031,7 +2031,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-spacer"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "indexmap",
  "nixie-core",
@@ -2048,14 +2048,14 @@ dependencies = [
 
 [[package]]
 name = "nixie-testcorpus"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "oxiarc-lzma",
 ]
 
 [[package]]
 name = "nixie-theories"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "criterion",
  "hashbrown 0.17.2",
@@ -2077,11 +2077,11 @@ dependencies = [
 
 [[package]]
 name = "nixie-time"
-version = "0.4.7"
+version = "0.4.8"
 
 [[package]]
 name = "nixie-tla"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "foldhash",
  "hashbrown 0.17.2",
@@ -2093,7 +2093,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-tla-check"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "axum",
  "foldhash",
@@ -2123,7 +2123,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-tla-explicit"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "foldhash",
  "hashbrown 0.17.2",
@@ -2138,7 +2138,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-tla-syntax"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "nixie-base",
  "thiserror",
@@ -2146,7 +2146,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-wasm"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "console_error_panic_hook",
  "criterion",
@@ -2164,7 +2164,7 @@ dependencies = [
 
 [[package]]
 name = "nixie-z3-parity"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "anyhow",
  "chrono",
