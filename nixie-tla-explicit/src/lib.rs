@@ -119,6 +119,7 @@ pub mod library;
 pub mod memory;
 #[doc(hidden)]
 pub mod names;
+mod parts;
 mod reads;
 #[doc(hidden)]
 pub mod roles;

@@ -774,7 +774,7 @@ impl<'s> Thread<'s> {
                 let i = self.numbers.actions + i;
                 match holds_kept(
                     &mut self.ev_step,
-                    (&self.checks.checks, &mut self.judged, i),
+                    (&self.checks, &mut self.judged, i),
                     inv,
                     &mut env,
                     Some(a),
@@ -955,7 +955,7 @@ impl<'s> Thread<'s> {
         let i = self.numbers.steps + slot;
         let b = holds_kept(
             &mut self.ev_step,
-            (&self.checks.checks, &mut self.judged, i),
+            (&self.checks, &mut self.judged, i),
             p,
             env,
             Some(next),
@@ -1532,7 +1532,7 @@ impl<'s> Thread<'s> {
             let truth = kept
                 || holds_kept(
                     &mut self.ev,
-                    (&self.checks.checks, &mut self.judged, kk),
+                    (&self.checks, &mut self.judged, kk),
                     inv,
                     &mut env,
                     None,
@@ -1558,7 +1558,7 @@ impl<'s> Thread<'s> {
         let mut i = self.numbers.states;
         for (kk, sp) in spec.split.iter().enumerate() {
             for p in &sp.states {
-                let kept = (&self.checks.checks, &mut self.judged, i);
+                let kept = (&*self.checks, &mut self.judged, i);
                 i += 1;
                 if !holds_kept(
                     &mut self.ev,

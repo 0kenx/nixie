@@ -409,6 +409,49 @@ fn a_check_known_by_what_it_read_is_reported_as_if_evaluated() {
     assert!(!reports[0].contains("State 43:\n"), "{}", reports[0]);
 }
 
+/// `p'` is what `p` is defined as, read in the next state: a check judged by
+/// its parts, each under what the `LET` around it is, may not take it for the
+/// value `p` has.
+#[test]
+fn a_let_read_primed_is_its_definition_in_the_next_state() {
+    const SRC: &str = r#"
+---- MODULE LetPrime ----
+EXTENDS Naturals
+CONSTANTS N
+VARIABLES at, lamp
+vars == <<at, lamp>>
+Init == at = [w \in {"p", "q"} |-> 0] /\ lamp = 0
+Walk(w) == at[w] < N /\ at' = [at EXCEPT ![w] = @ + 1] /\ UNCHANGED lamp
+Light == lamp' = 1 - lamp /\ UNCHANGED at
+Next == (\E w \in {"p", "q"} : Walk(w)) \/ Light
+Spec == Init /\ [][Next]_vars
+Rises == [][LET p == at["p"] IN p' >= p /\ (p' = p + 1 \/ at'["q"] >= at["q"])]_vars
+Rests == [][LET p == at["p"]
+                r == p + 0
+            IN r' = r \/ p < N - 1 \/ at["q"] < N \/ lamp = 0]_vars
+====
+"#;
+    // TLC: `No error has been found.`, `50 distinct states found`.
+    let runs = everywhere(
+        SRC,
+        "CONSTANTS N = 4\nSPECIFICATION Spec\nPROPERTY Rises\nCHECK_DEADLOCK FALSE\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("NoError"), "{}", reports[0]);
+    assert!(reports[0].contains("; states 50 "), "{}", reports[0]);
+
+    // TLC: `Action property Rests is violated.`, by a trace of ten states.
+    let runs = everywhere(
+        SRC,
+        "CONSTANTS N = 4\nSPECIFICATION Spec\nPROPERTY Rests\nCHECK_DEADLOCK FALSE\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(!reports[0].starts_with("NoError"), "{}", reports[0]);
+    assert!(reports[0].contains("Rests"), "{}", reports[0]);
+}
+
 #[test]
 fn a_liveness_property_is_decided_as_the_one_thread_decides_it() {
     // Without fairness a behaviour may stutter in `n = 0`: the property is
