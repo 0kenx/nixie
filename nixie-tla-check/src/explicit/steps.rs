@@ -157,7 +157,7 @@ pub(super) struct Mine {
     by_hash: hashbrown::HashTable<usize>,
     /// Per action, by its node: whether keeping its steps pays.
     pub(super) nodes: Map<usize, Gauge>,
-    /// What is known of the values of the states expanded.
+    /// The answers of the state expanded.
     hashes: RefCell<Hashes>,
 }
 
@@ -171,6 +171,11 @@ impl Mine {
             nodes: Map::default(),
             hashes: RefCell::default(),
         }
+    }
+
+    /// The steps of another state are asked for from here on.
+    pub(super) fn new_state(&mut self) {
+        self.hashes.get_mut().new_state();
     }
 
     /// The leaf at `p`, by its place among this thread's.

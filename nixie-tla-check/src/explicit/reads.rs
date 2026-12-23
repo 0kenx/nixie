@@ -150,7 +150,7 @@ impl Gauge {
 }
 
 /// What one thread knows of the checks: whether each is worth keeping, and
-/// the hashes of the values of the state asked – of a state for the checks of
+/// the answers of the state asked – of a state for the checks of
 /// states, and of the one steps are taken from for those of steps.
 pub(super) struct Judged {
     gauges: Vec<Gauge>,
