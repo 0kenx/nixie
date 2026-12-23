@@ -721,7 +721,11 @@ impl Recorder {
             self.over = true;
             return;
         };
-        for r in reads.iter() {
+        self.again(reads);
+    }
+
+    fn again(&mut self, reads: &[Arc<Read>]) {
+        for r in reads {
             let i = self.number(r.hash, |k| Arc::ptr_eq(k, r) || k == r, || Arc::clone(r));
             self.put(i);
         }
@@ -873,6 +877,20 @@ impl<T> Trees<T> {
         next: Option<&Env>,
         hashes: &mut Hashes,
     ) -> (Option<&'t T>, usize) {
+        self.find_reading(tree, env, next, hashes, None)
+    }
+
+    /// [`Self::find`], listing the reads it tried: where it finds, they say
+    /// what was found.
+    #[must_use]
+    pub fn find_reading<'t>(
+        &'t self,
+        tree: &'t Tree<T>,
+        env: &Env,
+        next: Option<&Env>,
+        hashes: &mut Hashes,
+        mut reads: Option<&mut Vec<Arc<Read>>>,
+    ) -> (Option<&'t T>, usize) {
         let Some(root) = tree.0.get() else {
             return (None, 0);
         };
@@ -881,6 +899,9 @@ impl<T> Trees<T> {
         let mut tests = 0;
         while let Some(t) = rest.next() {
             tests += 1;
+            if let Some(reads) = &mut reads {
+                reads.push(Arc::clone(&t.read));
+            }
             let Some(mut asked) = hashes.ask(&t.read, env, next) else {
                 return (None, tests);
             };
@@ -1059,6 +1080,27 @@ impl crate::Evaluator {
     #[must_use]
     pub fn is_as_it_was(&self, x: &Name) -> bool {
         self.reads.same.contains(x)
+    }
+
+    /// A part of the evaluation being recorded begins: what [`Self::leave`]
+    /// is to be handed.
+    pub fn enter(&mut self) -> usize {
+        self.reads.enter()
+    }
+
+    /// The part ends: what it read; `None` where that was too much.
+    pub fn leave(&mut self, outer: usize) -> Option<Vec<Arc<Read>>> {
+        match self.reads.leave(outer) {
+            Log::Reads(r) => Some(r.to_vec()),
+            Log::Unknown | Log::TooMany => None,
+        }
+    }
+
+    /// A part was not evaluated: it would have read `reads`.
+    pub fn replay(&mut self, reads: &[Arc<Read>]) {
+        if self.reads.on() {
+            self.reads.again(reads);
+        }
     }
 
     /// Stop recording: what was read, in order; `None` where it was too much

@@ -695,7 +695,13 @@ rather than slipping through a catch-all.
     the state or the step it is of. The trees hold each distinct answer once; with those of (23) they
     are bounded (an eighth of `--max-memory`, 1 GB without one; 256 reads a
     check) and counted in the search's share of the memory (20), and what
-    they do not hold is evaluated. Whether a check is looked up at all is judged on
+    they do not hold is evaluated. A check that is not found MAY be judged by
+    its parts: down its connectives, `LET`s and quantifiers in the
+    evaluator's order, each part kept, true or false, by what it alone read,
+    under the values of the binders it mentions. A `LET` SHALL be gone into
+    only where nothing in its body is primed but variables of the state (`u'`
+    is `u`'s definition in the next state), and a check SHALL be evaluated
+    whole where a part of it has no value. Whether a check or a part is looked up at all, and gone into, is judged on
     each thread by a trial of it – the evaluations saved against the
     lookups and the recording – and tried again after a rest where it did
     not pay. No verdict, trace or count rests on what is kept: the counts

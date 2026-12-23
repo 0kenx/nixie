@@ -8,16 +8,18 @@
 //! model, and is measured while the search runs ([`Gauge`]).
 
 use super::holds;
+use super::parts::{self, Not, Of, Parts};
 use super::steps::Steps;
 use nixie_tla::reads::{Checks, Hashes};
 use nixie_tla::{Env, Evaluator, KeraRef, Name};
 use std::sync::Arc;
 
 /// What the threads of a search keep by what was read: the checks that held,
-/// and the steps of the actions.
+/// their parts, and the steps of the actions.
 pub(super) struct Kept {
     pub(super) checks: Checks,
     pub(super) steps: Arc<Steps>,
+    parts: Parts,
 }
 
 impl Kept {
@@ -29,7 +31,12 @@ impl Kept {
             max_memory.map_or(MAX_BYTES, |m| usize::try_from(m / 8).unwrap_or(MAX_BYTES)),
         );
         let steps = Arc::new(Steps::new(Arc::clone(checks.values())));
-        Self { checks, steps }
+        let parts = Parts::new(Arc::clone(checks.values()));
+        Self {
+            checks,
+            steps,
+            parts,
+        }
     }
 
     /// The bytes held.
@@ -58,12 +65,12 @@ const REST: u32 = 8;
 /// keeping a read, in quarters of the evaluation of a term. Measured: on the
 /// model of the corpus that gains least, a dearer read rests checks that
 /// would have paid.
-const TEST: u64 = 2;
+pub(super) const TEST: u64 = 2;
 const RECORD: u64 = 1;
-const KEEP: u64 = 4;
+pub(super) const KEEP: u64 = 4;
 
 /// The cost of finding the place an action's steps are kept at, likewise.
-const LOOKUP: u64 = 8;
+pub(super) const LOOKUP: u64 = 8;
 
 /// Whether one check, on one thread, is worth keeping: judged on a trial of
 /// it, and tried again after a rest where it was not. A search's first
@@ -142,6 +149,13 @@ impl Gauge {
         }
     }
 
+    /// A way that cost `cost` quarters of a term saved the evaluation of
+    /// `saved` terms.
+    pub(super) fn tried(&mut self, cost: u64, saved: u64) {
+        self.cost += cost;
+        *self.saved.get_or_insert(0) += saved;
+    }
+
     /// An evaluation of `work` terms was recorded, and `reads` reads kept.
     pub(super) fn recorded(&mut self, work: u64, reads: usize) {
         self.work += work;
@@ -156,6 +170,7 @@ pub(super) struct Judged {
     gauges: Vec<Gauge>,
     pub(super) state: Hashes,
     pub(super) steps: Hashes,
+    parts: parts::Mine,
 }
 
 impl Judged {
@@ -164,34 +179,72 @@ impl Judged {
             gauges: vec![Gauge::default(); checks],
             state: Hashes::default(),
             steps: Hashes::default(),
+            parts: parts::Mine::default(),
         }
     }
 }
 
 /// Whether check `i` – `t`, called `what` in a message – holds in `env`, or
-/// of the step from it to `next`: evaluated, or known from an evaluation that
-/// read the same.
+/// of the step from it to `next`: known from an evaluation that read the
+/// same, or judged by its parts.
 pub(super) fn holds_kept(
     ev: &mut Evaluator,
-    (checks, judged, i): (&Checks, &mut Judged, usize),
+    (kept, judged, i): (&Kept, &mut Judged, usize),
     t: &KeraRef,
     env: &mut Env,
     mut next: Option<&mut Env>,
     vars: &Arc<nixie_tla::Set<Name>>,
     what: &str,
 ) -> Result<bool, String> {
+    let Kept { checks, parts, .. } = kept;
     let gauge = &mut judged.gauges[i];
+    let mine = &mut judged.parts;
     let hashes = if next.is_some() {
         &mut judged.steps
     } else {
         &mut judged.state
     };
+    let by_parts = mine.cost();
+    // By its parts, or whole where that cannot be; the reads recorded for it
+    // are then what both have read.
+    let mut judge = |ev: &mut Evaluator,
+                     env: &mut Env,
+                     mut next: Option<&mut Env>,
+                     hashes: &mut Hashes,
+                     recording: bool| {
+        let judged = mine.judge(
+            t,
+            &mut Of {
+                ev,
+                env,
+                next: next.as_deref_mut(),
+                hashes,
+                all: parts,
+                vars,
+                what,
+                recording,
+            },
+        );
+        match judged {
+            // `NIXIE_TLA_DEBUG_READS=1`: evaluated whole all the same.
+            Ok(truth)
+                if debug() && holds(ev, t, env, next.as_deref_mut(), vars, what)? != truth =>
+            {
+                Err(format!(
+                    "internal: {what} was judged by its parts to be what it is not"
+                ))
+            }
+            Ok(truth) => Ok(truth),
+            Err(Not::Judged) => holds(ev, t, env, next, vars, what),
+            Err(Not::Kept(e)) => Err(e),
+        }
+    };
     if !gauge.on() {
-        return holds(ev, t, env, next, vars, what);
+        return judge(ev, env, next, hashes, false);
     }
-    let (kept, tests) = checks.holds(i, env, next.as_deref(), hashes);
+    let (found, tests) = checks.holds(i, env, next.as_deref(), hashes);
     gauge.cost += TEST * tests as u64;
-    if kept {
+    if found {
         gauge.hits += 1;
         // `NIXIE_TLA_DEBUG_READS=1`: evaluated all the same, and a refusal
         // where it does not hold.
@@ -204,10 +257,11 @@ pub(super) fn holds_kept(
     }
     let before = ev.work();
     ev.record();
-    let truth = holds(ev, t, env, next.as_deref_mut(), vars, what);
+    let truth = judge(ev, env, next.as_deref_mut(), hashes, true);
     let reads = ev.recorded();
     let work = ev.work() - before;
-    gauge.work += work;
+    // What a miss costs, the parts' lookups with it.
+    gauge.work += work + mine.cost() - by_parts;
     gauge.cost += RECORD * work;
     let truth = truth?;
     // One that fails ends the search.
