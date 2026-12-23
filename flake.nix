@@ -93,7 +93,7 @@
       rustCommonArgs = {
         inherit src;
         pname = "nixie-workspace";
-        version = "0.4.6";
+        version = "0.4.7";
         strictDeps = true;
         cargoBuildCommand = "cargo build --release";
         cargoCheckCommand = "cargo check --release";
@@ -193,7 +193,7 @@
           craneLibMusl.buildPackage {
             inherit src;
             pname = "nixie-tla";
-            version = "0.4.6";
+            version = "0.4.7";
             strictDeps = true;
             cargoBuildCommand = "cargo build --release --package nixie-tla-check --bin nixie-tla --target x86_64-unknown-linux-musl";
             # The binary is under `target/<triple>/release` with `--target`.
@@ -216,19 +216,19 @@
         workspace-fmt = craneLib.cargoFmt {
           inherit src;
           pname = "nixie";
-          version = "0.4.6";
+          version = "0.4.7";
         };
 
         workspace-audit = craneLib.cargoAudit {
           inherit src advisory-db;
           pname = "nixie";
-          version = "0.4.6";
+          version = "0.4.7";
         };
 
         workspace-deny = craneLib.cargoDeny {
           inherit src;
           pname = "nixie";
-          version = "0.4.6";
+          version = "0.4.7";
         };
       };
     in {
