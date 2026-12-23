@@ -15,6 +15,7 @@
 //! assigned and every guard on the way held.
 
 use super::names::{Actions, Role, StepId};
+use super::steps::{Mine, Place, Steps, Successor, hash_of};
 use nixie_tla::{EvalErrorKind, Evaluator, Kera, KeraRef, Name, Value};
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
@@ -162,6 +163,18 @@ pub(crate) struct Gen {
     /// under one name. For a reader of the enumeration that must tell them
     /// apart ([`super::replay`]).
     taken: Option<Arc<AtomicU32>>,
+    /// The steps kept by what the actions read ([`Self::keeping_steps`]).
+    steps: Option<Box<Mine>>,
+    /// Whether the enumeration is one whose steps are kept, and stands above
+    /// the action it is to keep.
+    above_leaf: bool,
+    /// The successors of the action being recorded.
+    listing: Option<Vec<Successor>>,
+    /// The binders entered above the leaf, their values and the hashes of
+    /// both.
+    under: Vec<(Name, Value, u64)>,
+    /// The state `Next` is enumerated from, as a successor to be.
+    from: Assignment,
 }
 
 /// One pending piece of the conjunction: the term; the action in force where
@@ -214,12 +227,212 @@ impl Gen {
             rest: HashMap::default(),
             unassigned: None,
             taken: None,
+            steps: None,
+            above_leaf: false,
+            listing: None,
+            under: Vec::new(),
+            from: Assignment::default(),
         }
     }
 
     /// The terms the walks so far evaluated ([`Evaluator::work`]).
     pub(crate) fn work(&self) -> u64 {
         self.ev.work()
+    }
+
+    /// Keep in `steps` what the actions of [`Self::enumerate_next`] allow.
+    pub(crate) fn keeping_steps(mut self, steps: Arc<Steps>) -> Self {
+        self.steps = Some(Box::new(Mine::new(steps, &self.vars)));
+        self
+    }
+
+    /// [`Self::enumerate`] of `Next`, from a state and nothing else in `env`:
+    /// what an action allows is known where an earlier walk of it read the
+    /// same.
+    pub(crate) fn enumerate_next(
+        &mut self,
+        next: &KeraRef,
+        env: &mut nixie_tla::Env,
+        emit: &mut Emit<'_>,
+    ) -> Result<bool, Stuck> {
+        // The actions walked into are counted by walking into them.
+        self.above_leaf = self.steps.is_some() && self.taken.is_none();
+        self.under.clear();
+        if self.above_leaf {
+            self.from.clone_from(env);
+        }
+        let out = self.enumerate(Mode::Action, next, env, emit);
+        self.above_leaf = false;
+        out
+    }
+
+    /// Whether `t` is a choice the walk goes through to the actions below.
+    fn is_choice(&mut self, t: &KeraRef) -> bool {
+        matches!(t.as_ref(), Kera::Or(_) | Kera::Exists { .. }) && self.has_prime(t)
+    }
+
+    /// Whether the action `t`'s steps are to be looked up, as this thread
+    /// judges it.
+    fn leaf_on(&mut self, t: &KeraRef) -> bool {
+        let at = Arc::as_ptr(t) as usize;
+        let action = self.has_prime(t);
+        self.steps
+            .as_mut()
+            .is_some_and(|s| action && s.nodes.entry(at).or_default().on())
+    }
+
+    /// Walk the action `p`, or take the steps an earlier walk found that read
+    /// the same.
+    fn walk_leaf(
+        &mut self,
+        p: Pending,
+        env: &mut nixie_tla::Env,
+        next: &mut Assignment,
+        emit: &mut Emit<'_>,
+    ) -> Result<bool, Stuck> {
+        let t = Arc::clone(&p.t);
+        let at = Arc::as_ptr(&t) as usize;
+        let under = std::mem::take(&mut self.under);
+        // Only the binders the action mentions tell its places apart.
+        let mut mentioned: Vec<(Name, Value)> = Vec::with_capacity(under.len());
+        let mut hash = 0u64;
+        for (n, v, h) in &under {
+            if self.mentions(&t, n) {
+                mentioned.push((n.clone(), v.clone()));
+                hash = hash.rotate_left(5).wrapping_add(*h);
+            }
+        }
+        self.under = under;
+        let place = Place {
+            t: &t,
+            action: p.action,
+            inside: p.inside,
+            under: &mentioned,
+            hash,
+        };
+        let mut todo = vec![p];
+        // Out of the way of what else is this walk's to change.
+        let Some(mut steps) = self.steps.take() else {
+            return self.walk_inner(Mode::Action, &mut todo, env, next, emit);
+        };
+        let Some(leaf) = steps.leaf(&place) else {
+            self.steps = Some(steps);
+            return self.walk_inner(Mode::Action, &mut todo, env, next, emit);
+        };
+        let (found, tests) = steps.find(leaf, env);
+        let saved = found.map(super::steps::Taken::work);
+        if let Some(found) = found {
+            // Each successor is the state with what the step assigns put in,
+            // and taken out again.
+            let mut to = std::mem::take(&mut self.from);
+            let mut set: Vec<Name> = Vec::new();
+            let mut again = Vec::new();
+            let go_on = steps.successors(found, &mut |action, vars| {
+                for (n, v) in vars {
+                    to.insert(n.clone(), v.clone());
+                    set.push(n.clone());
+                }
+                if super::reads::debug() {
+                    let vars = set
+                        .iter()
+                        .filter_map(|n| Some((n.clone(), to.get(n)?.clone())));
+                    again.push(Successor {
+                        action,
+                        vars: vars.collect(),
+                    });
+                }
+                let go_on = emit(&to, action);
+                for n in set.drain(..) {
+                    if let Some(v) = env.get(&n) {
+                        to.insert(n, v.clone());
+                    }
+                }
+                go_on
+            });
+            self.from = to;
+            if let Some(g) = steps.nodes.get_mut(&at) {
+                g.looked_up(tests, saved);
+            }
+            self.steps = Some(steps);
+            if go_on && super::reads::debug() {
+                self.recheck(todo, env, next, &again)?;
+            }
+            return Ok(go_on);
+        }
+        if let Some(g) = steps.nodes.get_mut(&at) {
+            g.looked_up(tests, None);
+        }
+        self.steps = Some(steps);
+        let before = self.ev.work();
+        self.ev.record_walk();
+        let to = self.walk_listing(&mut todo, env, next, emit);
+        let reads = self.ev.recorded();
+        let work = self.ev.work() - before;
+        let (go_on, to) = to?;
+        let kept = reads.as_ref().map_or(0, Vec::len);
+        if let Some(g) = self.gauge(at) {
+            g.recorded(work, kept);
+        }
+        // A walk that was stopped did not find all there is.
+        if go_on
+            && let Some(reads) = reads
+            && let Some(steps) = &mut self.steps
+        {
+            steps.keep(leaf, &reads, env, work, &to);
+        }
+        Ok(go_on)
+    }
+
+    fn gauge(&mut self, at: usize) -> Option<&mut super::reads::Gauge> {
+        self.steps.as_mut()?.nodes.get_mut(&at)
+    }
+
+    /// Walk an action being recorded, and list what it emits.
+    fn walk_listing(
+        &mut self,
+        todo: &mut Todo,
+        env: &mut nixie_tla::Env,
+        next: &mut Assignment,
+        emit: &mut Emit<'_>,
+    ) -> Result<(bool, Vec<Successor>), Stuck> {
+        let outer = self.listing.replace(Vec::new());
+        let go_on = self.walk_inner(Mode::Action, todo, env, next, emit);
+        let to = std::mem::replace(&mut self.listing, outer).unwrap_or_default();
+        Ok((go_on?, to))
+    }
+
+    /// `NIXIE_TLA_DEBUG_READS=1`: the walk made all the same, and a refusal
+    /// where it finds other steps.
+    fn recheck(
+        &mut self,
+        mut todo: Todo,
+        env: &mut nixie_tla::Env,
+        next: &mut Assignment,
+        found: &[Successor],
+    ) -> Result<(), Stuck> {
+        self.ev.record_walk();
+        let out = self.walk_listing(&mut todo, env, next, &mut |_, _| true);
+        self.ev.recorded();
+        let (_, to) = out?;
+        let value = |s: &Successor, n: &Name| {
+            s.vars
+                .iter()
+                .find(|(m, _)| m == n)
+                .map(|(_, v)| v)
+                .or_else(|| env.get(n))
+                .cloned()
+        };
+        let same = to.len() == found.len()
+            && to.iter().zip(found).all(|(a, b)| {
+                a.action == b.action && self.vars.iter().all(|n| value(a, n) == value(b, n))
+            });
+        if same {
+            Ok(())
+        } else {
+            Err(Stuck(
+                "internal: the steps kept of an action are not those it takes".to_string(),
+            ))
+        }
     }
 
     /// Count the actions walked into in `taken`.
@@ -362,7 +575,23 @@ impl Gen {
                 "the action nests deeper than {MAX_NESTING} conjuncts and branches"
             )));
         }
-        let out = self.walk_inner(mode, &mut todo, env, next, emit);
+        // Above the actions there are choices alone. From an action down
+        // nothing is looked up: a `LET` entered on the way, or an assignment
+        // made, is not in what tells the places apart.
+        let action =
+            self.above_leaf && !matches!(todo.as_slice(), [p] if self.is_choice(&Arc::clone(&p.t)));
+        self.above_leaf &= !action;
+        let out = if action
+            && todo.len() == 1
+            && next.is_empty()
+            && self.leaf_on(&Arc::clone(&todo[0].t))
+            && let Some(p) = todo.pop()
+        {
+            self.walk_leaf(p, env, next, emit)
+        } else {
+            self.walk_inner(mode, &mut todo, env, next, emit)
+        };
+        self.above_leaf |= action;
         self.nesting -= 1;
         out
     }
@@ -395,7 +624,20 @@ impl Gen {
                     )));
                 }
                 let full = match mode {
-                    Mode::Action => next.clone(),
+                    Mode::Action => {
+                        if let Some(to) = &mut self.listing {
+                            let ev = &self.ev;
+                            to.push(Successor {
+                                action: self.action,
+                                vars: next
+                                    .iter()
+                                    .filter(|(n, _)| !ev.is_as_it_was(n))
+                                    .map(|(n, v)| (n.clone(), v.clone()))
+                                    .collect(),
+                            });
+                        }
+                        next.clone()
+                    }
                     Mode::Init => self
                         .vars
                         .iter()
@@ -558,10 +800,17 @@ impl Gen {
                             inside,
                             above: decided,
                         });
+                        let named = self.above_leaf;
+                        if named {
+                            self.under.push((var.clone(), m.clone(), hash_of(var, &m)));
+                        }
                         let prev = env.insert(var.clone(), m);
                         let saved = self.snapshot(mode, env, next);
                         let go_on = self.walk(mode, branch, env, next, emit);
                         self.restore(mode, env, next, saved);
+                        if named {
+                            self.under.pop();
+                        }
                         match prev {
                             Some(p) => env.insert(var.clone(), p),
                             None => env.remove(var),
@@ -730,12 +979,17 @@ impl Gen {
         if std::ptr::eq(inner.as_ref(), body.as_ref()) {
             // This quantifier's own conjunction: its members walk the rest.
             let key = (Arc::as_ptr(body), skip);
-            let rest = self.rest.entry(key).or_insert_with(|| {
+            let make = || {
                 if skip == xs.len() {
                     Kera::Bool(true).rc()
                 } else {
                     Kera::And(xs[skip..].to_vec()).rc()
                 }
+            };
+            let steps = &self.steps;
+            let rest = self.rest.entry(key).or_insert_with(|| match steps {
+                Some(s) => s.all.rest((key.0 as usize, skip), make),
+                None => make(),
             });
             Ok(Some((Arc::clone(rest), None)))
         } else {
@@ -795,6 +1049,26 @@ impl Gen {
         if targets.iter().all(Option::is_none) {
             // Every component already assigned: a guard.
             return Ok(None);
+        }
+        // `UNCHANGED x`: `x' = x`, nothing to evaluate.
+        if let (Mode::Action, Kera::Prime(of)) = (mode, pattern.as_ref())
+            && targets.iter().all(Option::is_some)
+            && of == value_term
+        {
+            let saved = self.snapshot(mode, env, next);
+            for n in targets.iter().flatten() {
+                let Some(v) = env.get(n).cloned() else {
+                    self.restore(mode, env, next, saved);
+                    return Ok(None);
+                };
+                if !next.contains_key(n) {
+                    self.set(mode, n, v, env, next);
+                    self.ev.left_as_it_was(n);
+                }
+            }
+            let go_on = self.walk(mode, std::mem::take(todo), env, next, emit);
+            self.restore(mode, env, next, saved);
+            return Ok(Some(go_on?));
         }
         let Some(value) = self.eval(mode, value_term, env, next)? else {
             // The value reads an unassigned variable; perhaps the other
@@ -975,6 +1249,7 @@ impl Gen {
             match mode {
                 Mode::Action => {
                     next.remove(&name);
+                    self.ev.unassigned(&name);
                 }
                 Mode::Init => {
                     env.remove(&name);

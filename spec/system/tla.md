@@ -677,9 +677,10 @@ rather than slipping through a catch-all.
     recursive call's kept value carry the reads of the evaluation that made
     them, `ENABLED A` reads every variable `A` names, and an index that is not there is
     a read of the variable. A path is sound whatever the order of its
-    reads. The trees are bounded (32 MB, 256 reads a check), are
-    counted in the search's share of the memory (20), and what they do not
-    hold is evaluated. Whether a check is looked up at all is judged on
+    reads. The trees hold each distinct answer once; with those of (23) they
+    are bounded (an eighth of `--max-memory`, 1 GB without one; 256 reads a
+    check) and counted in the search's share of the memory (20), and what
+    they do not hold is evaluated. Whether a check is looked up at all is judged on
     each thread by a trial of it – the evaluations saved against the
     lookups and the recording – and tried again after a rest where it did
     not pay. No verdict, trace or count rests on what is kept: the counts
@@ -718,6 +719,24 @@ rather than slipping through a catch-all.
     about a subscript read through two instances. A run of TLC on several
     workers repeats neither its counts nor its counterexample, and a run
     here is TLC's on one.
+
+23. **The steps kept by what the action read** (`nixie_tla_check::explicit`,
+    `steps`): `Next` is walked down its disjunctions and quantifiers to its
+    actions, and what an action allows under its binders' values – its
+    successors in order, each with its step's name (16), or none – is a
+    function of what its walk read of the state. A walk SHALL be kept by
+    those reads and their answers as in (21), and a state that answers them
+    alike takes the same steps without the walk. `x' = x`, however it is
+    written, is no read of `x`: the successor is kept as having `x` as it
+    was. `x'` read after that is a read of `x`; an `x'` assigned otherwise
+    is a function of what was read already. A walk that ended in an error,
+    or was stopped before its last successor, is not kept. The bound and the
+    judgement of whether an action is looked up at all are those of (21).
+    The states found and generated, their order, the traces and the actions'
+    names SHALL be those of a search that keeps nothing; the enumeration
+    that counts the evaluations of a coverage keeps nothing.
+    `NIXIE_TLA_DEBUG_READS=1` makes every walk as well, and refuses
+    (`Unknown`) where it finds other steps.
 
 ## 5. The encoding
 
