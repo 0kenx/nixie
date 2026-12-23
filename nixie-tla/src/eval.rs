@@ -181,8 +181,27 @@ pub type EnabledOracle =
 
 std::thread_local! {
     /// The `ENABLED` oracle in force ([`EnabledScope`]).
-    static ENABLED_IN_FORCE: std::cell::RefCell<Option<EnabledOracle>> =
+    static ENABLED_IN_FORCE: std::cell::RefCell<Option<std::rc::Rc<InForce>>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// An oracle in force, and what it was asked. An oracle may know a term by
+/// its address: what is made for it here is kept while it is in force.
+struct InForce {
+    oracle: EnabledOracle,
+    asked: std::cell::RefCell<HashMap<*const Kera, Asked>>,
+}
+
+/// An action asked for its enabledness ([`Evaluator::under_lets`]).
+struct Asked {
+    /// It, held so that its address is its own.
+    _held: KeraRef,
+    /// The names it mentions, and whether it primes variables of the state
+    /// alone.
+    names: Vec<Name>,
+    plain: bool,
+    /// It under the `LET`s it was asked under, by their definitions.
+    under: Vec<(Vec<KeraRef>, KeraRef)>,
 }
 
 /// The oracle [`Kera::Enabled`] is evaluated by, on this thread, for as long
@@ -190,13 +209,17 @@ std::thread_local! {
 /// is "some successor of `A` exists", which it answers by enumerating
 /// them. Outside any scope the node is an error naming it.
 pub struct EnabledScope {
-    previous: Option<EnabledOracle>,
+    previous: Option<std::rc::Rc<InForce>>,
 }
 
 impl EnabledScope {
     /// Put `oracle` in force until the returned value is dropped.
     #[must_use]
     pub fn enter(oracle: EnabledOracle) -> Self {
+        let oracle = std::rc::Rc::new(InForce {
+            oracle,
+            asked: std::cell::RefCell::default(),
+        });
         let previous = ENABLED_IN_FORCE.with(|t| t.borrow_mut().replace(oracle));
         Self { previous }
     }
@@ -922,6 +945,102 @@ impl Evaluator {
         self.strict_next.as_ref().is_some_and(|v| v.contains(n))
     }
 
+    /// The action of an `ENABLED a`, for one who knows the values of the
+    /// names around it but not what they are: under the `LET`s in scope that
+    /// it mentions, where it may prime one – `p'` is `p`'s definition read in
+    /// the successor, not `p`'s value – or one has no value yet.
+    fn under_lets(&self, a: &KeraRef, env: &Env, to: &InForce) -> Result<KeraRef> {
+        if self.lets.is_empty() {
+            return Ok(std::sync::Arc::clone(a));
+        }
+        let mut asked = to.asked.borrow_mut();
+        let asked = asked
+            .entry(std::sync::Arc::as_ptr(a))
+            .or_insert_with(|| Asked {
+                _held: std::sync::Arc::clone(a),
+                names: names_in(a),
+                plain: self.primes_variables_alone(a),
+                under: Vec::new(),
+            });
+        // No binder over an `ENABLED` has a name by height, which is another
+        // binder's too.
+        let is_let = |n: &&Name| !n.is_by_height() && self.lets.contains_key(*n);
+        let mut lets = asked.names.iter().filter(is_let).peekable();
+        if lets.peek().is_none() {
+            return Ok(std::sync::Arc::clone(a));
+        }
+        let mut todo: Vec<Name> = lets.cloned().collect();
+        if asked.plain && todo.iter().all(|n| env.contains_key(n)) {
+            return Ok(std::sync::Arc::clone(a));
+        }
+        // With the `LET`s their definitions mention.
+        let mut lets: Vec<(Name, KeraRef, Vec<Name>)> = Vec::new();
+        while let Some(n) = todo.pop() {
+            if lets.iter().any(|(m, ..)| *m == n) {
+                continue;
+            }
+            let Some(entry) = self.lets.get(&n) else {
+                continue;
+            };
+            let mut names = names_in(&entry.value);
+            names.retain(|n| is_let(&n));
+            todo.extend(names.iter().cloned());
+            lets.push((n, std::sync::Arc::clone(&entry.value), names));
+        }
+        let same = |of: &[KeraRef]| {
+            of.len() == lets.len()
+                && of
+                    .iter()
+                    .zip(&lets)
+                    .all(|(v, (_, w, _))| std::sync::Arc::ptr_eq(v, w))
+        };
+        if let Some((_, term)) = asked.under.iter().find(|(of, _)| same(of)) {
+            return Ok(std::sync::Arc::clone(term));
+        }
+        let of = lets
+            .iter()
+            .map(|(_, v, _)| std::sync::Arc::clone(v))
+            .collect();
+        // Innermost first: one that no other left mentions.
+        let mut term = std::sync::Arc::clone(a);
+        while !lets.is_empty() {
+            let Some(i) = (0..lets.len())
+                .find(|&i| !lets.iter().any(|(_, _, names)| names.contains(&lets[i].0)))
+            else {
+                return Err(EvalErrorKind::Unsupported(
+                    "`ENABLED` under a `LET` defined by itself".into(),
+                ));
+            };
+            let (var, value, _) = lets.swap_remove(i);
+            term = Kera::Let {
+                var,
+                value,
+                body: term,
+            }
+            .rc();
+        }
+        asked.under.push((of, std::sync::Arc::clone(&term)));
+        Ok(term)
+    }
+
+    /// Whether `t` primes variables of the state alone: a name around it then
+    /// stands for its value wherever it is in it.
+    fn primes_variables_alone(&self, t: &KeraRef) -> bool {
+        let mut seen: Set<*const Kera> = Set::default();
+        let mut stack = vec![t];
+        while let Some(t) = stack.pop() {
+            if !seen.insert(std::sync::Arc::as_ptr(t)) {
+                continue;
+            }
+            match t.as_ref() {
+                Kera::Prime(x) if matches!(x.as_ref(), Kera::Var(n) if self.is_state(n)) => {}
+                Kera::Prime(_) => return false,
+                _ => stack.extend(t.children()),
+            }
+        }
+        true
+    }
+
     /// The state variables `t` names, those of the recursive operators it
     /// calls included, in the order of their names: kept by the term.
     fn state_names(&mut self, t: &KeraRef) -> std::sync::Arc<[Name]> {
@@ -1236,19 +1355,20 @@ impl Evaluator {
                 if self.primed {
                     return Err(EvalErrorKind::Unsupported("`ENABLED` under a `'`".into()));
                 }
-                let Some(oracle) = ENABLED_IN_FORCE.with(|t| t.borrow().clone()) else {
+                let Some(to) = ENABLED_IN_FORCE.with(|t| t.borrow().clone()) else {
                     return Err(EvalErrorKind::Unsupported(
                         "`ENABLED` with no successor enumeration to answer it".into(),
                     ));
                 };
+                let a = self.under_lets(a, env, &to)?;
                 // The oracle evaluates with evaluators of its own: it may
                 // have read any variable the action names.
                 if self.reads.on() {
-                    for n in self.state_names(a).iter() {
+                    for n in self.state_names(&a).iter() {
                         self.reads.whole(n, false, &[]);
                     }
                 }
-                let (enabled, work) = oracle(a, env).map_err(EvalErrorKind::Unsupported)?;
+                let (enabled, work) = (to.oracle)(&a, env).map_err(EvalErrorKind::Unsupported)?;
                 self.work += work;
                 Ok(Value::Bool(enabled))
             }
@@ -2624,6 +2744,25 @@ pub(crate) fn apply_ref<'v>(func: &'v Value, arg: &Value) -> Result<&'v Value> {
             found: other.kind().into(),
         }),
     }
+}
+
+/// The names `term` mentions, its binders' own included.
+fn names_in(term: &KeraRef) -> Vec<Name> {
+    let mut names = Vec::new();
+    let mut seen: Set<*const Kera> = Set::default();
+    let mut stack = vec![term];
+    while let Some(t) = stack.pop() {
+        if !seen.insert(std::sync::Arc::as_ptr(t)) {
+            continue;
+        }
+        if let Kera::Var(n) = t.as_ref() {
+            names.push(n.clone());
+        }
+        stack.extend(t.as_ref().children());
+    }
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Whether a term mentions `'` anywhere: explicit stack, shared nodes once.
