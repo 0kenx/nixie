@@ -341,7 +341,7 @@ pub use els::{ElsStats, EquivalentLiteralSubstitution};
 pub use extended_resolution::{ClauseSubstitution, ExtendedResolution, Extension, ExtensionType};
 pub use gate::{GateDetector, GateStats, GateType};
 pub use hyper_binary::{HbrResult, HyperBinaryResolver, HyperBinaryStats};
-pub use knobs::SatKnobs;
+pub use knobs::{FreshSchedule, SatKnobs};
 pub use literal::{LBool, Lit, Var};
 pub use maxsat::{MaxSatClause, MaxSatConfig, MaxSatResult, MaxSatSolver, MaxSatStats, Weight};
 pub use memory::{ClauseArena, ClauseRef, MemoryStats};

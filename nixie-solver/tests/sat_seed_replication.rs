@@ -44,12 +44,12 @@ fn lia_cell(prelude: &str) -> String {
 /// The script's verdict lines and the embedded core's conflicts and
 /// decisions under one seed of the configuration, in a solver built for it
 /// and no other.
-#[allow(clippy::field_reassign_with_default)] // `SatKnobs` has a field of a type private to its crate, so outside it no literal can be written
 fn solve(script: &str, seed: Option<u64>) -> (Vec<String>, (u64, u64)) {
-    let mut sat_knobs = SatKnobs::default();
-    sat_knobs.rng_seed = seed;
     let mut context = Context::with_config(SolverConfig {
-        sat_knobs,
+        sat_knobs: SatKnobs {
+            rng_seed: seed,
+            ..SatKnobs::default()
+        },
         ..SolverConfig::default()
     });
     let out = context

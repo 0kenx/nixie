@@ -11,7 +11,14 @@
 //!
 //! A row names its rule. The eight truthiness conventions the read sites
 //! grew are the functions of `nixie_base::knobs`; an unset variable leaves
-//! the row's default in every configuration, `no_std` included.
+//! the row's default in every configuration, `no_std` included.  Every
+//! field's type is public, so a configuration in another crate changes one
+//! switch by literal:
+//!
+//! ```
+//! let knobs = nixie_sat::SatKnobs { rng_seed: Some(7), ..nixie_sat::SatKnobs::default() };
+//! assert_eq!(knobs.rng_seed, Some(7));
+//! ```
 
 use nixie_base::knob_table;
 use nixie_base::knobs::{self, F64Knob, Value};
@@ -53,9 +60,13 @@ pub(crate) enum SubsumeSchedule {
 }
 
 /// Where a factoring pass enqueues its fresh hub variable
-/// (`NIXIE_FACTOR_SCHED`).
+/// (`NIXIE_FACTOR_SCHED`).  Public because a field of the public
+/// [`SatKnobs`] holds it: a table with a field of a private type cannot be
+/// built by literal outside its crate, and a configuration changes one
+/// switch exactly so –
+/// `SatKnobs { rng_seed: Some(7), ..SatKnobs::default() }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum FreshSchedule {
+pub enum FreshSchedule {
     /// Bumped to the tail: the next decisions (the measured best arm here).
     #[default]
     Front,
