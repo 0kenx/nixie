@@ -108,6 +108,7 @@ mod reads;
 pub(crate) mod search;
 mod steps;
 pub(crate) mod successors;
+mod values;
 
 use crate::bmc::prove::{Collapsed, Constants, Envs, Facts, Graph, Out, States, Stop};
 use crate::bmc::{InvariantKind, SetupError, SpecRoles};
@@ -126,6 +127,7 @@ use nixie_tla_syntax::ast::{Expr, ExprKind, Junct};
 use nixie_tla_syntax::{FairnessClause, LoadedSpec, Module, TlcConfig, UnitKind};
 use std::cell::RefCell;
 use std::sync::RwLock;
+pub use values::proved_by_values;
 
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
@@ -1249,6 +1251,29 @@ impl<'a> Spec {
     #[must_use]
     pub fn variables(&self) -> &[Name] {
         &self.vars
+    }
+
+    /// The same with these state invariants left out: proved, and nothing to
+    /// check in a state.
+    pub fn without(&mut self, proved: &[String]) {
+        let keep: Vec<bool> = self
+            .invariants
+            .iter()
+            .map(|(n, _)| !proved.contains(n))
+            .collect();
+        let mut kept = keep.iter();
+        self.invariants.retain(|_| kept.next() != Some(&false));
+        let mut kept = keep.iter();
+        self.invariant_reads.retain(|_| kept.next() != Some(&false));
+    }
+
+    /// Whether a state or a step has anything to be checked for, a missing
+    /// successor aside.
+    #[must_use]
+    pub fn checks_nothing(&self) -> bool {
+        self.invariants.is_empty()
+            && self.action_invariants.is_empty()
+            && self.properties.is_empty()
     }
 
     /// The names of the state invariants the search checks.

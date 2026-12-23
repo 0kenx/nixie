@@ -169,6 +169,11 @@ struct Args {
     /// gate pays nothing. Not implied by `--reduce`: after the fast branch
     /// an invariant's evaluations cost less than its proof.
     induct: bool,
+    /// With `--engine=explicit`, unless `--no-values`: before the first
+    /// state, prove the state invariants that hold whatever values the
+    /// variables take together. One proved leaves the search, and a run left
+    /// with nothing to check searches nothing.
+    values: bool,
     /// `--dump=FILE` with `--engine=explicit`: write the state graph to
     /// `FILE` as TLC's `-dump dot,actionlabels` does, every step under the
     /// name of the action that took it.
@@ -303,6 +308,12 @@ OPTIONS:
                         holds of every reachable state and leaves the search, and the
                         reduction may apply to what is left (each query bounded by 4,000
                         conflicts and 5 s; a search that ends before the gate pays nothing)
+    --no-values         with --engine=explicit: check every state invariant on the
+                        states. Otherwise the values each variable can take are
+                        read off `Init` and `Next` before the first state, and an
+                        invariant true of all of them is proved and leaves the
+                        search; with --no-deadlock and nothing else to check, no
+                        state is searched
     --max-states=N      the proof's budget in reachable states   [default: 10000;
                         with --engine=explicit, 50000000]
                         (exceeded = Unknown, never a proof)
@@ -448,6 +459,7 @@ fn parse_args() -> Result<Args, String> {
         explicit: false,
         reduce: Reduce::None,
         induct: false,
+        values: true,
         dump: None,
         max_memory: None,
         disk: None,
@@ -533,6 +545,7 @@ fn parse_args() -> Result<Args, String> {
                 "deadlock" => a.deadlock = true,
                 "paranoid" => a.paranoid = true,
                 "induct" => a.induct = true,
+                "no-values" => a.values = false,
                 "dump" => a.dump = Some(PathBuf::from(need(value)?)),
                 "max-memory" => a.max_memory = Some(parse_size(&need(value)?)?),
                 "disk" => a.disk = Some(PathBuf::from(need(value)?)),
@@ -2272,7 +2285,7 @@ fn run_explicit(
             }
         }
     }
-    let whole = match lower(
+    let mut whole = match lower(
         args.max_memory,
         spec,
         module,
@@ -2287,6 +2300,36 @@ fn run_explicit(
     };
     for n in &whole.notes {
         eprintln!("note: {n}");
+    }
+    // ======== the invariants the variables' values prove ========
+    let mut by_values: Vec<String> = Vec::new();
+    if args.values {
+        by_values = explicit::proved_by_values(&whole);
+        whole.without(&by_values);
+        for name in &by_values {
+            println!(
+                "  the variables' values: `{name}` holds of every reachable state – it leaves \
+                 the search"
+            );
+        }
+        if !by_values.is_empty()
+            && whole.checks_nothing()
+            && !check_deadlocks
+            && args.dump.is_none()
+            && !args.coverage
+        {
+            println!(
+                "The outcome is: NoError (no state searched: nothing is left to check; \
+                 PROVED: {})",
+                by_values
+                    .iter()
+                    .map(|n| format!("`{n}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            println!("EXITCODE: OK");
+            return EXIT_OK;
+        }
     }
     let reduce = args.reduce != Reduce::None;
     if args.coverage && reduce {
@@ -2561,6 +2604,7 @@ fn run_explicit(
         } => {
             let mut proved: Vec<String> = property_proved;
             proved.extend(proved_named.iter().map(|p| p.name.clone()));
+            proved.extend(by_values);
             if proved.is_empty() {
                 if reduce && stats.not_reduced.is_none() {
                     println!(

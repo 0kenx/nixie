@@ -2239,6 +2239,58 @@ fn a_budget_of_the_default_s_number_is_a_budget() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An invariant the variables' values prove leaves the search, and a run
+/// with nothing else to check searches no state. Without `--no-deadlock` the
+/// search goes on for the deadlocks; with `--no-values` the states are what
+/// the invariant is checked on.
+#[test]
+fn an_invariant_of_the_values_needs_no_state() {
+    let dir = scratch("explicit-values");
+    let spec = write_spec(
+        &dir,
+        "Off",
+        "---- MODULE Off ----\nEXTENDS Integers\nVARIABLES x, y\nOn == FALSE\n\
+         Init == x = \"a\" /\\ y = 0\n\
+         Next == \\/ On /\\ x' = \"b\" /\\ y' = y\n        \
+         \\/ x' = x /\\ y' = (y + 1) % 9\n\
+         NoB == x # \"b\"\nSmall == y < 8\n====\n",
+    );
+    let check = |more: &[&str]| {
+        let mut args = vec!["check", "--engine=explicit"];
+        args.extend(more);
+        args.push(spec.to_str().expect("a path"));
+        run(&args)
+    };
+    let r = check(&["--inv=NoB", "--no-deadlock"]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.out
+            .contains("NoError (no state searched: nothing is left to check; PROVED: `NoB`)"),
+        "{}",
+        r.out
+    );
+    let r = check(&["--inv=NoB"]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.out
+            .contains("NoError (all 9 reachable state(s) explored; PROVED: `NoB`)"),
+        "{}",
+        r.out
+    );
+    let r = check(&["--inv=NoB", "--no-deadlock", "--no-values"]);
+    assert_eq!(r.code, 0, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(
+        r.out
+            .contains("NoError (all 9 reachable state(s) explored)"),
+        "{}",
+        r.out
+    );
+    let r = check(&["--inv=NoB,Small", "--no-deadlock"]);
+    assert_eq!(r.code, 12, "stdout: {}\nstderr: {}", r.out, r.err);
+    assert!(r.out.contains("`Small` is violated"), "{}", r.out);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The budget bounds the work and not only the answer: 4,000 states each
 /// with 4,000 successors of its own are a layer of sixteen million, and a
 /// budget of 12,000 is met by the first few of it. The layer was expanded to
@@ -2255,7 +2307,7 @@ fn a_budget_is_met_within_a_layer() {
          Small == x < 20000\n====\n",
     );
     for workers in ["--workers=1", "--workers=4"] {
-        let started = std::time::Instant::now();
+        let started = nixie_time::Instant::now();
         let r = run(&[
             "check",
             "--engine=explicit",
