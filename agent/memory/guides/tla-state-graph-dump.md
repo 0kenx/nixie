@@ -129,3 +129,14 @@ The search is one thread and keeps states as value trees in memory; `--dump`
 is refused with `--reduce` and `--induct` (the graph written is the whole
 one). A `LET` binding kept for an evaluating consumer reads as constant-level
 in the entered rule, which is exact unless its value reads the state.
+
+## The graph without the file
+
+*Written 2026-12-23, against the commit that adds it.*
+
+A program that links `nixie-tla-check` takes the graph as the search finds it:
+`explicit::graph::state_graph(&Model::new("M.tla", "M.cfg"), &mut sink)`, where
+the sink is a `GraphSink` with a method for a state and one for a step. The dot
+file is written by a sink as well (`names::Dot`), so both are told the same
+states and steps, in one order. The environment is not read: `NIXIE_TLA_LIB` is
+`Model::library`. The crate `tla-connect` uses it with its feature `nixie`.

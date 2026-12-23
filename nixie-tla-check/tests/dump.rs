@@ -119,7 +119,12 @@ fn vars(label: &str) -> State {
             None => text.push(c),
         }
     }
-    let mut r = Reader(&text);
+    state_of(&text)
+}
+
+/// Read a state as TLC prints it: `/\\ name = value`, a variable to a line.
+fn state_of(text: &str) -> State {
+    let mut r = Reader(text);
     let mut found = State::new();
     while r.take("/\\") {
         let name = r.name();
@@ -635,4 +640,100 @@ fn dump_is_a_file_under_the_explicit_engine() {
         r.err
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A sink that writes down what it is told, as the reader of a dump reads it.
+#[derive(Default)]
+struct Told {
+    states: Vec<(bool, State)>,
+    steps: Vec<(u32, u32, String)>,
+    /// How many states to take before it fails.
+    fails_after: Option<usize>,
+}
+
+impl explicit::graph::GraphSink for Told {
+    fn state(
+        &mut self,
+        id: u32,
+        parent: Option<u32>,
+        names: &[nixie_tla::Name],
+        values: &nixie_tla_check::trace::State,
+    ) -> Result<(), String> {
+        assert_eq!(
+            id as usize,
+            self.states.len(),
+            "the states are numbered as they come"
+        );
+        assert!(parent.is_none_or(|p| p < id), "a parent is told first");
+        if self.fails_after == Some(self.states.len()) {
+            return Err("the sink is full".into());
+        }
+        let text: String = names
+            .iter()
+            .map(|n| format!("/\\ {n} = {}\n", values[n].as_tlc()))
+            .collect();
+        self.states.push((parent.is_none(), state_of(&text)));
+        Ok(())
+    }
+
+    fn step(&mut self, from: u32, to: u32, action: Option<&nixie_tla::Name>) -> Result<(), String> {
+        assert!(
+            (from.max(to) as usize) < self.states.len(),
+            "both states are told first"
+        );
+        let name = action.map_or(String::new(), ToString::to_string);
+        self.steps.push((from, to, name));
+        Ok(())
+    }
+}
+
+fn name_rules() -> explicit::graph::Model {
+    let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dump");
+    explicit::graph::Model::new(at.join("NameRules.tla"), at.join("NameRules.cfg"))
+}
+
+/// From the two files, with no file between: the graph TLC wrote.
+#[test]
+fn a_sink_is_told_the_graph_tlc_writes() {
+    let mut told = Told::default();
+    let stats = explicit::graph::state_graph(&name_rules(), &mut told).expect("no error");
+    assert_eq!(stats.states, told.states.len());
+    assert_eq!(stats.dumped, None, "nothing is written");
+    let found: BTreeSet<Step> = told
+        .steps
+        .iter()
+        .map(|(a, b, name)| {
+            let state = |at: &u32| told.states[*at as usize].1.clone();
+            (state(a), name.clone(), state(b))
+        })
+        .filter(|(a, _, b)| a != b)
+        .collect();
+    let (states, steps) = graph(TLC_DUMP);
+    assert_eq!(found, steps);
+    let found: BTreeSet<State> = told.states.iter().map(|(_, state)| state.clone()).collect();
+    assert_eq!(found, states);
+    assert!(told.states.iter().any(|(initial, _)| *initial));
+}
+
+/// The error of a sink ends the search, and is its reason.
+#[test]
+fn a_sink_that_fails_ends_the_search() {
+    let mut told = Told {
+        fails_after: Some(1),
+        ..Told::default()
+    };
+    let why = explicit::graph::state_graph(&name_rules(), &mut told).expect_err("it failed");
+    assert!(why.contains("the sink is full"), "{why}");
+    assert_eq!(told.states.len(), 1);
+}
+
+/// What the graph would be a part of is an error: too few states allowed, a file missing.
+#[test]
+fn a_graph_that_is_not_whole_is_an_error() {
+    let mut model = name_rules();
+    model.max_states = 1;
+    let why = explicit::graph::state_graph(&model, &mut Told::default()).expect_err("a budget");
+    assert!(why.contains("budget"), "{why}");
+    model.config = "none.cfg".into();
+    assert!(explicit::graph::state_graph(&model, &mut Told::default()).is_err());
 }
