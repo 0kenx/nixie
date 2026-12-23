@@ -65,6 +65,7 @@ use crate::trace::{State, Trace};
 use nixie_tla::memo::{Ident, SharedMemo};
 use nixie_tla::{Evaluator, KeraRef, Name, Value};
 use std::collections::hash_map::Entry;
+use std::hash::{BuildHasher as _, Hasher as _};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 
@@ -183,18 +184,41 @@ impl Event {
 /// spells other values at the local indices.
 #[derive(Default)]
 struct Offers {
-    by_values: nixie_tla::Map<Arc<[Value]>, (u32, u32)>,
+    by_values: nixie_tla::Map<Offer, (u32, u32)>,
     /// The other way, for a reading of a fairness clause's step on an edge
     /// to one – the row the edge's thread would spell it by is not here –
     /// in the layers that read the facts (`Layer::facts`).
     by_ref: nixie_tla::Map<(u32, u32), Arc<[Value]>>,
 }
 
+/// A state offered: its values, and the hash its row has for every thread of
+/// the layer ([`Row::hash`]). The lock is held while an offer is looked up,
+/// and to hash the values then would read the whole state under it.
+#[derive(Clone)]
+struct Offer {
+    hash: u64,
+    values: Arc<[Value]>,
+}
+
+impl PartialEq for Offer {
+    fn eq(&self, other: &Self) -> bool {
+        self.hash == other.hash && self.values == other.values
+    }
+}
+
+impl Eq for Offer {}
+
+impl std::hash::Hash for Offer {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash);
+    }
+}
+
 impl Offers {
     /// The bytes the offers hold: the two tables, and each offer's key –
     /// the state's values, `width` of them – once.
     fn memory(&self, width: usize) -> usize {
-        let entry = size_of::<(Arc<[Value]>, (u32, u32))>() + 1;
+        let entry = size_of::<(Offer, (u32, u32))>() + 1;
         self.by_values.capacity() * entry
             + self.by_ref.capacity() * (size_of::<((u32, u32), Arc<[Value]>)>() + 1)
             + self.by_ref.len() * (16 + width * size_of::<Value>())
@@ -203,14 +227,19 @@ impl Offers {
 
 /// A complete assignment's values, each variable's in turn: what the
 /// layer's offers are keyed by.
-fn values_key(vars: &[Name], a: &State) -> Result<Arc<[Value]>, String> {
-    vars.iter()
+fn values_key(vars: &[Name], a: &State, hash: u64) -> Result<Offer, String> {
+    let values: Result<_, String> = vars
+        .iter()
         .map(|v| {
             a.get(v)
                 .cloned()
                 .ok_or_else(|| format!("internal: `{v}` missing from a complete assignment"))
         })
-        .collect()
+        .collect();
+    Ok(Offer {
+        hash,
+        values: values?,
+    })
 }
 
 /// What one thread hands back from a layer.
@@ -465,6 +494,8 @@ struct Thread<'s> {
     checks: Arc<Kept>,
     judged: Judged,
     numbers: Numbers,
+    /// The values of the successors before.
+    met: Met,
     /// The calling thread's, where the run says how far it is
     /// ([`Options::progress`]).
     beat: Option<Beat>,
@@ -550,6 +581,7 @@ impl<'s> Thread<'s> {
             checks,
             judged: Judged::new(numbers.len),
             numbers,
+            met: Met::default(),
             beat: None,
         }
     }
@@ -1101,11 +1133,12 @@ impl<'s> Thread<'s> {
             let mut why = None;
             // One more than the edges: the method's doc says why.
             let want = edges.len() + 1;
+            let met = &mut self.met;
             let out = self
                 .succ
                 .enumerate(Mode::Action, &inst.step, &mut under, &mut |a, _| {
-                    match row_of(&spec.vars, &ex.tables, local, a) {
-                        Ok(row) => {
+                    match row_of(&spec.vars, &ex.tables, local, met, a) {
+                        Ok(Row { row, .. }) => {
                             // A successor reached by more branches than one is
                             // one successor.
                             if !rows.contains(&row) {
@@ -1268,7 +1301,7 @@ impl<'s> Thread<'s> {
         read: &Read<'_>,
         hb: &mut Handback,
     ) -> Result<Admission, String> {
-        let row = self.row(read.ex, hb, a)?;
+        let Row { row, hash } = self.row(read.ex, hb, a)?;
         // A row over a thread's own table is new; one over the search's
         // tables is looked up.
         let known = row
@@ -1309,16 +1342,16 @@ impl<'s> Thread<'s> {
                     // here first. With one thread there is no other to have
                     // offered it, and the key is not built.
                     if !read.layer.shared {
-                        return self.fresh(a, f, k, row, None, read, hb);
+                        return self.fresh(a, f, k, Row { row, hash }, None, read, hb);
                     }
-                    let key = values_key(&self.spec.vars, a)?;
+                    let key = values_key(&self.spec.vars, a, hash)?;
                     let offered = read
                         .layer
                         .offers
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .by_values
-                        .get(&key[..])
+                        .get(&key)
                         .copied();
                     match offered {
                         Some((w, c)) => {
@@ -1349,7 +1382,9 @@ impl<'s> Thread<'s> {
                             hb.again.push((f, k, w, c));
                             Target::Pending { w, c }
                         }
-                        None => return self.fresh(a, f, k, row, Some(key), read, hb),
+                        None => {
+                            return self.fresh(a, f, k, Row { row, hash }, Some(key), read, hb);
+                        }
                     }
                 }
             },
@@ -1360,8 +1395,8 @@ impl<'s> Thread<'s> {
     /// The row of a complete assignment: each variable's value by its index
     /// in the search's table or, when the table does not hold it yet, in
     /// the thread's own.
-    fn row(&mut self, ex: &Explored, hb: &mut Handback, a: &State) -> Result<Vec<u32>, String> {
-        row_of(&self.spec.vars, &ex.tables, &mut hb.local, a)
+    fn row(&mut self, ex: &Explored, hb: &mut Handback, a: &State) -> Result<Row, String> {
+        row_of(&self.spec.vars, &ex.tables, &mut hb.local, &mut self.met, a)
     }
 }
 
@@ -1389,6 +1424,80 @@ fn value_of(table: &Table, local: &LocalTable, x: u32) -> Value {
     }
 }
 
+/// The values a thread numbered last, by their addresses: an action's
+/// successors are given from what is kept of it, so the same allocation comes
+/// back for state after state, and need not be read again to be told.
+struct Met(Box<[Option<Seen>]>);
+
+/// How many values a [`Met`] holds.
+const MET: usize = 1 << 10;
+
+struct Seen {
+    /// Held, so that its address stays its own.
+    value: Value,
+    hash: u32,
+    /// The variable it was a value of, and its index in the search's table,
+    /// which stands: a table only grows.
+    of: (usize, Option<u32>),
+}
+
+impl Default for Met {
+    fn default() -> Self {
+        Self((0..MET).map(|_| None).collect())
+    }
+}
+
+impl Met {
+    /// The index of `x`, a value of the variable `v`, in the search's table
+    /// of it, if it is there; and its hash.
+    fn number(&mut self, v: usize, x: &Value, table: &Table) -> (Option<u32>, u32) {
+        let find = |h| table.values.find(x, h);
+        let Some(id @ Ident::At(at)) = Ident::of(x) else {
+            let h = hash_value(x);
+            return (find(h), h);
+        };
+        let slot = (nixie_tla::BuildHasher::default().hash_one(at) >> 32) as usize % MET;
+        let slot = &mut self.0[slot];
+        match slot {
+            Some(seen) if Ident::of(&seen.value) == Some(id) => {
+                if seen.of.0 != v || seen.of.1.is_none() {
+                    seen.of = (v, find(seen.hash));
+                }
+                // `NIXIE_TLA_DEBUG_ROWS=1`: the index is this variable's, and
+                // the value's own.
+                if super::debug_rows()
+                    && (seen.hash != hash_value(x)
+                        || seen.of.1.is_some_and(|i| table.values.get(i) != x))
+                {
+                    eprintln!("NIXIE_TLA_DEBUG_ROWS: a value met before is numbered as another");
+                }
+                (seen.of.1, seen.hash)
+            }
+            _ => {
+                let hash = hash_value(x);
+                let i = find(hash);
+                *slot = Some(Seen {
+                    value: x.clone(),
+                    hash,
+                    of: (v, i),
+                });
+                (i, hash)
+            }
+        }
+    }
+}
+
+/// A state spelled in value indices.
+struct Row {
+    /// Each variable's: of the search's table, or [`LOCAL`] and of the
+    /// thread's own.
+    row: Vec<u32>,
+    /// A hash that every thread of the layer has for the state: of the
+    /// indices of the search's tables, and of a value they do not hold its
+    /// hash.
+    hash: u64,
+}
+
 /// The row of a complete assignment: each variable's value by its index in
 /// the search's tables or, when they do not hold it yet, in the thread's
 /// own.
@@ -1396,10 +1505,12 @@ fn row_of(
     vars: &[Name],
     tables: &[Table],
     local: &mut [LocalTable],
+    met: &mut Met,
     a: &State,
-) -> Result<Vec<u32>, String> {
+) -> Result<Row, String> {
     let mut row = Vec::with_capacity(vars.len());
-    for (v, (table, local)) in vars.iter().zip(tables.iter().zip(local)) {
+    let mut whole = nixie_tla::BuildHasher::default().build_hasher();
+    for (at, (v, (table, local))) in vars.iter().zip(tables.iter().zip(local)).enumerate() {
         let Some(x) = a.get(v) else {
             return Err(format!(
                 "internal: `{v}` missing from a complete assignment"
@@ -1408,12 +1519,16 @@ fn row_of(
         // Found by identity first: a successor's unchanged variable is
         // the very value the table holds.
         let id = if let Some(i) = table.by_ident(Ident::of(x).as_ref(), x) {
+            whole.write_u64(u64::from(i));
             i
         } else {
             // Hashed once, for both tables, and for the search's again when
             // the merge hands it the value.
-            let h = hash_value(x);
-            if let Some(i) = table.values.find(x, h) {
+            let (known, h) = met.number(at, x, table);
+            // The search's tables stand still for the layer, so what is a
+            // number to one thread is one to all.
+            whole.write_u64(known.map_or(u64::from(LOCAL) << 1 | u64::from(h), u64::from));
+            if let Some(i) = known {
                 i
             } else if let Some(i) = local.find(x, h) {
                 LOCAL | i
@@ -1428,7 +1543,10 @@ fn row_of(
         };
         row.push(id);
     }
-    Ok(row)
+    Ok(Row {
+        row,
+        hash: whole.finish(),
+    })
 }
 
 impl<'s> Thread<'s> {
@@ -1438,8 +1556,8 @@ impl<'s> Thread<'s> {
         a: &State,
         f: u32,
         k: u32,
-        row: Vec<u32>,
-        key: Option<Arc<[Value]>>,
+        Row { row, hash }: Row,
+        key: Option<Offer>,
         read: &Read<'_>,
         hb: &mut Handback,
     ) -> Result<Admission, String> {
@@ -1462,7 +1580,7 @@ impl<'s> Thread<'s> {
         // A deferred state's values are kept for the merge to check it by.
         let key = match key {
             Some(key) => Some(key),
-            None if deferred => Some(values_key(vars, a)?),
+            None if deferred => Some(values_key(vars, a, hash)?),
             None => None,
         };
         if !deferred {
@@ -1505,7 +1623,7 @@ impl<'s> Thread<'s> {
             // read on an edge to the state, and where the merge may have to
             // check the state itself.
             if read.layer.facts || deferred {
-                offers.by_ref.insert((self.w, c), key);
+                offers.by_ref.insert((self.w, c), key.values);
             }
         }
         if deferred {
@@ -2704,6 +2822,76 @@ mod tests {
     use crate::fairness::Kind;
     use nixie_tla::kera::Kera;
 
+    /// A value of its own allocation.
+    fn pair(a: i128, b: i128) -> Value {
+        Value::tuple(vec![Value::Int(a), Value::Int(b)])
+    }
+
+    /// A value met before is numbered by the table asked, not by the one it
+    /// was met in, and found once a table has come to hold it.
+    #[test]
+    fn a_value_met_before_is_numbered_as_the_table_has_it() {
+        let mut tables = [Table::default(), Table::default()];
+        let (x, y) = (pair(1, 2), pair(3, 4));
+        tables[0].intern(&y).expect("room");
+        assert_eq!(tables[0].intern(&x), Ok(1));
+        assert_eq!(tables[1].intern(&x), Ok(0));
+        let mut met = Met::default();
+        // Another allocation, which no table knows by its address.
+        let z = pair(1, 2);
+        for _ in 0..2 {
+            for (v, i) in [(0, 1), (1, 0), (1, 0), (0, 1)] {
+                assert_eq!(met.number(v, &z, &tables[v]), (Some(i), hash_value(&z)));
+            }
+        }
+        let new = pair(5, 6);
+        for _ in 0..2 {
+            assert_eq!(met.number(1, &new, &tables[1]), (None, hash_value(&new)));
+        }
+        tables[1].intern(&pair(5, 6)).expect("room");
+        assert_eq!(met.number(1, &new, &tables[1]).0, Some(1));
+        // More values than there are places for: each is still its own.
+        let many: Vec<Value> = (0..3 * MET as i128).map(|i| pair(i, 7)).collect();
+        for x in &many {
+            tables[0].intern(x).expect("room");
+        }
+        let copies: Vec<Value> = (0..3 * MET as i128).map(|i| pair(i, 7)).collect();
+        for x in copies.iter().chain(&copies) {
+            let i = met.number(0, x, &tables[0]).0.expect("held");
+            assert_eq!(tables[0].values.get(i), x);
+        }
+    }
+
+    /// Two threads spell one state by numbers of their own, and find each
+    /// other's offer of it; and a state that differs in one value is another.
+    #[test]
+    fn a_row_has_one_hash_on_every_thread() {
+        let vars = [Name::from("a"), Name::from("b")];
+        let state = |a: &Value, b: &Value| -> State {
+            vars.iter().cloned().zip([a.clone(), b.clone()]).collect()
+        };
+        let mut tables = [Table::default(), Table::default()];
+        tables[0].intern(&pair(0, 0)).expect("room");
+        let row = |local: &mut [LocalTable], a: &State| {
+            row_of(&vars, &tables, local, &mut Met::default(), a).expect("a row")
+        };
+        let new = || [LocalTable::default(), LocalTable::default()];
+        let (mut one, mut two) = (new(), new());
+        // The second thread has numbered another value first.
+        row(&mut two, &state(&pair(0, 0), &pair(8, 8)));
+        let a = row(&mut one, &state(&pair(0, 0), &pair(1, 1)));
+        let b = row(&mut two, &state(&pair(0, 0), &pair(1, 1)));
+        assert_ne!(a.row, b.row);
+        assert_eq!(a.hash, b.hash);
+        for other in [
+            state(&pair(0, 0), &pair(1, 2)),
+            state(&pair(1, 1), &pair(0, 0)),
+            state(&pair(1, 1), &pair(1, 1)),
+        ] {
+            assert_ne!(row(&mut one, &other).hash, a.hash);
+        }
+    }
+
     /// A successor a state's record names twice – two threads offered one
     /// state, and the merge mapped both offers to one id – is one edge of the
     /// graph, and the facts of the edges after it stay where they belong.
@@ -2865,7 +3053,7 @@ Live == <>(x = 2)
                 let offer = |t: &mut Thread<'_>, hb: &mut Handback| {
                     let a = at(1);
                     let row = t.row(&ex, hb, &a).expect("a row");
-                    let key = values_key(&spec.vars, &a).expect("a key");
+                    let key = values_key(&spec.vars, &a, row.hash).expect("a key");
                     edge(t.fresh(&a, 0, 0, row, Some(key), &read, hb));
                 };
                 let (third, others) = threads.split_last_mut().expect("three");
