@@ -723,7 +723,9 @@ impl<'s> Thread<'s> {
         let mut generated = 0u32;
         let mut stopped = false;
         self.ev_step.forget_calls();
+        self.judged.steps.new_state();
         for (k, a) in succs.iter_mut().enumerate() {
+            self.judged.steps.new_step();
             let k = u32::try_from(k).unwrap_or(u32::MAX);
             generated += 1;
             let action = by.get(k as usize).copied().flatten();
@@ -1448,6 +1450,7 @@ impl<'s> Thread<'s> {
             .filter_map(|v| a.get(v).map(|x| (v.clone(), x.clone())))
             .collect();
         self.ev.forget_calls();
+        self.judged.state.new_state();
         // The disk may hold the state (`--disk`): its filter says so for
         // most states that moved and for a few that did not. Unchecked it
         // is offered, and the merge asks the disk: a state the disk holds

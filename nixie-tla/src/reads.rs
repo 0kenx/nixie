@@ -37,7 +37,7 @@ use crate::eval::{BuildHasher, Env, Map};
 use crate::kera::Name;
 use crate::value::Value;
 use std::hash::{BuildHasher as _, Hash, Hasher};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// The most reads a kept check has: one that read more is evaluated again.
@@ -73,6 +73,8 @@ enum Part {
 #[derive(Debug)]
 pub struct Read {
     hash: u64,
+    /// No other read's, for a thread to find its answer by ([`Hashes`]).
+    id: u64,
     var: Name,
     /// Whether it is of the step's second state.
     primed: bool,
@@ -86,6 +88,12 @@ impl PartialEq for Read {
     }
 }
 
+/// The next read's number, from 1.
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// What a state answers a read with.
 enum Answer<'a> {
     Value(&'a Value),
@@ -94,14 +102,41 @@ enum Answer<'a> {
     Bool(bool),
 }
 
-/// What is known of the values a thread asks about: the hash of each, and its
-/// number among the [`Distinct`]. A state is asked the same reads for many
-/// terms, and a value may be a table of hundreds: it is read once.
+/// What a thread knows of the state it asks: the answer to each read, taken
+/// once, as a satisfiability solver tests a literal by its assignment and not
+/// by what was assigned. A state is asked the same reads for many terms, and
+/// a read may go through several records and functions.
 ///
-/// A value is known by its address, which is no other's while it is held.
+/// The reads of a step's second state are the step's, the others the
+/// state's: whoever goes on to another says so ([`Self::new_state`],
+/// [`Self::new_step`]).
+///
+/// An answer is known by the hash of its value and its number among the
+/// [`Distinct`]. Those are kept by the value's address too, which is no
+/// other's while the value is held: a value may be a table of hundreds, and
+/// most of a state's are those of the state before.
 pub struct Hashes {
     slots: Box<[Slot]>,
+    answers: Box<[Answered]>,
+    /// The state and the step asked, counted together.
+    state: u32,
+    step: u32,
 }
+
+/// A read's answer.
+#[derive(Default, Clone, Copy)]
+struct Answered {
+    read: u64,
+    /// The state or the step whose it is; 0 for none.
+    of: u32,
+    hash: u32,
+    /// 0 where it is not known.
+    number: u32,
+}
+
+/// The answers of [`Hashes`], each at its read's number: two reads that share
+/// a place are answered by turns.
+const ANSWERS: usize = 1 << 13;
 
 #[derive(Default, Clone)]
 struct Slot {
@@ -120,6 +155,9 @@ impl Default for Hashes {
     fn default() -> Self {
         Self {
             slots: vec![Slot::default(); SLOTS].into(),
+            answers: vec![Answered::default(); ANSWERS].into(),
+            state: 1,
+            step: 1,
         }
     }
 }
@@ -130,22 +168,85 @@ impl std::fmt::Debug for Hashes {
     }
 }
 
-/// An answer being looked for: its hash, its number if that is known, and
-/// where to write the number down.
+/// A read whose answer is being looked for: the answer's hash, its number if
+/// that is known, and where to write the number down.
 struct Asked<'a> {
-    answer: Answer<'a>,
+    read: &'a Read,
+    env: &'a Env,
+    next: Option<&'a Env>,
     hash: u32,
     number: u32,
     slot: Option<usize>,
 }
 
+impl<'a> Asked<'a> {
+    fn answer(&self) -> Option<Answer<'a>> {
+        self.read.answer(self.env, self.next)
+    }
+}
+
 impl Hashes {
-    /// What is known of `answer`; from now on too, if the state holds it.
+    /// Another state is asked from here on, and with it another step.
+    pub fn new_state(&mut self) {
+        self.new_step();
+        self.state = self.step;
+    }
+
+    /// Another step of the state is asked from here on.
+    pub fn new_step(&mut self) {
+        self.step = self.step.wrapping_add(1);
+        if self.step == 0 {
+            // Come round: nothing is known of any.
+            self.answers.fill(Answered::default());
+            (self.state, self.step) = (1, 1);
+        }
+    }
+
+    /// `read`, asked of the state or of the step; `None` where there is
+    /// nothing at its path.
     #[allow(clippy::cast_possible_truncation)]
-    fn ask<'a>(&mut self, answer: Answer<'a>, held: bool) -> Asked<'a> {
+    fn ask<'a>(
+        &mut self,
+        read: &'a Read,
+        env: &'a Env,
+        next: Option<&'a Env>,
+    ) -> Option<Asked<'a>> {
+        let of = if read.primed || read.part == Part::Same {
+            self.step
+        } else {
+            self.state
+        };
+        let at = read.id as usize % ANSWERS;
+        let known = self.answers[at];
+        let (hash, number, slot) = if (known.read, known.of) == (read.id, of) {
+            (known.hash, known.number, None)
+        } else {
+            let (hash, number, slot) = self.value(&read.answer(env, next)?);
+            self.answers[at] = Answered {
+                read: read.id,
+                of,
+                hash,
+                number,
+            };
+            (hash, number, slot)
+        };
+        Some(Asked {
+            read,
+            env,
+            next,
+            hash,
+            number,
+            slot,
+        })
+    }
+
+    /// The hash of `answer`, its number if that is known, and the slot of its
+    /// value, held from now on.
+    #[allow(clippy::cast_possible_truncation)]
+    fn value(&mut self, answer: &Answer<'_>) -> (u32, u32, Option<usize>) {
         // The domain of a function is told from the function by a bit that
         // an address leaves free.
-        let of = match &answer {
+        let of = match answer {
             Answer::Value(v) => Some((*v, 0)),
             Answer::Domain(v) => Some((*v, 1)),
             Answer::Bool(_) => None,
@@ -155,46 +256,29 @@ impl Hashes {
             _ => None,
         });
         let Some((v, at)) = at else {
-            let hash = answer.hash();
-            return Asked {
-                answer,
-                hash,
-                number: 0,
-                slot: None,
-            };
+            return (answer.hash(), 0, None);
         };
         let i = (BuildHasher::default().hash_one(at) >> 32) as usize % SLOTS;
         if self.slots[i].at != at {
-            let hash = answer.hash();
-            if !held {
-                return Asked {
-                    answer,
-                    hash,
-                    number: 0,
-                    slot: None,
-                };
-            }
             self.slots[i] = Slot {
                 at,
                 _held: Some(v.clone()),
-                hash,
+                hash: answer.hash(),
                 number: 0,
             };
         }
-        Asked {
-            answer,
-            hash: self.slots[i].hash,
-            number: self.slots[i].number,
-            slot: Some(i),
-        }
+        (self.slots[i].hash, self.slots[i].number, Some(i))
     }
 
     /// The answer asked is the value of this number.
+    #[allow(clippy::cast_possible_truncation)]
     fn learn(&mut self, asked: &mut Asked<'_>, number: u32) {
         asked.number = number;
         if let Some(i) = asked.slot {
             self.slots[i].number = number;
         }
+        // Asked just now, so the place is its own.
+        self.answers[asked.read.id as usize % ANSWERS].number = number;
     }
 }
 
@@ -340,7 +424,7 @@ impl Distinct {
     /// The number `asked` is kept by, from now on if it was not.
     fn kept(&self, asked: &mut Asked<'_>, hashes: &mut Hashes) -> Option<u32> {
         if asked.number == 0 {
-            let answer = &asked.answer;
+            let answer = asked.answer()?;
             let i = self.one(asked.hash, |w| answer.is(w), || answer.kept())?;
             hashes.learn(asked, i);
         }
@@ -576,6 +660,7 @@ impl Recorder {
             || {
                 Arc::new(Read {
                     hash,
+                    id: next_id(),
                     var: var.clone(),
                     primed,
                     path: path.into(),
@@ -726,7 +811,8 @@ impl<T> Trees<T> {
         let is = self
             .values
             .value(number)
-            .is_some_and(|v| asked.answer.is(v));
+            .zip(asked.answer())
+            .is_some_and(|(v, answer)| answer.is(v));
         if is {
             hashes.learn(asked, number);
         }
@@ -764,7 +850,7 @@ impl<T> Trees<T> {
     ) -> Option<Path<T>> {
         let tests = reads
             .map(|r| {
-                let mut asked = hashes.ask(r.answer(env, next)?, !r.primed);
+                let mut asked = hashes.ask(r, env, next)?;
                 Some(Test {
                     read: Arc::clone(r),
                     hash: asked.hash,
@@ -795,10 +881,9 @@ impl<T> Trees<T> {
         let mut tests = 0;
         while let Some(t) = rest.next() {
             tests += 1;
-            let Some(answer) = t.read.answer(env, next) else {
+            let Some(mut asked) = hashes.ask(&t.read, env, next) else {
                 return (None, tests);
             };
-            let mut asked = hashes.ask(answer, !t.read.primed);
             match self.at(t, &mut asked, hashes) {
                 Found::Along => {}
                 Found::Aside(path) => (rest, end) = (path.tests.iter(), &path.end),
@@ -835,10 +920,9 @@ impl<T> Trees<T> {
             } else {
                 apart.push(&t.read);
             }
-            let Some(answer) = t.read.answer(env, next) else {
+            let Some(mut asked) = hashes.ask(&t.read, env, next) else {
                 return false;
             };
-            let mut asked = hashes.ask(answer, !t.read.primed);
             match self.at(t, &mut asked, hashes) {
                 Found::Along => {}
                 Found::Aside(path) => rest = path.tests.iter(),
@@ -1053,14 +1137,15 @@ mod tests {
             vec![None]
         };
         let mut hits = 0;
+        // One for them all, as a thread of the search has.
+        let mut hashes = Hashes::default();
         for env in &states {
+            hashes.new_state();
             for next in &nexts {
+                hashes.new_step();
                 let (mut env, mut next) = (env.clone(), next.clone());
                 let truth = Evaluator::new().eval_in(term, &mut env, next.as_mut(), &vars);
-                if checks
-                    .holds(0, &env, next.as_ref(), &mut Hashes::default())
-                    .0
-                {
+                if checks.holds(0, &env, next.as_ref(), &mut hashes).0 {
                     assert_eq!(
                         truth,
                         Ok(Value::Bool(true)),
@@ -1080,12 +1165,10 @@ mod tests {
                         &reads.expect("few reads"),
                         &env,
                         next.as_ref(),
-                        &mut Hashes::default(),
+                        &mut hashes,
                     );
                     assert!(
-                        checks
-                            .holds(0, &env, next.as_ref(), &mut Hashes::default())
-                            .0,
+                        checks.holds(0, &env, next.as_ref(), &mut hashes).0,
                         "kept is found"
                     );
                 }
@@ -1187,12 +1270,14 @@ mod tests {
                     let mut ev = Evaluator::new();
                     let mut states = states();
                     states.rotate_left(w * 7);
+                    let mut hashes = Hashes::default();
                     for env in &mut states {
-                        if !checks.holds(0, env, None, &mut Hashes::default()).0 {
+                        hashes.new_state();
+                        if !checks.holds(0, env, None, &mut hashes).0 {
                             ev.record();
                             assert_eq!(ev.eval_in(&term, env, None, vars), Ok(Value::Bool(true)));
                             let reads = ev.recorded().expect("one read");
-                            checks.keep(0, &reads, env, None, &mut Hashes::default());
+                            checks.keep(0, &reads, env, None, &mut hashes);
                         }
                     }
                 });

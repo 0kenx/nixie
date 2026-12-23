@@ -682,7 +682,10 @@ rather than slipping through a catch-all.
     recursive call's kept value carry the reads of the evaluation that made
     them, `ENABLED A` reads every variable `A` names, and an index that is not there is
     a read of the variable. A path is sound whatever the order of its
-    reads. The trees hold each distinct answer once; with those of (23) they
+    reads. A thread SHALL take a state's answer to a read once, and a step's
+    where the read is of its second state or of whether it leaves a variable
+    as it was, whatever number of trees ask it; an answer SHALL NOT outlive
+    the state or the step it is of. The trees hold each distinct answer once; with those of (23) they
     are bounded (an eighth of `--max-memory`, 1 GB without one; 256 reads a
     check) and counted in the search's share of the memory (20), and what
     they do not hold is evaluated. Whether a check is looked up at all is judged on

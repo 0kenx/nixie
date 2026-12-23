@@ -260,6 +260,9 @@ impl Gen {
         self.under.clear();
         if self.above_leaf {
             self.from.clone_from(env);
+            if let Some(s) = &mut self.steps {
+                s.new_state();
+            }
         }
         let out = self.enumerate(Mode::Action, next, env, emit);
         self.above_leaf = false;
