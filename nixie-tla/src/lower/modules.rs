@@ -12,6 +12,33 @@ type Substitutions<'a> = (
     Vec<SubstSource<'a>>,
 );
 
+/// Function definitions by their names: the bounds and the body.
+type Functions<'a> = HashMap<&'a str, (&'a [Bound], &'a Expr)>;
+
+/// What a module extends, transitively.
+pub(crate) struct Reach<'a> {
+    /// The module and those it extends, nearest first, but for the built-in
+    /// ones.
+    modules: Vec<&'a Module>,
+    /// The constants and variables of `modules`, each once, in their order.
+    own: Vec<&'a str>,
+    /// The arity each constant of `modules` is declared with, the nearest's.
+    arities: HashMap<&'a str, usize>,
+    /// Per module of `modules`: the functions it defines, `f[x \in S] == e`.
+    funs: Vec<Functions<'a>>,
+    /// The constants and variables any of them declares, the built-in ones'
+    /// included.
+    declares: crate::eval::Set<&'a str>,
+}
+
+impl Reach<'_> {
+    /// How many arguments the declared constant `name` takes: none for a
+    /// value, and for what is no constant.
+    fn arity(&self, name: &str) -> usize {
+        self.arities.get(name).copied().unwrap_or(0)
+    }
+}
+
 impl<'a> Lowerer<'a> {
     /// Register every operator definition in `module` for inlining.
     ///
@@ -34,6 +61,7 @@ impl<'a> Lowerer<'a> {
     pub fn index_module(&mut self, module: &'a Module) {
         nixie_base::stack_guard!();
         self.modules.insert(module.name.name.clone(), module);
+        self.reaches.get_mut().clear();
         // Nested modules are registered in their own right, and FIRST:
         // `I == INSTANCE inner` names one, and an `INSTANCE` unit in this
         // module resolves its target while `add_instance_unit` walks the
@@ -258,6 +286,7 @@ impl<'a> Lowerer<'a> {
         for (name, module) in &spec.modules {
             self.modules.insert(name.clone(), module);
         }
+        self.reaches.get_mut().clear();
         for (_, module) in &spec.modules {
             self.index_module(module);
             self.collect_recursive(module);
@@ -616,7 +645,7 @@ impl<'a> Lowerer<'a> {
     ) -> Option<&Instantiation<'a>> {
         // An unnamed one, as a path of instances has it.
         if let Some(of) = nixie_tla_syntax::unnamed_instance_module(name) {
-            return self.extends_closure(module?).into_iter().find_map(|m| {
+            return self.reach(module?).modules.iter().find_map(|&m| {
                 self.open_instances.iter().find(|i| {
                     !i.builtin
                         && i.module.name.name == of
@@ -636,7 +665,7 @@ impl<'a> Lowerer<'a> {
             return Some(inst);
         }
         if let Some(m) = module
-            && let Some(inst) = self.extends_closure(m).into_iter().find_map(declared)
+            && let Some(inst) = self.reach(m).modules.iter().copied().find_map(declared)
         {
             return Some(inst);
         }
@@ -716,36 +745,13 @@ impl<'a> Lowerer<'a> {
     ) -> Result<Substitutions<'a>> {
         let target = inst.module;
         // What it extends declares counts as its own.
-        let visible = self.extends_closure(target);
-        let mut declared: Vec<String> = Vec::new();
-        for m in &visible {
-            for n in m
-                .constants()
-                .iter()
-                .map(|d| &d.name.name)
-                .chain(m.variables().iter().map(|v| &v.name))
-            {
-                if !declared.contains(n) {
-                    declared.push(n.clone());
-                }
-            }
-        }
+        let visible = self.reach(target);
         // A declared **operator** constant (`CONSTANT P(_, _)`) is replaced
         // by an operator, not a value: `INSTANCE ConstantOperator WITH
         // AreGood <- Equal` makes every `AreGood(a, b)` inside the module
         // `Equal(a, b)`. Lowered as a value, the replacement was an opaque
         // `AreGood` the encoder had no rule for (`ConstantOperatorImpl.tla`).
-        let arity_of = |n: &str| -> usize {
-            visible
-                .iter()
-                .find_map(|m| {
-                    m.constants()
-                        .iter()
-                        .find(|d| d.name.name == n)
-                        .map(|d| d.arity)
-                })
-                .unwrap_or(0)
-        };
+        let arity_of = |n: &str| -> usize { visible.arity(n) };
         let mut subst_names: Vec<String> = Vec::new();
         let mut subst_sources: Vec<SubstSource<'a>> = Vec::new();
         let mut subst_ops: Vec<(String, OpSubst<'a>)> = Vec::new();
@@ -758,7 +764,7 @@ impl<'a> Lowerer<'a> {
             subst_names.push(n.clone());
             subst_sources.push(SubstSource::Expr(e));
         }
-        for d in declared {
+        for d in visible.own.iter().map(|d| (*d).to_string()) {
             if subst_names.contains(&d) || subst_ops.iter().any(|(n, _)| n == &d) {
                 continue;
             }
@@ -984,16 +990,7 @@ impl<'a> Lowerer<'a> {
             }
             // A same-named operator for a declared operator constant – the
             // implicit form of `WITH P <- Q`.
-            let arity = self
-                .extends_closure(inst.module)
-                .iter()
-                .find_map(|m| {
-                    m.constants()
-                        .iter()
-                        .find(|d| d.name.name == *name)
-                        .map(|d| d.arity)
-                })
-                .unwrap_or(0);
+            let arity = self.reach(inst.module).arity(name);
             if arity > 0 {
                 return self
                     .check_replacement_arity(def, name, arity, span)
@@ -1035,7 +1032,8 @@ impl<'a> Lowerer<'a> {
     /// extends, or in one of theirs' unnamed instances. A module the lowering
     /// has built in is not one to look in: its names are read as such.
     pub(crate) fn definition_in(&self, m: &'a Module, name: &str) -> Option<Defined<'a>> {
-        for cur in self.extends_closure(m) {
+        let reach = self.reach(m);
+        for (cur, funs) in reach.modules.iter().copied().zip(&reach.funs) {
             if let Some(def) = self
                 .module_defs
                 .get(&cur.name.name)
@@ -1043,17 +1041,8 @@ impl<'a> Lowerer<'a> {
             {
                 return Some(Defined::Op(def.clone()));
             }
-            let fun = cur.units.iter().find_map(|u| match &u.kind {
-                UnitKind::FnDef {
-                    name: n,
-                    bounds,
-                    body,
-                    ..
-                } if n.name == name => Some(Defined::Fun(bounds.as_slice(), body)),
-                _ => None,
-            });
-            if fun.is_some() {
-                return fun;
+            if let Some(&(bounds, body)) = funs.get(name) {
+                return Some(Defined::Fun(bounds, body));
             }
             if let Some(inst) = self.open_in(cur, name) {
                 return Some(Defined::Open(inst.clone()));
@@ -1077,10 +1066,57 @@ impl<'a> Lowerer<'a> {
     /// The unnamed instance that makes `name` visible in `m`: one `m`
     /// writes, or a module it extends, nearest first.
     pub(crate) fn open_visible(&self, m: &'a Module, name: &str) -> Option<Instantiation<'a>> {
-        self.extends_closure(m)
-            .into_iter()
-            .find_map(|cur| self.open_in(cur, name))
+        self.reach(m)
+            .modules
+            .iter()
+            .find_map(|&cur| self.open_in(cur, name))
             .cloned()
+    }
+
+    /// What is visible in `m` through what it extends: read once off the
+    /// modules' units, and asked at every name lowered.
+    fn reach(&self, m: &'a Module) -> Arc<Reach<'a>> {
+        let at = std::ptr::from_ref(m);
+        if let Some(known) = self.reaches.borrow().get(&at) {
+            return Arc::clone(known);
+        }
+        let modules = self.extends_closure(m);
+        let mut own: Vec<&'a str> = Vec::new();
+        let mut arities: HashMap<&'a str, usize> = HashMap::default();
+        let mut funs = Vec::with_capacity(modules.len());
+        for cur in &modules {
+            let mut named: crate::eval::Set<&str> = own.iter().copied().collect();
+            for d in cur.constants() {
+                arities.entry(&d.name.name).or_insert(d.arity);
+                if named.insert(&d.name.name) {
+                    own.push(&d.name.name);
+                }
+            }
+            for v in cur.variables() {
+                if named.insert(&v.name) {
+                    own.push(&v.name);
+                }
+            }
+            let mut of: Functions<'a> = HashMap::default();
+            for u in &cur.units {
+                if let UnitKind::FnDef {
+                    name, bounds, body, ..
+                } = &u.kind
+                {
+                    of.entry(&name.name).or_insert((bounds.as_slice(), body));
+                }
+            }
+            funs.push(of);
+        }
+        let reach = Arc::new(Reach {
+            modules,
+            own,
+            arities,
+            funs,
+            declares: self.declared_in_closure(m),
+        });
+        self.reaches.borrow_mut().insert(at, Arc::clone(&reach));
+        reach
     }
 
     /// `m` and every module it extends, nearest first, but for the built-in
@@ -1106,24 +1142,27 @@ impl<'a> Lowerer<'a> {
     /// `m` transitively extends? `EXTENDS` re-exports declarations, so a
     /// declaration reached through it is as good as `m`'s own.
     pub(crate) fn declares_in_closure(&self, m: &'a Module, name: &str) -> bool {
+        self.reach(m).declares.contains(name)
+    }
+
+    /// The constants and variables [`Self::declares_in_closure`] knows.
+    fn declared_in_closure(&self, m: &'a Module) -> crate::eval::Set<&'a str> {
+        let mut out: crate::eval::Set<&'a str> = crate::eval::Set::default();
         let mut work: Vec<&'a Module> = vec![m];
         let mut seen: crate::eval::Set<&str> = crate::eval::Set::default();
         while let Some(cur) = work.pop() {
             if !seen.insert(cur.name.name.as_str()) {
                 continue;
             }
-            let declared = cur.constants().iter().any(|d| d.name.name == name)
-                || cur.variables().iter().any(|v| v.name == name);
-            if declared {
-                return true;
-            }
+            out.extend(cur.constants().iter().map(|d| d.name.name.as_str()));
+            out.extend(cur.variables().iter().map(|v| v.name.as_str()));
             for e in cur.extends() {
                 if let Some(em) = self.modules.get(&e.name) {
                     work.push(em);
                 }
             }
         }
-        false
+        out
     }
 
     /// The operator a `WITH` replacement names, for a declared operator

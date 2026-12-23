@@ -1945,6 +1945,31 @@ fn initial_states(spec: &Spec, succ: &mut Gen) -> Result<Vec<Assignment>, String
     Ok(inits)
 }
 
+/// Whether `part`, a conjunct of a property, is a state predicate that holds
+/// of every initial state: as a temporal formula it says that of the first
+/// state of a behaviour, and no more. `false` for any other formula, for a
+/// predicate that fails of one, and for one that cannot be evaluated: those
+/// are the graph search's, which reports what it finds.
+fn holds_at_start(spec: &Spec, part: &Temporal, inits: &[Assignment]) -> bool {
+    let Temporal::Node(p) = part else {
+        return false;
+    };
+    if crate::bmc::mentions_prime(p) {
+        return false;
+    }
+    let mut ev = Evaluator::new().with_max_depth(100_000);
+    inits.iter().all(|a| {
+        holds(
+            &mut ev,
+            p,
+            &mut a.clone(),
+            None,
+            &spec.var_set,
+            "a start predicate",
+        ) == Ok(true)
+    })
+}
+
 /// Evaluate under a run's scopes: the recursive definitions, the ground
 /// values, and `ENABLED` answered by the enumeration.
 fn scoped<T>(spec: &Spec, f: impl FnOnce() -> T) -> T {
@@ -2125,7 +2150,17 @@ fn search_inner(
     // against a violation at depth 4). One that never fails is proved
     // outright: every step of every behaviour is an edge of the graph or a
     // stutter.
-    let want_graph = spec.split.iter().any(|sp| sp.rest.is_some());
+    //
+    // What a property says of the start alone, the `Init` of a refinement's
+    // `Init /\ [][Next]_v`, is read of the initial states, and where it holds
+    // of each nothing of it is left to the graph.
+    let inits = initial_states(spec, &mut succ)?;
+    let want_graph = spec
+        .split
+        .iter()
+        .filter_map(|sp| sp.rest.as_ref())
+        .flat_map(conjuncts)
+        .any(|part| !holds_at_start(spec, part, &inits));
     // The disk (`--disk`) is for the search that finds the states whole:
     // the reduction replays it from the first state, the dump writes every
     // state of the one thread's walk, and a property decided on the graph
@@ -2324,7 +2359,6 @@ fn search_inner(
     };
 
     // ======== the initial states ========
-    let inits = initial_states(spec, &mut succ)?;
     stats.initial = inits.len();
 
     // ======== the search ========
@@ -2344,7 +2378,9 @@ fn search_inner(
             search::End::Verdict(v) => return Ok(v),
         };
         times.lap("the explicit search");
-        return graph_phase(spec, &mut succ, ex, want_graph, &mut times, facts, memory);
+        return graph_phase(
+            spec, &mut succ, ex, &inits, want_graph, &mut times, facts, memory,
+        );
     }
     let mut times = crate::bmc::Times::start();
     // ======== the reduced search, replayed until the cycle condition holds ========
@@ -2658,7 +2694,9 @@ fn search_inner(
         ));
     }
     times.lap("the explicit search");
-    graph_phase(spec, &mut succ, ex, want_graph, &mut times, None, memory)
+    graph_phase(
+        spec, &mut succ, ex, &inits, want_graph, &mut times, None, memory,
+    )
 }
 
 /// ======== the temporal properties, on the full graph ========
@@ -2671,6 +2709,7 @@ fn graph_phase(
     spec: &Spec,
     succ: &mut Gen,
     ex: Explored,
+    inits: &[Assignment],
     want_graph: bool,
     times: &mut crate::bmc::Times,
     facts: Option<Vec<Facts>>,
@@ -2741,6 +2780,9 @@ fn graph_phase(
                 // leads-to – `\A p \in S : [](F => <>G)`, its instances – is
                 // within reach where the product of all of them was not.
                 for part in conjuncts(&rest) {
+                    if holds_at_start(spec, part, inits) {
+                        continue;
+                    }
                     let mut pstats = None;
                     let mut sstats = None;
                     let walked = crate::bmc::prove::search(
