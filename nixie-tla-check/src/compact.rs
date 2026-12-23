@@ -9,6 +9,11 @@
 //! length and two counts; one per invariant kept most of a row again for
 //! each of them. The graph's lists and marks are the same: one array and
 //! where each list of it starts ([`Lists`]), a bit per mark ([`Bits`]).
+//!
+//! What each holds is counted (`memory`, on each): a search given a memory
+//! limit (`--max-memory`) reads it to say when its tables have grown past
+//! the limit, and moves the earliest of its rows to the disk
+//! (`explicit::disk`) whole chunks at a time.
 
 use hashbrown::HashTable;
 use nixie_tla::Value;
@@ -20,21 +25,46 @@ use std::hash::{BuildHasher as _, Hasher};
 ///
 /// Kept in chunks, so that a search that grows does not copy what it has
 /// found, nor hold it twice while it does. The first chunk grows as a
-/// vector does: a small search is as small as its rows.
+/// vector does: a small search is as small as its rows. A search that moves
+/// states to the disk drops its leading chunks ([`Rows::drop_first`]): the
+/// rows before [`Rows::base`] are there, and the tables over rows – the
+/// index, the invariants' memo – keep the rest only. Such a search's chunks
+/// are smaller ([`Rows::on_disk`]): a chunk is the least that moves, and
+/// the frontier's chunk stays, so a chunk is what the disk may hold back.
 #[derive(Debug, Default)]
 pub(crate) struct Rows {
     width: usize,
+    /// Rows per chunk, as a shift.
+    shift: usize,
+    /// The first row the chunks hold; a whole number of chunks.
+    base: usize,
+    /// Every row, the disk's and the chunks'.
     len: usize,
     chunks: Vec<Vec<u32>>,
 }
 
-/// Rows per chunk, as a shift.
+/// Rows per chunk in memory, as a shift.
 const ROW_SHIFT: usize = 12;
+
+/// Rows per chunk of a search that moves states to the disk, as a shift.
+const DISK_SHIFT: usize = 6;
 
 impl Rows {
     pub(crate) fn new(width: usize) -> Self {
+        Self::chunked(width, ROW_SHIFT)
+    }
+
+    /// Rows of a search that moves them to the disk: chunks of
+    /// [`DISK_SHIFT`] rows, that what the disk holds back be little.
+    pub(crate) fn on_disk(width: usize) -> Self {
+        Self::chunked(width, DISK_SHIFT)
+    }
+
+    fn chunked(width: usize, shift: usize) -> Self {
         Self {
             width,
+            shift,
+            base: 0,
             len: 0,
             chunks: Vec::new(),
         }
@@ -44,27 +74,79 @@ impl Rows {
         self.len
     }
 
+    /// The first row held in memory; the rows before it are on the disk.
+    pub(crate) fn base(&self) -> usize {
+        self.base
+    }
+
+    /// How many rows the chunks hold.
+    pub(crate) fn in_memory(&self) -> usize {
+        self.len - self.base
+    }
+
+    /// The bytes the chunks hold.
+    pub(crate) fn memory(&self) -> usize {
+        self.chunks.iter().map(|c| c.capacity() * 4).sum()
+    }
+
+    /// The bytes chunk `c` holds.
+    pub(crate) fn chunk_memory(&self, c: usize) -> usize {
+        self.chunks[c].capacity() * 4
+    }
+
     pub(crate) fn push(&mut self, row: &[u32]) {
         debug_assert_eq!(row.len(), self.width, "a row of another width");
-        if self.len >> ROW_SHIFT == self.chunks.len() {
+        if self.in_memory() >> self.shift == self.chunks.len() {
             self.chunks.push(if self.chunks.is_empty() {
                 Vec::new()
             } else {
-                Vec::with_capacity(self.width << ROW_SHIFT)
+                Vec::with_capacity(self.width << self.shift)
             });
         }
-        self.chunks[self.len >> ROW_SHIFT].extend_from_slice(row);
+        let c = self.in_memory() >> self.shift;
+        self.chunks[c].extend_from_slice(row);
         self.len += 1;
     }
 
-    /// Row `i`, which must be there.
+    /// Row `i`, which must be there and in memory: a row on the disk is
+    /// read by whoever keeps a trace of it, through the search's record.
     pub(crate) fn row(&self, i: usize) -> &[u32] {
-        let at = (i & ((1 << ROW_SHIFT) - 1)) * self.width;
-        &self.chunks[i >> ROW_SHIFT][at..at + self.width]
+        assert!(
+            i >= self.base,
+            "row {i} is on the disk: the reader of a row keeps it in memory"
+        );
+        let at = (i & ((1 << self.shift) - 1)) * self.width;
+        &self.chunks[(i - self.base) >> self.shift][at..at + self.width]
+    }
+
+    /// How many leading chunks hold rows before `keep_from` alone: the
+    /// chunks a spill may move to the disk.
+    pub(crate) fn droppable(&self, keep_from: usize) -> usize {
+        (keep_from.saturating_sub(self.base) >> self.shift).min(self.chunks.len())
+    }
+
+    /// The rows of the first `c` chunks, by number.
+    pub(crate) fn first(&self, c: usize) -> impl Iterator<Item = &[u32]> {
+        self.chunks[..c]
+            .iter()
+            .flat_map(|chunk| chunk.chunks_exact(self.width))
+    }
+
+    /// Forget the first `c` chunks: their rows are on the disk now.
+    pub(crate) fn drop_first(&mut self, c: usize) {
+        self.chunks.drain(..c);
+        self.base += c << self.shift;
+    }
+
+    /// Rows per chunk.
+    pub(crate) fn chunk_rows(&self) -> usize {
+        1 << self.shift
     }
 }
 
-fn hash_row(row: &[u32]) -> u64 {
+/// The hash a row is found by, in 64 bits: the tables over rows and the
+/// disk's filter of them.
+pub(crate) fn hash_row(row: &[u32]) -> u64 {
     BuildHasher::default().hash_one(row)
 }
 
@@ -87,6 +169,37 @@ impl StateIndex {
                 hash_row(rows.row(j as usize))
             });
     }
+
+    /// The bytes the table holds.
+    pub(crate) fn memory(&self) -> usize {
+        table_bytes(&self.0)
+    }
+
+    /// Hold the numbers from `from` on, alone: those are the rows `rows`
+    /// keeps in memory once the rest has moved to the disk. Built again
+    /// rather than pruned: a pruned table keeps the room its entries took.
+    pub(crate) fn rebuild(&mut self, rows: &Rows, from: u32) {
+        let mut table = HashTable::with_capacity(rows.len().saturating_sub(from as usize));
+        for i in from..(rows.len() as u32) {
+            table.insert_unique(hash_row(rows.row(i as usize)), i, |&j| {
+                hash_row(rows.row(j as usize))
+            });
+        }
+        self.0 = table;
+    }
+}
+
+/// The bytes a table holds: its buckets, an entry and a control byte each,
+/// and the group of control bytes hashbrown keeps twice. A bucket holds
+/// eight slots and keeps one empty, so a capacity of `c` sits in the next
+/// power of two at or above `c + c / 7` buckets.
+fn table_bytes<T>(table: &HashTable<T>) -> usize {
+    let capacity = table.capacity();
+    if capacity == 0 {
+        return 0;
+    }
+    let buckets = (capacity + capacity / 7).next_power_of_two();
+    buckets * (size_of::<T>() + 1) + 16
 }
 
 /// The candidates of one thread in one layer: their rows, end to end, and
@@ -146,6 +259,17 @@ impl Candidates {
             }
         }
     }
+
+    /// Every row, end to end.
+    pub(crate) fn rows(&self) -> &[u32] {
+        &self.rows
+    }
+
+    /// The bytes the candidates hold: their rows, where each was found and
+    /// the index over them.
+    pub(crate) fn memory(&self) -> usize {
+        self.rows.capacity() * 4 + self.at.capacity() * 8 + table_bytes(&self.index)
+    }
 }
 
 /// The hash of rows' values at `pos`, one row after another.
@@ -186,6 +310,27 @@ impl Projections {
         self.0
             .insert_unique(hash_at([rows(i)], pos), i, |&j| hash_at([rows(j)], pos));
     }
+
+    /// The bytes the table holds.
+    pub(crate) fn memory(&self) -> usize {
+        table_bytes(&self.0)
+    }
+
+    /// Forget the rows before `from`: they have moved to the disk, and a
+    /// verdict kept by one is read from the row again no more. What is
+    /// forgotten is evaluated again where it is asked for; nothing rests
+    /// on what the table holds. Built again rather than pruned: a pruned
+    /// table keeps the room its entries took.
+    pub(crate) fn forget_below(&mut self, from: u32, pos: &[usize], rows: &Rows) {
+        let kept: Vec<u32> = self.0.iter().filter(|&&i| i >= from).copied().collect();
+        let mut table = HashTable::with_capacity(kept.len());
+        for i in kept {
+            table.insert_unique(hash_at([rows.row(i as usize)], pos), i, |&j| {
+                hash_at([rows.row(j as usize)], pos)
+            });
+        }
+        self.0 = table;
+    }
 }
 
 /// As [`Projections`], of the steps between two rows: each kept as the
@@ -220,6 +365,79 @@ impl<S: Copy> Steps<S> {
     pub(crate) fn keep<'r>(&mut self, step: S, pos: &[usize], rows: impl Fn(S) -> [&'r [u32]; 2]) {
         self.0
             .insert_unique(hash_at(rows(step), pos), step, |&k| hash_at(rows(k), pos));
+    }
+
+    /// The bytes the table holds.
+    pub(crate) fn memory(&self) -> usize {
+        table_bytes(&self.0)
+    }
+}
+
+/// The states on the disk that a merge found again, by their rows: kept in
+/// memory for the threads of the layers that follow. The states a layer
+/// steps back to are, past the first time, the ones the layer before
+/// stepped back to; without this each was a candidate of every layer,
+/// offered and checked again, and a layer's work grew with its edges into
+/// the disk rather than with its new states. Kept until [`Echo::FULL`]
+/// states, then started over: what it holds is counted with the search's
+/// tables, so a memory limit sees it.
+#[derive(Debug, Default)]
+pub(crate) struct Echo {
+    width: usize,
+    /// The rows, end to end, over the search's tables, and under each its
+    /// state's number.
+    rows: Vec<u32>,
+    ids: Vec<u32>,
+    /// The row's place in `rows`, by the row.
+    index: HashTable<u32>,
+}
+
+impl Echo {
+    /// The most states an echo holds before it starts over: a quarter of
+    /// a million, some ten megabytes.
+    pub(crate) const FULL: usize = 1 << 18;
+
+    pub(crate) fn new(width: usize) -> Self {
+        Self {
+            width,
+            ..Self::default()
+        }
+    }
+
+    /// The number of the state whose row is `row`, where the last merge
+    /// found one on the disk.
+    pub(crate) fn find(&self, row: &[u32]) -> Option<u32> {
+        let (rows, width) = (&self.rows, self.width);
+        self.index
+            .find(hash_row(row), |&i| flat(rows, width, i) == row)
+            .map(|&i| self.ids[i as usize])
+    }
+
+    /// Keep state `id`, whose row no echo holds.
+    pub(crate) fn push(&mut self, row: &[u32], id: u32) {
+        if self.find(row).is_some() {
+            return;
+        }
+        let i = u32::try_from(self.ids.len()).unwrap_or(u32::MAX);
+        self.rows.extend_from_slice(row);
+        self.ids.push(id);
+        let (rows, width) = (&self.rows, self.width);
+        self.index
+            .insert_unique(hash_row(row), i, |&j| hash_row(flat(rows, width, j)));
+    }
+
+    pub(crate) fn width(&self) -> usize {
+        self.width
+    }
+
+    /// How many states it holds.
+    pub(crate) fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    /// The bytes the echo holds.
+    pub(crate) fn memory(&self) -> usize {
+        self.rows.capacity() * 4 + self.ids.capacity() * 4 + table_bytes(&self.index)
     }
 }
 
@@ -277,6 +495,13 @@ impl Values {
     pub(crate) fn into_values(self) -> Vec<Value> {
         self.values
     }
+
+    /// The bytes the table's own arrays hold: the values' slot each, and
+    /// the index. What the values hold on their own – the trees they are –
+    /// is not the table's to count.
+    pub(crate) fn memory(&self) -> usize {
+        self.values.capacity() * size_of::<Value>() + table_bytes(&self.index)
+    }
 }
 
 /// The values of a [`Values`] by their identities ([`Ident`]): their
@@ -299,6 +524,11 @@ impl Idents {
             // A value here has an identity: it was found by it.
             Ident::of(values.get(j)).map_or(0, |id| hash_ident(&id))
         });
+    }
+
+    /// The bytes the table holds.
+    pub(crate) fn memory(&self) -> usize {
+        table_bytes(&self.0)
     }
 }
 
@@ -355,6 +585,11 @@ impl Lists {
     pub(crate) fn total(&self) -> usize {
         self.at.iter().map(|&(_, _, n)| n as usize).sum()
     }
+
+    /// The bytes the lists hold.
+    pub(crate) fn memory(&self) -> usize {
+        self.at.capacity() * 12 + self.chunks.iter().map(|c| c.capacity() * 4).sum::<usize>()
+    }
 }
 
 /// Marks, a bit each.
@@ -395,6 +630,11 @@ impl Bits {
     /// Whether any is set.
     pub(crate) fn any(&self) -> bool {
         self.words.iter().any(|&w| w != 0)
+    }
+
+    /// The bytes the marks hold.
+    pub(crate) fn memory(&self) -> usize {
+        self.words.capacity() * 8
     }
 }
 
@@ -448,6 +688,49 @@ mod tests {
         assert_eq!((none.len(), none.row(0)), (1, &[][..]));
     }
 
+    /// The leading chunks go to the disk whole: what is left is found by
+    /// the rebuilt index, what went is not, and the numbers stay theirs.
+    #[test]
+    fn the_first_chunks_go_and_the_rest_keep_their_numbers() {
+        let mut rows = Rows::new(2);
+        let mut index = StateIndex::default();
+        let n = (3usize << ROW_SHIFT) + 5;
+        for i in 0..n {
+            let i = i as u32;
+            let row = [i, i + 7];
+            rows.push(&row);
+            index.insert(&rows, i);
+        }
+        let memory = rows.memory();
+        // Keep from the middle of the third chunk: two whole ones may go.
+        let keep_from = (2 << ROW_SHIFT) + 100;
+        assert_eq!(rows.droppable(keep_from), 2);
+        assert_eq!(rows.first(2).count(), 2 << ROW_SHIFT);
+        assert_eq!(rows.first(2).next(), Some(&[0, 7][..]));
+        rows.drop_first(2);
+        assert_eq!(rows.base(), 2 << ROW_SHIFT);
+        assert_eq!((rows.len(), rows.in_memory()), (n, n - (2 << ROW_SHIFT)));
+        assert!(rows.memory() < memory);
+        index.rebuild(&rows, rows.base() as u32);
+        for i in 0..n {
+            let found = index.find(&rows, &[i as u32, i as u32 + 7]);
+            if i < 2 << ROW_SHIFT {
+                assert_eq!(found, None, "row {i} is on the disk");
+            } else {
+                assert_eq!(found, Some(i as u32));
+                assert_eq!(rows.row(i), &[i as u32, i as u32 + 7]);
+            }
+        }
+        rows.push(&[99, 1]);
+        assert_eq!(rows.row(n), &[99, 1]);
+        // Nothing before the first row kept may go; every chunk may when all
+        // its rows are before what is kept.
+        assert_eq!(rows.droppable(rows.base()), 0);
+        assert_eq!(rows.droppable(usize::MAX), 2);
+        assert_eq!(rows.droppable(2 << ROW_SHIFT), 0);
+        assert_eq!(rows.droppable(3 << ROW_SHIFT), 1);
+    }
+
     #[test]
     fn a_projection_is_kept_once_whatever_the_rest_of_the_row() {
         let rows: Vec<[u32; 3]> = (0..200).map(|i| [i % 10, i, i % 3]).collect();
@@ -467,6 +750,36 @@ mod tests {
         assert!(taken.holds((11, 12), &[0], steps));
         assert!(!taken.holds((2, 1), &[0], steps));
         assert!(!taken.holds((1, 3), &[0], steps));
+    }
+
+    /// What moved to the disk is forgotten by the memo: a later row with
+    /// the same projection is evaluated again, and the table holds less.
+    #[test]
+    fn a_forgotten_projection_is_asked_for_again() {
+        let mut rows = Rows::new(2);
+        let mut index = StateIndex::default();
+        let mut seen = Projections::default();
+        for i in 0..(1 << ROW_SHIFT) + 10u32 {
+            let row = [i % 5, i];
+            rows.push(&row);
+            index.insert(&rows, i);
+            if !seen.holds(&row, &[0], |i| rows.row(i as usize)) {
+                seen.keep(i, &[0], |i| rows.row(i as usize));
+            }
+        }
+        assert!(seen.memory() > 0);
+        rows.drop_first(1);
+        index.rebuild(&rows, rows.base() as u32);
+        seen.forget_below(rows.base() as u32, &[0], &rows);
+        assert_eq!(seen.memory(), 0);
+        // The last ten rows are still kept by the rebuilt index, and a row
+        // spelling a projection the table forgot is not held.
+        let last = rows.len() as u32 - 1;
+        assert_eq!(index.find(&rows, &[last % 5, last]), Some(last));
+        assert!(index.find(&rows, &[0, 0]).is_none());
+        assert!(!seen.holds(&[0, 0], &[0], |i| rows.row(i as usize)));
+        seen.keep(last, &[0], |i| rows.row(i as usize));
+        assert!(seen.holds(&[last % 5, 1 << 30], &[0], |i| rows.row(i as usize)));
     }
 
     #[test]

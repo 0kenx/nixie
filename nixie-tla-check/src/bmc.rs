@@ -183,14 +183,12 @@ fn process_clocks() -> Option<(std::time::Duration, u64)> {
         let mut fields = rest.split_whitespace().skip(11);
         let user: u64 = fields.next()?.parse().ok()?;
         let system: u64 = fields.next()?.parse().ok()?;
-        // The resident size, in kilobytes, from the status file.
-        let resident = std::fs::read_to_string("/proc/self/status")
-            .ok()?
-            .lines()
-            .find_map(|l| l.strip_prefix("VmRSS:"))
-            .and_then(|r| r.split_whitespace().next())
-            .and_then(|kb| kb.parse().ok());
-        return resident.map(|kb| (std::time::Duration::from_millis((user + system) * 10), kb));
+        // The resident size, in kilobytes, as the memory limit reads it.
+        let resident = crate::explicit::memory::resident()? / 1024;
+        return Some((
+            std::time::Duration::from_millis((user + system) * 10),
+            resident,
+        ));
     }
     #[cfg(not(target_os = "linux"))]
     None
@@ -337,6 +335,19 @@ pub enum SetupError {
         name: String,
         /// The encoding diagnostic.
         why: String,
+    },
+    /// The memory a run was limited to (`nixie_tla_check::explicit`'s
+    /// `--max-memory`) is reached while the specification is prepared: a
+    /// limit this side of what the lowered terms hold is `Unknown`, not a
+    /// defect of the specification.
+    #[error("the memory limit of {limit} is reached {when}: the process holds {held}")]
+    Memory {
+        /// The limit, as a message writes it.
+        limit: String,
+        /// What the process held, as a message writes it.
+        held: String,
+        /// Where in the preparation.
+        when: String,
     },
 }
 

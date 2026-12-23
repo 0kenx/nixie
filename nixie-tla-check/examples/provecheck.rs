@@ -305,5 +305,6 @@ fn reason(e: &SetupError) -> String {
         SetupError::FrameEscaped { var, step, .. } => {
             format!("frame for `{var}` at step {step} may miss members")
         }
+        SetupError::Memory { limit, .. } => format!("the memory limit of {limit} is reached"),
     }
 }
