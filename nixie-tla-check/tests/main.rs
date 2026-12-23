@@ -39,6 +39,8 @@ mod comprehensions;
 mod config_driven;
 #[path = "deadlock.rs"]
 mod deadlock;
+#[path = "disk.rs"]
+mod disk;
 #[path = "dump.rs"]
 mod dump;
 #[path = "encode.rs"]

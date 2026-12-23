@@ -597,6 +597,7 @@ impl Bmc {
             &constant_values,
             &mut self.product_stats,
             &mut search_stats,
+            None,
         )?;
         self.search_stats = search_stats;
         if self.fair_cross_check {
@@ -2133,11 +2134,17 @@ pub(crate) fn search(
     consts: &Constants,
     stats: &mut Option<ProductStats>,
     search_stats: &mut Option<SearchStats>,
+    memory: Option<&crate::explicit::memory::Memory>,
 ) -> Res<Option<Walk>> {
     let tp = Temporals::new(prop)?;
     let prod = product(graph, prop, &tp, consts)?;
     *stats = Some(prod.stats);
+    // The memory limit (`nixie_tla_check::explicit`'s `--max-memory`) is
+    // read where this search holds the most: the product beside the graph,
+    // and the reachability tree beside both.
+    within_memory(memory, "after the product graph is built")?;
     let reach = reachable(graph, &prod);
+    within_memory(memory, "after the graph's reachability is built")?;
     let nb = 1u32 << prod.m;
     let n = graph.states.len();
     // The strong-fairness instances assumed anywhere: on a cycle, each
@@ -2192,6 +2199,15 @@ pub(crate) fn search(
     };
     *search_stats = Some(counted);
     Ok(walked)
+}
+
+/// The memory limit, read at a phase of the search over the graph: past
+/// it, the caller's `Unknown` with what is held.
+fn within_memory(memory: Option<&crate::explicit::memory::Memory>, when: &str) -> Res<()> {
+    match memory {
+        Some(m) if m.over(0) => Err(Stop::Unknown(m.reason(0, when))),
+        _ => Ok(()),
+    }
 }
 
 /// How far an initial violating position is from `key` along the

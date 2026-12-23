@@ -74,27 +74,47 @@
 //! them. The fairness facts the graph's search reads are read by the threads
 //! as they go, in place of a pass of one thread over the finished graph.
 //!
+//! # The memory, and the disk
+//!
+//! The states are kept exact, so a search holds every one it found until it
+//! ends. [`Options::max_memory`] is the most the process may hold for it
+//! (`memory`): checked between layers and within one, after the preparation
+//! and in the search over the graph, and past it the search is `Unknown`
+//! with its count and the reason – never a verdict. With [`Options::disk`]
+//! the states found earliest move to the disk instead (`disk`): the rows
+//! in a file by number, the seen-state set in sorted runs, which a layer's
+//! candidates are merged against once at its end. What the search finds,
+//! counts and prints is what it finds in memory, on every number of threads.
+//!
 //! # What it does not do (yet)
 //!
 //! The reduction's search is one thread, and the temporal properties are
 //! decided on the graph by one thread. The values are `nixie_tla::Value`s –
-//! trees, cloned freely. The states are kept exact, not fingerprinted: a
-//! state space that does not fit in memory is `Unknown`. `CHOOSE` is TLC's
+//! trees, cloned freely. The disk holds a search of invariants, action
+//! invariants and the safety conjuncts of the properties: the graph a
+//! temporal property is decided on needs every state at random, as the
+//! reduction and the dump do, and a run with one of those does not take it.
+//! A layer's own work – its candidates, their offers – stays in memory. `CHOOSE` is TLC's
 //! own: the least satisfying member in the order of [`nixie_tla::Value`],
 //! which is TLC's `Value.compareTo`, as TLC 2.19 normalizes a set before it
 //! enumerates it.
 
 pub(crate) mod actions;
+pub(crate) mod disk;
+pub use memory::describe_bytes;
+pub(crate) mod memory;
 pub(crate) mod names;
 pub(crate) mod search;
 pub(crate) mod successors;
 
 use crate::bmc::prove::{Collapsed, Constants, Envs, Facts, Graph, Out, States, Stop};
 use crate::bmc::{InvariantKind, SetupError, SpecRoles};
-use crate::compact::{self, Bits, Idents, Lists, Projections, Rows, StateIndex, Values};
+use crate::compact::{self, Bits, Echo, Idents, Lists, Projections, Rows, StateIndex, Values};
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
 use actions::{Action, Actions};
+use disk::Disk;
+use memory::Memory;
 use names::Dot;
 use nixie_tla::kera::Name;
 use nixie_tla::memo::Ident;
@@ -102,6 +122,7 @@ use nixie_tla::{Evaluator, Kera, KeraRef, Lowerer, Temporal, Value};
 use nixie_tla_syntax::ast::{Expr, ExprKind, Junct};
 use nixie_tla_syntax::{FairnessClause, LoadedSpec, Module, TlcConfig, UnitKind};
 use std::cell::RefCell;
+use std::sync::RwLock;
 
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
@@ -249,6 +270,10 @@ pub struct Options {
     /// their footprints say.
     #[cfg(test)]
     pub(crate) pretend_independent: Option<(usize, usize)>,
+    /// For a test of the disk: every successor is offered unchecked, as
+    /// one the disk may hold is, and the merge checks every new state.
+    #[cfg(test)]
+    pub(crate) pretend_spilled: bool,
     /// Write the state graph to this file as TLC's `-dump dot,actionlabels`
     /// does (`explicit::names`): every state reached with its
     /// variables, every step generated with the name of the action that took
@@ -258,6 +283,22 @@ pub struct Options {
     /// smaller one is expanded by the calling thread alone, which costs
     /// less than waking the others.
     pub small_layer: usize,
+    /// `--max-memory=SIZE`: the most the process may hold for the search, in
+    /// bytes; `None`: no limit. Checked between layers and within one, after
+    /// the preparation and in the search over the graph. Past it the search
+    /// is `Unknown`, its count and the reason given – unless `disk` says
+    /// where to move states to.
+    pub max_memory: Option<u64>,
+    /// `--disk=DIR`, with `max_memory` or `disk_after_states`: when the
+    /// limit is reached, the states found earliest move to `DIR` instead of
+    /// the search stopping. A run that reaches its end removes its files.
+    /// Not with `reduce` or `dump`, nor with a property decided on the full
+    /// graph (`Spec::wants_graph`).
+    pub disk: Option<std::path::PathBuf>,
+    /// `--disk-after-states=N`, with `disk`: move states to the disk once
+    /// more than `N` are held in memory besides the frontier, whatever the
+    /// memory – a repeatable run of the disk for a test.
+    pub disk_after_states: Option<usize>,
 }
 
 impl Default for Options {
@@ -270,8 +311,13 @@ impl Default for Options {
             audit: false,
             #[cfg(test)]
             pretend_independent: None,
+            #[cfg(test)]
+            pretend_spilled: false,
             dump: None,
             small_layer: search::SMALL_LAYER,
+            max_memory: None,
+            disk: None,
+            disk_after_states: None,
         }
     }
 }
@@ -316,6 +362,13 @@ pub struct Stats {
     /// thread among them: 0 on one thread, and for every layer too small to
     /// be worth waking the others.
     pub shared_layers: usize,
+    /// The states moved to the disk (`Options::disk`); 0 when none were.
+    pub spilled: usize,
+    /// What the disk held for the run at its end, in bytes (`Options::disk`).
+    pub disk_bytes: u64,
+    /// The most the process held where its memory was read, in bytes, when a
+    /// `max_memory` was given; `None` otherwise.
+    pub peak_bytes: Option<u64>,
 }
 
 /// The most replays the cycle condition may ask for before the search is
@@ -457,14 +510,12 @@ impl Spec {
 
 impl<'a> Spec {
     /// Lower `roles`, the invariants and the temporal properties under
-    /// `config`, with recursive operators called rather than inlined.
+    /// `config`, with recursive operators called rather than inlined, under
+    /// no memory limit ([`Self::prepare_limited`] for one).
     ///
     /// # Errors
     ///
-    /// A role, invariant or property that does not lower, a level that is
-    /// wrong for its role, a `<-` replacement that names nothing, or an
-    /// `ASSUME` that evaluates to `FALSE`.
-    #[allow(clippy::too_many_lines)]
+    /// As [`Self::prepare_limited`].
     pub fn prepare(
         spec: &'a LoadedSpec,
         root: &'a Module,
@@ -474,6 +525,54 @@ impl<'a> Spec {
         fairness: &'a [nixie_tla_syntax::FairnessClause<'a>],
         config: &'a TlcConfig,
     ) -> Result<Spec, SetupError> {
+        Self::prepare_limited(
+            None, spec, root, roles, invariants, properties, fairness, config,
+        )
+    }
+
+    /// Whether a temporal property is decided on the full state graph, as
+    /// one that is not made of safety conjuncts alone is.
+    #[must_use]
+    pub fn wants_graph(&self) -> bool {
+        self.split.iter().any(|sp| sp.rest.is_some())
+    }
+
+    /// Lower `roles`, the invariants and the temporal properties under
+    /// `config`, with recursive operators called rather than inlined, and
+    /// stop once the process holds more than `limit` bytes: the lowering's
+    /// tables are read once they are done with, and the whole once the plan
+    /// is made. A specification that does not fit before its first state is
+    /// refused here, not after an hour of search.
+    ///
+    /// # Errors
+    ///
+    /// A role, invariant or property that does not lower, a level that is
+    /// wrong for its role, a `<-` replacement that names nothing, or an
+    /// `ASSUME` that evaluates to `FALSE`.
+    #[allow(clippy::too_many_lines)]
+    pub fn prepare_limited(
+        limit: Option<u64>,
+        spec: &'a LoadedSpec,
+        root: &'a Module,
+        roles: &'a SpecRoles<'a>,
+        invariants: &'a [String],
+        properties: &'a [String],
+        fairness: &'a [nixie_tla_syntax::FairnessClause<'a>],
+        config: &'a TlcConfig,
+    ) -> Result<Spec, SetupError> {
+        let within = |what: &str| -> Result<(), SetupError> {
+            if let Some(limit) = limit
+                && let Some(held) = memory::resident()
+                && held > limit
+            {
+                return Err(SetupError::Memory {
+                    limit: memory::describe_bytes(limit),
+                    held: memory::describe_bytes(held),
+                    when: what.into(),
+                });
+            }
+            Ok(())
+        };
         let mut low = Lowerer::new()
             .with_recursive_calls()
             .with_enabled()
@@ -692,6 +791,7 @@ impl<'a> Spec {
         // per node, all kept to the end, were most of what its run held.
         drop(assumptions);
         drop(low);
+        within("while lowering the specification")?;
         // The copies that inlining made of one definition are one term from
         // here on (`nixie_tla::lower::Canonical`), each term freed as its
         // own is made. Not `Init`, whose binders are enumerated.
@@ -926,6 +1026,7 @@ impl<'a> Spec {
                 })
             })
             .collect();
+        within("while preparing the specification")?;
         let mut prepared = Self {
             vars,
             invariant_reads,
@@ -1336,8 +1437,11 @@ impl Table {
 struct Explored {
     tables: Vec<Table>,
     rows: Rows,
+    /// The states in memory, by their rows: those before [`Rows::base`] are
+    /// on the disk, and a merge asks the disk about them (`Explored::spill`).
     index: StateIndex,
-    /// The state each was first reached from; `u32::MAX` for an initial one.
+    /// The state each in-memory state was first reached from; `u32::MAX` for
+    /// an initial one. The parents of the rest are on the disk.
     parent: Vec<u32>,
     /// Whether each state was expanded through all it enables, rather than
     /// through an ample set. What the reduction's cycle condition reads.
@@ -1346,19 +1450,80 @@ struct Explored {
     /// The edges to the successors a state was expanded through, kept when a
     /// temporal property needs the graph or the reduction checks its cycles.
     out: Option<Lists>,
+    /// The states moved to the disk (`Options::disk`); `None` when none are.
+    /// Boxed that the record stay the size it was, in the search's `End`.
+    disk: Option<Box<Disk>>,
+    /// The states on the disk the last merge found again, for the threads
+    /// of the layer that follows ([`compact::Echo`]); with the disk alone.
+    echo: Option<Echo>,
 }
 
 impl Explored {
-    fn new(vars: usize, want_out: bool) -> Self {
+    fn new(vars: usize, want_out: bool, disk: Option<Box<Disk>>) -> Self {
+        let rows = if disk.is_some() {
+            Rows::on_disk(vars)
+        } else {
+            Rows::new(vars)
+        };
+        let echo = disk.as_ref().map(|_| Echo::new(vars));
         Self {
             tables: (0..vars).map(|_| Table::default()).collect(),
-            rows: Rows::new(vars),
+            rows,
             index: StateIndex::default(),
             parent: Vec::new(),
             whole: Bits::default(),
             initial: Vec::new(),
             out: want_out.then(Lists::default),
+            disk,
+            echo,
         }
+    }
+
+    /// The state on the disk whose row is `row`, where the last merge
+    /// found it again: a thread's step back to it ends at once.
+    fn echo_find(&self, row: &[u32]) -> Option<u32> {
+        self.echo.as_ref().and_then(|e| e.find(row))
+    }
+
+    /// The echo of the next layer: what it held, and the states this merge
+    /// found on the disk. A state a thread resolved through the echo was
+    /// no candidate, so the merge did not see it: kept, not replaced, or
+    /// every other layer would offer the same states again. Past
+    /// [`Echo::FULL`] it starts over with what this merge found.
+    fn echo_again<'r>(&mut self, found: impl Iterator<Item = (&'r [u32], u32)>) {
+        if let Some(echo) = self.echo.as_mut() {
+            if echo.len() >= Echo::FULL {
+                let width = echo.width();
+                *echo = Echo::new(width);
+            }
+            for (row, id) in found {
+                echo.push(row, id);
+            }
+        }
+    }
+
+    /// The disk of a record, boxed ([`Self::disk`]).
+    fn boxed(disk: Disk) -> Option<Box<Disk>> {
+        Some(Box::new(disk))
+    }
+
+    /// The bytes the record holds: its rows, its index, its parents and its
+    /// marks, and the arrays of its value tables. What the values hold on
+    /// their own is not counted.
+    fn held(&self) -> usize {
+        self.rows.memory()
+            + self.index.memory()
+            + self.parent.capacity() * 4
+            + self.whole.memory()
+            + self.initial.capacity() * 4
+            + self.out.as_ref().map_or(0, Lists::memory)
+            + self.echo.as_ref().map_or(0, Echo::memory)
+            + self.disk.as_ref().map_or(0, |d| d.memory())
+            + self
+                .tables
+                .iter()
+                .map(|t| t.values.memory() + t.by_ident.memory())
+                .sum::<usize>()
     }
 
     /// The state of `row`, first reached from `parent`, as number `i`: the
@@ -1373,9 +1538,145 @@ impl Explored {
         }
     }
 
+    /// How many leading chunks of states move to the disk for the record
+    /// to hold at most `most` bytes: the least whole chunks, all of them
+    /// before `keep_from` (the frontier's first state), and none when what
+    /// is held is little enough already. What the index keeps is rebuilt to
+    /// what stays, so the count is read before it can say: a little more
+    /// goes than the least.
+    fn chunks_to_fit(&self, keep_from: usize, most: usize) -> usize {
+        let mut c = self.rows.droppable(keep_from);
+        if c == 0 {
+            return 0;
+        }
+        // A chunk's states: their rows and their parents.
+        let chunk = |k: usize| self.rows.chunk_memory(k) + self.rows.chunk_rows() * 4;
+        let mut without: usize = self.held() - (0..c).map(chunk).sum::<usize>();
+        while c > 0 && without + chunk(c - 1) <= most {
+            c -= 1;
+            without += chunk(c);
+        }
+        c
+    }
+
+    /// As [`Self::chunks_to_fit`], for at most `most` states in memory.
+    fn chunks_to_leave(&self, keep_from: usize, most: usize) -> usize {
+        let mut c = self.rows.droppable(keep_from);
+        while c > 0 && self.rows.in_memory() - (c - 1) * self.rows.chunk_rows() <= most {
+            c -= 1;
+        }
+        c
+    }
+
+    /// Move the first `chunks` chunks of states to the disk: their rows and
+    /// parents by number, a run by row. The index and the invariants' memo
+    /// keep the states in memory alone – a verdict the memo kept by a row
+    /// now on the disk is asked for again, never rested on.
+    fn spill(
+        &mut self,
+        chunks: usize,
+        memo: &mut [Projections],
+        spec: &Spec,
+    ) -> Result<usize, String> {
+        let Some(disk) = self.disk.as_mut() else {
+            return Ok(0);
+        };
+        let from =
+            u32::try_from(self.rows.base()).map_err(|_| "more than 2^32 states".to_string())?;
+        let records: Vec<(u32, &[u32], u32)> = (0u32..)
+            .zip(self.rows.first(chunks))
+            .zip(&self.parent)
+            .map(|((i, row), &parent)| (i, row, parent))
+            .collect();
+        let n = records.len();
+        disk.spill(from, records)
+            .map_err(|e| self.disk_error(&e, true))?;
+        self.rows.drop_first(chunks);
+        self.parent.drain(..n);
+        let base =
+            u32::try_from(self.rows.base()).map_err(|_| "more than 2^32 states".to_string())?;
+        self.index.rebuild(&self.rows, base);
+        for (kept, reads) in memo.iter_mut().zip(&spec.invariant_reads) {
+            if let Some(pos) = reads.as_deref() {
+                kept.forget_below(base, pos, &self.rows);
+            }
+        }
+        Ok(n)
+    }
+
+    /// Why the disk could not be used, in the search's own words.
+    fn disk_error(&self, e: &std::io::Error, writing: bool) -> String {
+        let dir = self
+            .disk
+            .as_ref()
+            .map_or_else(|| "the disk".to_string(), |d| d.dir().display().to_string());
+        if disk::full(e) {
+            format!("the disk is full: {e} ({dir})")
+        } else if writing {
+            format!("the disk cannot be written to: {e} ({dir})")
+        } else {
+            format!("the disk cannot be read: {e} ({dir})")
+        }
+    }
+
+    /// Whether a state whose row is `row` may be on the disk: `false` is
+    /// certain, and a thread checks a successor then as it always did;
+    /// `true` is not, and the thread offers it unchecked for the merge to
+    /// ask the disk ([`search::Thread::fresh`]). No disk: certain.
+    fn may_be_on_disk(&self, row: &[u32]) -> bool {
+        self.disk.as_ref().is_some_and(|d| d.may_hold(row))
+    }
+
+    /// Ask the disk about `probes`, sorted by row: each gets the number of
+    /// the state whose row it is, where a run holds one.
+    fn probe<P>(&self, probes: &mut [disk::Probe<'_, P>]) -> Result<(), String> {
+        self.disk.as_ref().map_or(Ok(()), |d| {
+            d.probe(probes).map_err(|e| self.disk_error(&e, false))
+        })
+    }
+
+    /// What the disk holds, in bytes; 0 with no disk.
+    fn disk_bytes(&self) -> u64 {
+        self.disk.as_ref().map_or(0, |d| d.bytes())
+    }
+
+    /// The state each state was first reached from; `u32::MAX` for an
+    /// initial one.
+    fn parent_of(&self, i: u32) -> Result<u32, String> {
+        if i as usize >= self.rows.base() {
+            return Ok(self.parent[i as usize - self.rows.base()]);
+        }
+        self.disk
+            .as_ref()
+            .ok_or_else(|| "internal: a state before the rows in memory with no disk".to_string())?
+            .record(i)
+            .map(|(_, p)| p)
+            .map_err(|e| self.disk_error(&e, false))
+    }
+
+    /// The state `i`, which must be in memory.
     fn env(&self, vars: &[Name], i: u32) -> nixie_tla::Env {
+        let row = self.rows.row(i as usize);
+        self.of_row(vars, row)
+    }
+
+    /// The state `i`, from the disk where it has moved to.
+    fn state(&self, vars: &[Name], i: u32) -> Result<nixie_tla::Env, String> {
+        if i as usize >= self.rows.base() {
+            return Ok(self.env(vars, i));
+        }
+        let (row, _) = self
+            .disk
+            .as_ref()
+            .ok_or_else(|| "internal: a state before the rows in memory with no disk".to_string())?
+            .record(i)
+            .map_err(|e| self.disk_error(&e, false))?;
+        Ok(self.of_row(vars, &row))
+    }
+
+    fn of_row(&self, vars: &[Name], row: &[u32]) -> nixie_tla::Env {
         vars.iter()
-            .zip(self.rows.row(i as usize))
+            .zip(row)
             .zip(&self.tables)
             .map(|((name, &ix), t)| (name.clone(), t.values.get(ix).clone()))
             .collect()
@@ -1396,15 +1697,18 @@ impl Explored {
     }
 
     /// The shortest path the search took to state `i`.
-    fn path(&self, vars: &[Name], i: u32) -> Vec<State> {
+    fn path(&self, vars: &[Name], i: u32) -> Result<Vec<State>, String> {
         let mut at = i;
-        let mut rev = vec![self.env(vars, at)];
-        while self.parent[at as usize] != u32::MAX {
-            at = self.parent[at as usize];
-            rev.push(self.env(vars, at));
+        let mut rev = vec![self.state(vars, at)?];
+        loop {
+            at = self.parent_of(at)?;
+            if at == u32::MAX {
+                break;
+            }
+            rev.push(self.state(vars, at)?);
         }
         rev.reverse();
-        rev
+        Ok(rev)
     }
 }
 
@@ -1514,14 +1818,87 @@ fn check_inner(
         })?),
         None => None,
     };
-    let out = search_inner(spec, opts, stats, gate, &mut dump);
+    // The memory limit (`--max-memory`): read from the first state on.
+    let memory = opts.max_memory.map(memory::Memory::new);
+    let out = search_inner(spec, opts, stats, gate, &mut dump, memory.as_ref());
     if let Some(d) = dump {
         stats.dumped = Some(
             d.finish()
                 .map_err(|e| format!("the state graph could not be written: {e}"))?,
         );
     }
+    if let Some(m) = &memory {
+        stats.peak_bytes = Some(m.peak());
+    }
     out
+}
+
+/// The bytes the invariants' memo holds: the search's own table, one per
+/// invariant.
+fn memo_bytes(memo: &[Projections]) -> usize {
+    memo.iter().map(Projections::memory).sum()
+}
+
+/// Between two layers of the breadth-first search, with the layer's work
+/// gone: the memory limit (`--max-memory`) is read, and past it the states
+/// found earliest move to the disk (`--disk`) rather than the search
+/// ending – the disk that is not there is the search that ends here. Then
+/// `--disk-after-states` moves what it counts, whatever the memory.
+/// `keep_from` is the frontier's first state: its row is read by the next
+/// layer, and it stays in memory.
+fn between_layers(
+    spec: &Spec,
+    opts: &Options,
+    stats: &mut Stats,
+    ex: &RwLock<Explored>,
+    memo: &RwLock<Vec<Projections>>,
+    memory: Option<&Memory>,
+    keep_from: Option<u32>,
+    depth: usize,
+) -> Result<(), String> {
+    if memory.is_none() && opts.disk_after_states.is_none() {
+        return Ok(());
+    }
+    let mut ex = ex.write().unwrap_or_else(|e| e.into_inner());
+    let mut memo = memo.write().unwrap_or_else(|e| e.into_inner());
+    let keep_from = keep_from.map_or(usize::MAX, |i| i as usize);
+    if let Some(m) = memory {
+        let held = ex.held() + memo_bytes(&memo);
+        if m.over(held) {
+            // Over by either reading: the disk takes the earliest states
+            // until the search's share is under half the limit, less what
+            // the process holds past the limit, which the share does not
+            // see – the lowered terms, the evaluator's tables.
+            let excess = m
+                .used(held)
+                .max(m.resident().unwrap_or(0))
+                .saturating_sub(m.limit);
+            let goal = m.goal().saturating_sub(excess);
+            let chunks = ex.chunks_to_fit(keep_from, usize::try_from(goal).unwrap_or(usize::MAX));
+            let moved = ex.spill(chunks, &mut memo, spec)?;
+            stats.spilled += moved;
+            let held = ex.held() + memo_bytes(&memo);
+            if m.used(held) > m.limit {
+                stats.states = ex.rows.len();
+                let why = if moved > 0 {
+                    ", though its earliest states are on the disk"
+                } else {
+                    ""
+                };
+                return Err(m.reason(held, &format!("after the layer at depth {depth}{why}")));
+            }
+        }
+    }
+    if ex.disk.is_some()
+        && let Some(after) = opts.disk_after_states
+    {
+        // The frontier's states, and `after` more, stay in memory.
+        let frontier = ex.rows.len().saturating_sub(keep_from);
+        let chunks = ex.chunks_to_leave(keep_from, frontier.saturating_add(after));
+        stats.spilled += ex.spill(chunks, &mut memo, spec)?;
+    }
+    stats.disk_bytes = ex.disk_bytes();
+    Ok(())
 }
 
 /// An error writing the graph, in the search's own words.
@@ -1536,6 +1913,7 @@ fn search_inner(
     stats: &mut Stats,
     mut gate: Option<(usize, &mut dyn FnMut(&Spec) -> Vec<Proved>)>,
     dump: &mut Option<Dot>,
+    memory: Option<&Memory>,
 ) -> Result<Verdict, String> {
     let vars = &spec.vars;
     // With the graph written, every successor comes under the name TLC
@@ -1567,6 +1945,28 @@ fn search_inner(
     // outright: every step of every behaviour is an edge of the graph or a
     // stutter.
     let want_graph = spec.split.iter().any(|sp| sp.rest.is_some());
+    // The disk (`--disk`) is for the search that finds the states whole:
+    // the reduction replays it from the first state, the dump writes every
+    // state of the one thread's walk, and a property decided on the graph
+    // needs every state at random. A run with one of those is refused by
+    // name.
+    if let Some(dir) = &opts.disk {
+        let why = if opts.reduce {
+            "the reduction replays the search from its first state"
+        } else if dump.is_some() {
+            "the dump writes every state of the one thread's walk"
+        } else if want_graph {
+            "a temporal property is decided on the full state graph, which needs every state              at random"
+        } else {
+            ""
+        };
+        if !why.is_empty() {
+            return Err(format!(
+                "--disk={} cannot go with this run: {why}",
+                dir.display()
+            ));
+        }
+    }
     // ======== reduction ========
     // The action table is built when reduction is asked for. Reduction is
     // for state invariants and deadlocks: a step property, a property the
@@ -1726,7 +2126,7 @@ fn search_inner(
                 return Ok(Admit::Violation(Verdict::Invariant {
                     name: name.clone(),
                     trace: Trace {
-                        states: ex.path(vars, i),
+                        states: ex.path(vars, i)?,
                     },
                 }));
             }
@@ -1734,7 +2134,7 @@ fn search_inner(
         for ((name, prop), sp) in spec.properties.iter().zip(&spec.split) {
             for p in &sp.states {
                 if !holds(ev, p, &mut env, None, &spec.var_set, &format!("`{name}`"))? {
-                    let states = ex.path(vars, i);
+                    let states = ex.path(vars, i)?;
                     return implied(spec, name, prop, states, false).map(Admit::Violation);
                 }
             }
@@ -1757,12 +2157,12 @@ fn search_inner(
     // that took each step, which the loop reads as it generates the step
     // and the threads keep no record of; the whole graph, on one thread.
     if (built.is_none() || (!reducing && gate.is_none())) && opts.dump.is_none() {
-        let (ex, facts) = match search::run(spec, opts, stats, &inits, want_graph, gate)? {
-            search::End::Done(x) => x,
+        let (ex, facts) = match search::run(spec, opts, stats, &inits, want_graph, gate, memory)? {
+            search::End::Done(ex, facts) => (*ex, facts),
             search::End::Verdict(v) => return Ok(v),
         };
         times.lap("the explicit search");
-        return graph_phase(spec, &mut succ, ex, want_graph, &mut times, facts);
+        return graph_phase(spec, &mut succ, ex, want_graph, &mut times, facts, memory);
     }
     let mut times = crate::bmc::Times::start();
     // ======== the reduced search, replayed until the cycle condition holds ========
@@ -1789,7 +2189,7 @@ fn search_inner(
         stats.depth = 0;
         stats.reduced = 0;
         stats.postponed = 0;
-        let mut ex = Explored::new(vars.len(), want_graph || reducing);
+        let mut ex = Explored::new(vars.len(), want_graph || reducing, None);
         let mut frontier: Vec<u32> = Vec::new();
         for a in &inits {
             stats.generated += 1;
@@ -1820,9 +2220,24 @@ fn search_inner(
         }
 
         // ======== breadth first ========
+        // The memory limit within a layer of the one thread's search: read
+        // every so many states, as a thread of the pool reads it at every
+        // chunk it takes. The layer's growth is the process's.
+        let mut since = memory.and_then(Memory::resident);
         while !frontier.is_empty() {
             let mut deeper: Vec<u32> = Vec::new();
-            for &s in &frontier {
+            for (at, &s) in frontier.iter().enumerate() {
+                if at % 256 == 0
+                    && let Some(m) = memory
+                {
+                    let held = ex.held() + memo_bytes(&memo);
+                    if m.within(held, since) {
+                        stats.states = ex.rows.len();
+                        return Err(
+                            m.reason(held, &format!("within the layer at depth {}", stats.depth))
+                        );
+                    }
+                }
                 // The gate: the search has shown itself long, and the solver
                 // is asked, once, what it can take off the search.
                 if let Some((at, ask)) = gate.as_mut()
@@ -1891,7 +2306,7 @@ fn search_inner(
                     stats.states = ex.rows.len();
                     return Ok(Verdict::Deadlock {
                         trace: Trace {
-                            states: ex.path(vars, s),
+                            states: ex.path(vars, s)?,
                         },
                     });
                 }
@@ -1927,7 +2342,7 @@ fn search_inner(
                             &spec.var_set,
                             &format!("`{name}`"),
                         )? {
-                            let mut states = ex.path(vars, s);
+                            let mut states = ex.path(vars, s)?;
                             states.push(a.clone());
                             stats.states = ex.rows.len();
                             return Ok(Verdict::ActionInvariant {
@@ -1966,8 +2381,8 @@ fn search_inner(
                                 &spec.var_set,
                                 &format!("`{name}`"),
                             )? {
-                                let mut states = ex.path(vars, s);
-                                states.push(ex.env(vars, t));
+                                let mut states = ex.path(vars, s)?;
+                                states.push(ex.state(vars, t)?);
                                 stats.states = ex.rows.len();
                                 return implied(spec, name, prop, states, true);
                             }
@@ -1988,6 +2403,18 @@ fn search_inner(
                 stats.depth += 1;
             }
             frontier = deeper;
+            // Between the layers the memory limit is read again, with the
+            // layer's work gone; the reduction has no disk to move to.
+            if let Some(m) = memory {
+                let held = ex.held() + memo_bytes(&memo);
+                if m.over(held) {
+                    stats.states = ex.rows.len();
+                    return Err(
+                        m.reason(held, &format!("after the layer at depth {}", stats.depth))
+                    );
+                }
+                since = m.resident();
+            }
         }
 
         // ======== the cycle condition ========
@@ -2025,7 +2452,7 @@ fn search_inner(
         ));
     }
     times.lap("the explicit search");
-    graph_phase(spec, &mut succ, ex, want_graph, &mut times, None)
+    graph_phase(spec, &mut succ, ex, want_graph, &mut times, None, memory)
 }
 
 /// ======== the temporal properties, on the full graph ========
@@ -2033,6 +2460,7 @@ fn search_inner(
 /// Every temporal property is decided on the graph the search recorded:
 /// the search alone settles those made of safety conjuncts alone, under no
 /// fairness; the rest is `--prove`'s search.
+#[allow(clippy::too_many_arguments)]
 fn graph_phase(
     spec: &Spec,
     succ: &mut Gen,
@@ -2040,9 +2468,18 @@ fn graph_phase(
     want_graph: bool,
     times: &mut crate::bmc::Times,
     facts: Option<Vec<Facts>>,
+    memory: Option<&Memory>,
 ) -> Result<Verdict, String> {
     let mut proved = Vec::new();
     if want_graph {
+        // The memory limit, read before the graph is built from the
+        // search's record: both are held at once while it is.
+        if let Some(why) = memory.and_then(|m| {
+            m.over(0)
+                .then(|| m.reason(0, "before the state graph is built"))
+        }) {
+            return Err(why);
+        }
         // The search's record is not needed past this point: the graph is
         // its copy.
         let graph = to_graph(ex, spec.vars.clone())?;
@@ -2107,6 +2544,7 @@ fn graph_phase(
                         &consts,
                         &mut pstats,
                         &mut sstats,
+                        memory,
                     )
                     .map_err(|e| match e {
                         Stop::Unknown(w) => format!("`{name}`: {w}"),
@@ -2791,9 +3229,12 @@ fn to_graph(ex: Explored, vars: Vec<Name>) -> Result<Graph, String> {
         whole,
         initial,
         out,
+        disk,
+        echo,
     } = ex;
-    // What found the states is done with, before the graph is built.
-    drop((index, parent, whole));
+    // What found the states is done with, before the graph is built: the
+    // index and the parents, the echo, and the disk's files with them.
+    drop((index, parent, whole, echo, disk));
     let tables = tables.into_iter().map(|t| t.values.into_values()).collect();
     let n = rows.len();
     let mut edges: Vec<(u32, u32)> = Vec::new();
@@ -2999,4 +3440,123 @@ fn facts_differ(pass: &[Facts], threads: &[Facts], graph: &Graph) -> Option<Stri
         }
     }
     (!why.is_empty()).then(|| why.iter().take(8).cloned().collect::<Vec<_>>().join("; "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Disk, Explored, Projections, Spec, SpecRoles};
+    use nixie_tla_syntax::RoleSource;
+
+    /// A full disk is named by the spill: the error says the disk is full
+    /// and where, and nothing of the record moved – the chunks stay until
+    /// the disk has them.
+    #[test]
+    fn a_full_disk_is_named_by_the_spill() {
+        let src = "---- MODULE One ----\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1\nInv == x >= \
+                   0\nSpec == Init /\\ [][Next]_x\n====\n";
+        let spec = nixie_tla_syntax::LoadedSpec::single(
+            nixie_tla_syntax::parse_file(src).expect("parses"),
+        );
+        let module = spec.root_module().expect("a root module");
+        let roles = SpecRoles {
+            init: vec![RoleSource::Name {
+                name: "Init".to_string(),
+                home: module,
+                through: Vec::new(),
+            }],
+            next: RoleSource::Name {
+                name: "Next".to_string(),
+                home: module,
+                through: Vec::new(),
+            },
+            inv: &[],
+            constraints: &[],
+            subscript: None,
+        };
+        let config = nixie_tla_syntax::parse_config("SPECIFICATION Spec").expect("config parses");
+        let prepared = Spec::prepare(
+            &spec,
+            module,
+            &roles,
+            &["Inv".to_string()],
+            &[],
+            &[],
+            &config,
+        )
+        .expect("prepares");
+        assert_eq!(prepared.invariant_reads, vec![Some(vec![0])]);
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        // Two records of eight bytes fit; a chunk's sixty-four do not.
+        let disk = Disk::new(dir.path(), 1).expect("the disk").with_ceiling(16);
+        let mut ex = Explored::new(1, false, Explored::boxed(disk));
+        let mut memo = vec![Projections::default()];
+        let push = |ex: &mut Explored, memo: &mut Projections, i: u32| {
+            let env: nixie_tla::Env = [(
+                nixie_tla::kera::Name::from("x"),
+                nixie_tla::Value::Int(i128::from(i)),
+            )]
+            .into_iter()
+            .collect();
+            let row = ex.row(&prepared.vars, &env).expect("a row");
+            ex.push(i, &row, i.wrapping_sub(1));
+            memo.keep(i, &[0], |j| ex.rows.row(j as usize));
+        };
+        for i in 0..200u32 {
+            push(&mut ex, &mut memo[0], i);
+        }
+        let e = ex
+            .spill(1, &mut memo, &prepared)
+            .expect_err("the disk is full");
+        assert!(e.starts_with("the disk is full: "), "{e}");
+        assert!(e.contains(&dir.path().display().to_string()), "{e}");
+        assert_eq!(
+            (ex.rows.base(), ex.rows.len(), ex.parent.len()),
+            (0, 200, 200)
+        );
+        assert!(memo[0].holds(&[7], &[0], |j| ex.rows.row(j as usize)));
+        // A wider ceiling: the chunk goes, and the memo forgets it.
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        let disk = Disk::new(dir.path(), 1)
+            .expect("the disk")
+            .with_ceiling(1 << 20);
+        let mut ex = Explored::new(1, false, Explored::boxed(disk));
+        let mut memo = vec![Projections::default()];
+        for i in 0..200u32 {
+            push(&mut ex, &mut memo[0], i);
+        }
+        assert_eq!(ex.chunks_to_fit(200, usize::MAX), 0, "nothing needs to go");
+        assert_eq!(ex.chunks_to_fit(200, ex.held() - 10), 1);
+        assert_eq!(ex.chunks_to_leave(200, 100), 2);
+        assert_eq!(ex.chunks_to_leave(200, 8), 3);
+        assert_eq!(
+            ex.spill(3, &mut memo, &prepared).expect("the spill writes"),
+            192
+        );
+        assert_eq!(
+            (ex.rows.base(), ex.rows.len(), ex.parent.len()),
+            (192, 200, 8)
+        );
+        assert_eq!(ex.disk_bytes(), 192 * 8);
+        assert!(!memo[0].holds(&[7], &[0], |j| ex.rows.row(j as usize)));
+        assert!(memo[0].holds(&[195], &[0], |j| ex.rows.row(j as usize)));
+        // The states on the disk are read back by their numbers, with their
+        // parents, and the index knows the rest alone.
+        let five = ex.state(&prepared.vars, 5).expect("reads");
+        assert_eq!(
+            five.get(&nixie_tla::kera::Name::from("x")),
+            Some(&nixie_tla::Value::Int(5))
+        );
+        assert_eq!(ex.parent_of(5).expect("reads"), 4);
+        assert_eq!(ex.parent_of(0).expect("reads"), u32::MAX);
+        assert!(ex.index.find(&ex.rows, &[5]).is_none());
+        assert_eq!(ex.index.find(&ex.rows, &[195]), Some(195));
+        assert_eq!(ex.path(&prepared.vars, 196).expect("reads").len(), 197);
+        drop(ex);
+        assert_eq!(
+            std::fs::read_dir(dir.path())
+                .map(|d| d.count())
+                .unwrap_or(0),
+            0
+        );
+    }
 }

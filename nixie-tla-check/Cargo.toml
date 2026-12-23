@@ -117,6 +117,9 @@ workspace = true
 [dev-dependencies]
 nixie-tla-syntax = { workspace = true }
 num-bigint = { workspace = true, features = ["std"] }
+# The explicit engine's tests of the disk (`--disk`): a directory of the
+# test's own, removed with it.
+tempfile = { workspace = true }
 # Integration tests: one binary (see tests/main.rs), plus files
 # that install a global allocator or mutate the process environment,
 # which keep a process of their own under `cargo test`.

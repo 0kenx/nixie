@@ -173,6 +173,41 @@ struct Args {
     /// `FILE` as TLC's `-dump dot,actionlabels` does, every step under the
     /// name of the action that took it.
     dump: Option<PathBuf>,
+    /// `--max-memory=SIZE` with `--engine=explicit`: the most the process
+    /// may hold for the search, in bytes.
+    max_memory: Option<u64>,
+    /// `--disk=DIR` with `--engine=explicit`: move the states found earliest
+    /// to `DIR` when the memory limit is reached, instead of stopping.
+    disk: Option<PathBuf>,
+    /// `--disk-after-states=N` with `--disk`: move states to the disk once
+    /// more than `N` are held in memory besides the frontier, whatever the
+    /// memory.
+    disk_after_states: Option<usize>,
+}
+
+/// `--max-memory=SIZE`: a whole number of bytes, or one with a unit – `K`,
+/// `M`, `G`, `T`, a `B` after it allowed – each a power of 1024, as TLC's
+/// `-Xmx` and the JVM's read them.
+fn parse_size(s: &str) -> Result<u64, String> {
+    let bad = || {
+        format!(
+            "`--max-memory` needs a size: a whole number of bytes, or one with K, M, G or T, not `{s}`"
+        )
+    };
+    let digits = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let (number, unit) = s.split_at(digits);
+    let number: u64 = number.parse().map_err(|_| bad())?;
+    let power = match unit.trim().to_ascii_uppercase().as_str() {
+        "" | "B" => 0,
+        "K" | "KB" | "KIB" => 10,
+        "M" | "MB" | "MIB" => 20,
+        "G" | "GB" | "GIB" => 30,
+        "T" | "TB" | "TIB" => 40,
+        _ => return Err(bad()),
+    };
+    number
+        .checked_shl(power)
+        .ok_or_else(|| format!("`--max-memory={s}` is more than a size can be"))
 }
 
 /// How `--reduce` expands a state.
@@ -263,6 +298,21 @@ OPTIONS:
                         reached with its variables, every step generated under the
                         name of the action that took it, as TLC names it. The
                         whole graph, so not with --reduce or --induct
+    --max-memory=SIZE   with --engine=explicit: the most the process may hold for the
+                        search; SIZE is bytes, or K, M, G, T (powers of 1024).
+                        Read between layers and within one, after the preparation
+                        and in the liveness search; reached = Unknown, with the
+                        states found and the reason, never a verdict. Off by default
+    --disk=DIR          with --engine=explicit, --max-memory or --disk-after-states:
+                        when the limit is reached, move the states found earliest
+                        to DIR instead of stopping – the same verdicts, counts and
+                        traces as in memory, at any --workers; the files are removed
+                        at exit; a full disk is an error. Invariants, action
+                        invariants and properties' safety conjuncts only: not with
+                        --reduce, --dump, or a property decided on the full graph
+    --disk-after-states=N   with --disk: move states to the disk once more than N are
+                        held in memory besides the frontier, whatever the memory
+                        (a repeatable run of the disk)
     --output-traces     write example<k>.itf.json (simulate)
     --no-cfg            accepted, no effect (a .cfg is not read by default)
     -h, --help          this text
@@ -365,6 +415,9 @@ fn parse_args() -> Result<Args, String> {
         reduce: Reduce::None,
         induct: false,
         dump: None,
+        max_memory: None,
+        disk: None,
+        disk_after_states: None,
     };
     let mut spec: Option<PathBuf> = None;
     for arg in it {
@@ -427,6 +480,14 @@ fn parse_args() -> Result<Args, String> {
                 "paranoid" => a.paranoid = true,
                 "induct" => a.induct = true,
                 "dump" => a.dump = Some(PathBuf::from(need(value)?)),
+                "max-memory" => a.max_memory = Some(parse_size(&need(value)?)?),
+                "disk" => a.disk = Some(PathBuf::from(need(value)?)),
+                "disk-after-states" => {
+                    a.disk_after_states =
+                        Some(need(value)?.parse().map_err(|_| {
+                            "`--disk-after-states` needs a whole number".to_string()
+                        })?);
+                }
                 "no-stutter" => a.no_stutter = true,
                 "prove" => {
                     a.prove = Some(match value {
@@ -1397,6 +1458,29 @@ fn run(args: &Args) -> u8 {
         );
         return EXIT_SYSTEM;
     }
+    // The memory limit and the disk are the explicit search's: a bounded
+    // unrolling holds the solver's clauses, not states, and a limit on them
+    // is the solver's own budget.
+    if !args.explicit
+        && (args.max_memory.is_some() || args.disk.is_some() || args.disk_after_states.is_some())
+    {
+        eprintln!(
+            "error: --max-memory, --disk and --disk-after-states need --engine=explicit: a \
+             bounded unrolling holds no states to limit or to move"
+        );
+        return EXIT_SYSTEM;
+    }
+    if args.disk.is_none() && args.disk_after_states.is_some() {
+        eprintln!("error: --disk-after-states needs --disk=DIR: there is no disk to move to");
+        return EXIT_SYSTEM;
+    }
+    if args.disk.is_some() && args.max_memory.is_none() && args.disk_after_states.is_none() {
+        eprintln!(
+            "error: --disk needs --max-memory=SIZE, to say when the memory is reached, or \
+             --disk-after-states=N: otherwise no state would ever move to it"
+        );
+        return EXIT_SYSTEM;
+    }
     if args.explicit {
         return run_explicit(
             args,
@@ -2080,6 +2164,7 @@ fn run_explicit(
     // `Spec` keeps what it was lowered from, for the threads to lower
     // again), and a closure cannot say so.
     fn lower<'a>(
+        limit: Option<u64>,
         spec: &'a nixie_tla_syntax::LoadedSpec,
         module: &'a nixie_tla_syntax::Module,
         roles: &'a SpecRoles<'a>,
@@ -2088,8 +2173,18 @@ fn run_explicit(
         config: &'a nixie_tla_syntax::TlcConfig,
         inv: &'a [String],
     ) -> Result<explicit::Spec, u8> {
-        match explicit::Spec::prepare(spec, module, roles, inv, properties, fairness, config) {
+        match explicit::Spec::prepare_limited(
+            limit, spec, module, roles, inv, properties, fairness, config,
+        ) {
             Ok(p) => Ok(p),
+            Err(e @ nixie_tla_check::bmc::SetupError::Memory { .. }) => {
+                // A limit this side of the specification is `Unknown`: no
+                // state was searched, and the reason is said.
+                eprintln!("undecided: {e}");
+                println!("The outcome is: Unknown");
+                println!("EXITCODE: ERROR ({EXIT_SYSTEM})");
+                Err(EXIT_SYSTEM)
+            }
             Err(e) => {
                 eprintln!("{e}");
                 println!("EXITCODE: ERROR ({})", exit_for(&e));
@@ -2097,7 +2192,16 @@ fn run_explicit(
             }
         }
     }
-    let whole = match lower(spec, module, roles, properties, fairness, config, inv) {
+    let whole = match lower(
+        args.max_memory,
+        spec,
+        module,
+        roles,
+        properties,
+        fairness,
+        config,
+        inv,
+    ) {
         Ok(p) => p,
         Err(code) => return code,
     };
@@ -2125,6 +2229,31 @@ fn run_explicit(
             return EXIT_SYSTEM;
         }
     }
+    if let Some(dir) = &args.disk {
+        // The disk is for the search that finds the states whole: the
+        // reduction replays it, the dump writes every state of one
+        // thread's walk, and a property decided on the graph needs every
+        // state at random.
+        let why = if reduce {
+            Some("--reduce replays the search from its first state")
+        } else if args.dump.is_some() {
+            Some("--dump writes every state of the one thread's walk")
+        } else if whole.wants_graph() {
+            Some(
+                "a temporal property is decided on the full state graph, which needs every \
+                 state at random",
+            )
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            eprintln!(
+                "error: --disk={} cannot go with this run: {why}",
+                dir.display()
+            );
+            return EXIT_SYSTEM;
+        }
+    }
     let opts = explicit::Options {
         check_deadlock: check_deadlocks,
         max_states: args
@@ -2135,6 +2264,9 @@ fn run_explicit(
         reduce,
         audit: args.reduce == Reduce::Audit,
         dump: args.dump.clone(),
+        max_memory: args.max_memory,
+        disk: args.disk.clone(),
+        disk_after_states: args.disk_after_states,
     };
     println!(
         "checking by explicit-state search: {}{}{}",
@@ -2226,6 +2358,23 @@ fn run_explicit(
         println!(
             "  on {} thread(s): {} layer(s) of {} shared, the rest the calling thread's own",
             args.workers, stats.shared_layers, stats.depth
+        );
+    }
+    if stats.spilled > 0 {
+        println!(
+            "  {} state(s) moved to {} as the search went, {} at the most; removed at exit",
+            stats.spilled,
+            args.disk
+                .as_ref()
+                .map_or_else(|| "-".to_string(), |p| p.display().to_string()),
+            explicit::describe_bytes(stats.disk_bytes)
+        );
+    }
+    if let (Some(limit), Some(peak)) = (args.max_memory, stats.peak_bytes) {
+        println!(
+            "  memory: {} at the most, of {} allowed",
+            explicit::describe_bytes(peak),
+            explicit::describe_bytes(limit)
         );
     }
     if stats.invariant_memo_hits > 0 {
@@ -2437,6 +2586,8 @@ fn exit_for(e: &SetupError) -> u8 {
         // malformed role, which is 75. The property is fine; the *question*
         // was asked with the wrong flag, and that is a usage error.
         SetupError::Level { found, .. } if found == "a temporal formula" => EXIT_SYSTEM,
+        // The memory limit reached while preparing is the run's `Unknown`.
+        SetupError::Memory { .. } => EXIT_SYSTEM,
         SetupError::NoSuchDefinition(_)
         | SetupError::Lower { .. }
         | SetupError::Encode { .. }

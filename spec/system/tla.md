@@ -577,6 +577,59 @@ rather than slipping through a catch-all.
     cannot name, or that is every variable, is evaluated on every step.
     The table is the layer's own and the thread's own, and nothing of it
     is reported: which thread sees which step is not a thing a run says.
+20. **The memory limit and the disk** (`--max-memory=SIZE`, with
+    `--engine=explicit`; `--disk=DIR` with it or with
+    `--disk-after-states=N`): the states are kept exact, so a search holds
+    every one it found; a limit is the most the process may hold for it,
+    in bytes or in `K`, `M`, `G`, `T` (powers of 1024), off by default. It
+    SHALL be read as the process's resident size, and past it the search
+    is `Unknown`, with the states found and the reason, never a verdict –
+    between layers, once the layer's work is gone; within a layer, at
+    every chunk of states a thread takes; after the preparation, so that a
+    specification that does not fit before its first state is refused
+    there; and in the search over the state graph, once its product is
+    built. Within a layer the search also reads its own share of the
+    memory – what its tables hold past what they held when it began – and
+    a layer whose work outgrows the limit is left. With `--disk=DIR`, past
+    the limit the search moves the states it found earliest to `DIR`
+    instead of ending: the earliest whole chunks of rows, the frontier's
+    rows staying in memory, until its share is under half the limit, and
+    the seen-state index and the invariants' memo are rebuilt over what
+    stays. What the memo forgets is evaluated again, and no answer rests
+    on what it holds. On the disk the states are two files: their rows and
+    parents by number, for a trace, and their rows sorted into runs, one
+    per spill. A successor whose state has moved to the disk is a
+    candidate of its layer like any other, and at the merge the layer's
+    candidates SHALL be asked of the disk once, sorted by row and merged
+    against every run in one pass of sequential reads: never a read per
+    state. Past sixteen runs they are merged into one. Two things keep a
+    layer's work to its new states. A filter of the disk's rows, in memory
+    (ten bits a state), says of a row that the disk does not hold it –
+    certain – or that it may: a thread checks a successor at once where the
+    filter says the disk does not hold it, and otherwise offers it
+    unchecked, and the merge checks the state itself, in the search's
+    order, where the disk turns out not to hold it; no answer rests on the
+    filter. And the states a merge finds again on the disk are kept in
+    memory, by their rows and numbers, for the layers that follow, to a
+    quarter of a million of them, when the table starts over: a step back
+    to a state on the disk is resolved in memory from the second time on,
+    and what the
+    filter and the table hold is counted with the search's tables. `--disk-after-states`
+    moves states by count alone – once more than `N` are held in memory
+    besides the frontier – for a repeatable run. The verdicts, the states
+    found, the states generated, the depth and the traces of a search on
+    the disk SHALL be those of the search in memory on every number of
+    threads; the invariants' evaluations are its own, a forgotten memo's
+    being made again. With the options off nothing SHALL be read or
+    counted. A layer's own work stays in memory: a layer
+    that does not fit the limit is `Unknown` with its count. The disk is
+    for invariants, action invariants and the safety conjuncts of the
+    properties: a property decided on the full state graph, the reduction
+    (15) and the dump each need every state at random or the search from
+    its first state, and a run with one of those is refused by name. The
+    run's files are under `DIR`, in a directory of its own, and are removed
+    when the run ends; a write that fails ends the search as `Unknown`
+    naming the disk full when it is.
 
 ## 5. The encoding
 
