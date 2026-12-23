@@ -769,13 +769,16 @@ rather than slipping through a catch-all.
     written, is no read of `x`: the successor is kept as having `x` as it
     was. `x'` read after that is a read of `x`; an `x'` assigned otherwise
     is a function of what was read already. A walk that ended in an error,
-    or was stopped before its last successor, is not kept. The bound and the
+    or was stopped before its last successor, is not kept. The set a
+    quantifier above the actions chooses from is a function of its reads
+    too, and SHALL be kept by them, under the values of the binders around
+    it that it mentions. The bound and the
     judgement of whether an action is looked up at all are those of (21).
     The states found and generated, their order, the traces and the actions'
     names SHALL be those of a search that keeps nothing; the enumeration
     that counts the evaluations of a coverage keeps nothing.
     `NIXIE_TLA_DEBUG_READS=1` makes every walk as well, and refuses
-    (`Unknown`) where it finds other steps.
+    (`Unknown`) where it finds other steps, or another set.
 
 ## 5. The encoding
 

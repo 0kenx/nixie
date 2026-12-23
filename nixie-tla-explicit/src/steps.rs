@@ -13,6 +13,10 @@
 //! `UNCHANGED x` is no read of `x`: the successor is kept as having `x` as it
 //! was, whatever that is. A walk that reads `x'` after it has read `x`.
 //!
+//! The sets the quantifiers above the leaves choose from are kept the same
+//! way, each a leaf of its own: a state is asked for all of them, and most
+//! read little of it.
+//!
 //! What is kept only grows and is shared by the search's threads. Whether an
 //! action's leaves are looked up at all is each thread's to judge, by trials
 //! of it ([`super::reads::Gauge`]).
@@ -72,13 +76,18 @@ impl Leaf {
 /// What one walk found: the terms it evaluated, and its successors in order,
 /// as numbers. A successor is its action, under [`ACTION`], and then each
 /// variable the step assigns and does not leave as it was, by its place among
-/// the variables, with the number of its value.
+/// the variables, with the number of its value. Of a set a choice is made
+/// from it is the set, under [`SET`].
 pub(super) struct Taken {
     work: u32,
     to: Box<[(u32, u32)]>,
 }
 
 const ACTION: u32 = u32::MAX;
+
+/// Before the number of a set a choice is made from, which is all its
+/// [`Taken`] holds. No variable has this place.
+const SET: u32 = u32::MAX - 1;
 
 /// A successor. The variables are those the step assigns and does not leave
 /// as they were.
@@ -269,10 +278,41 @@ impl Mine {
                 numbers.push((at as u32, v));
             }
         }
-        let own = size_of_val::<[_]>(&numbers);
+        self.put(leaf, reads, env, work, numbers);
+    }
+
+    /// The set kept as `taken`, by [`Self::keep_set`].
+    pub(super) fn set(&self, taken: &Taken) -> Option<&Value> {
+        match *taken.to {
+            [(SET, v)] => self.all.of.values().value(v),
+            _ => None,
+        }
+    }
+
+    /// Keep that `leaf`, a set a choice is made from, was found to be `set` in
+    /// `env` by evaluating `work` terms that read `reads`.
+    pub(super) fn keep_set(
+        &mut self,
+        leaf: usize,
+        reads: &[Arc<Read>],
+        env: &Env,
+        work: u64,
+        set: &Value,
+    ) {
+        let values = self.all.of.values();
+        if values.full() {
+            return;
+        }
+        if let Some(v) = values.number(set) {
+            self.put(leaf, reads, env, work, vec![(SET, v)]);
+        }
+    }
+
+    fn put(&mut self, leaf: usize, reads: &[Arc<Read>], env: &Env, work: u64, to: Vec<(u32, u32)>) {
+        let own = size_of_val::<[_]>(&to);
         let taken = Taken {
             work: u32::try_from(work).unwrap_or(u32::MAX),
-            to: numbers.into(),
+            to: to.into(),
         };
         let tree = &self.leaves[leaf].tree;
         if self
@@ -280,7 +320,7 @@ impl Mine {
             .of
             .keep(tree, reads, taken, env, None, self.hashes.get_mut())
         {
-            values.add(own);
+            self.all.of.values().add(own);
         }
     }
 }
