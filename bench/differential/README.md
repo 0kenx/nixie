@@ -165,10 +165,13 @@ The pre-validation verdict-only table (for continuity with older notes):
 | main (`ebbced38`)                | 123 | 119 |  4    | 147 |
 | integrate post-vhard7-fix (`d293d91db`) | 124 | 120 | 4 | 146 |
 
-The 4 disagreements on main (`storecomm_t3`, `bench_679`, `ext_con_064`,
-`xs_8_13`) are pre-existing on `main`, pinned as `#[ignore]`d guards in
-`nixie-solver/tests/known_unsound_regressions.rs`, so the gate's non-zero exit
-(those 4) is acceptable for merge: every disagreement is a documented guard.
+The 4 disagreements on `main` at the time (`storecomm_t3`, `bench_679`,
+`ext_con_064`, `xs_8_13`) are long fixed: the guards in
+`nixie-solver/tests/known_unsound_regressions.rs` are live tests that fail
+on a `sat`, and all four answer `unsat` on every run since (measured on
+2026-12-23, unseeded and under ten seeds). A non-zero exit is therefore
+acceptable for merge no longer: it is a wrong verdict, whatever the
+instance.
 
 Strategic read: v0.3.2 is **not** the gold standard – it is a net *regression*
 on trusted solves (97 < 104), so "faithful to v0.3.2" is a statement about

@@ -124,9 +124,11 @@ documented. Each rule names the decision behind it.
    `#[expect(clippy::expect_used, reason = "…")]` – reviewed once, silent
    after (ADR [0008](../ADRs/0008-lint-policy.md)).
 4. **Public API ratchet**: `scripts/unreachable_pub.py` + `just audit-pub`
-   count the public items no other crate names; the count may fall freely
-   and may not rise above the ceiling recorded in the recipe. The number is
-   a ratchet, not a target – the report is what a reader uses.
+   count the public items no other crate names – and not a type that is
+   only the type of a public field of an item another crate names, which
+   is reached with it; the count may fall freely and may not rise above
+   the ceiling recorded in the recipe. The number is a ratchet, not a
+   target – the report is what a reader uses.
 5. **Documentation**: a public item of a crate with `#![warn(missing_docs)]`
    carries a doc comment; a module allowed to lack them says why.
 6. **Unsafe**: a library crate denies or forbids `unsafe_code` at its

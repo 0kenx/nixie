@@ -698,12 +698,12 @@ fn check_assuming_with_core_lra_strict_bounds() {
 /// orchestrator hands it to the bit-vector engine, whose own configuration
 /// would otherwise name none (issue #294).
 #[test]
-#[allow(clippy::field_reassign_with_default)] // `SatKnobs` has a field of a type private to its crate, so outside it no literal can be written
 fn the_configurations_seed_reaches_the_bit_vector_engine() {
-    let mut sat_knobs = nixie_sat::SatKnobs::default();
-    sat_knobs.rng_seed = Some(7);
     let seeded = Solver::with_config(SolverConfig {
-        sat_knobs,
+        sat_knobs: nixie_sat::SatKnobs {
+            rng_seed: Some(7),
+            ..nixie_sat::SatKnobs::default()
+        },
         ..SolverConfig::default()
     });
     assert_eq!(seeded.sat.config().knobs.rng_seed, Some(7));
