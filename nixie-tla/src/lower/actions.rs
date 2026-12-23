@@ -47,6 +47,55 @@ pub struct ActionMark<'a> {
     pub inlined: Option<Inlined<'a>>,
     /// A disjunction as written with `\/`, which TLC splits.
     pub disjunction: bool,
+    /// Where the node is written, when it is an operand of such a
+    /// disjunction: what tells two disjuncts of one definition apart.
+    pub written: Option<Written>,
+    /// Where the expression this node was lowered from is written, for one
+    /// the walk may stop at: an operand of a disjunction, the body of an
+    /// `\E` or a `LET`, the application of a definition. What TLC gives as
+    /// the action's place.
+    pub site: Option<Written>,
+}
+
+/// Where an expression is written: its module, and its first line and
+/// column there, and its last.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Written {
+    /// The module.
+    pub module: Name,
+    /// The line, from 1.
+    pub line: u32,
+    /// The column, from 1.
+    pub column: u32,
+    /// The line of its last character.
+    pub end_line: u32,
+    /// The column of its last character.
+    pub end_column: u32,
+}
+
+impl Written {
+    /// Where `span` is in `module`.
+    #[must_use]
+    pub fn of(module: &Module, span: nixie_tla_syntax::Span) -> Self {
+        Self {
+            module: Name::from(module.name.name.as_str()),
+            line: span.start.line,
+            column: span.start.col,
+            end_line: span.end.line,
+            // The span ends one past its last character.
+            end_column: span.end.col.saturating_sub(1).max(1),
+        }
+    }
+
+    /// Where `e` is in `module`, inside its parentheses, as TLC places an
+    /// expression.
+    #[must_use]
+    pub fn inside(module: &Module, mut e: &Expr) -> Self {
+        while let nixie_tla_syntax::ExprKind::Paren(inner) = &e.kind {
+            e = inner;
+        }
+        Self::of(module, e.span)
+    }
 }
 
 /// The lowered body of a definition, and how TLC's walk takes it.
@@ -74,6 +123,12 @@ pub enum Inlined<'a> {
         /// a model's definitions are applied by the hundred thousand. Empty
         /// for an application without arguments, which nothing asks it of.
         bound: Arc<[String]>,
+        /// The definition's body, as written, and where; `None` for one that
+        /// is not at hand.
+        body: Option<(&'a Expr, Written)>,
+        /// Where what the body's walk comes to first is written: the body
+        /// itself, or what a `LET` or another definition leads it to.
+        at: Option<Written>,
     },
     /// A member of an instance that substitutes for the instantiated module's
     /// declarations: SANY wraps such a body in a substitution node, and TLC
@@ -141,9 +196,23 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// Mark `t` as the lowered body of `inlined` ([`Self::mark_disjunction`]
-    /// for how two marks on one node stand).
-    pub(crate) fn mark_inlined(&mut self, t: &KeraRef, inlined: Inlined<'a>) {
+    /// Mark `t`, an operand of a disjunction as written, with where it is.
+    pub(crate) fn mark_operand(&mut self, t: &KeraRef, written: Written) {
+        if self.action_marks.is_some() && !self.may_be_a_step(t) {
+            return;
+        }
+        if let Some(marks) = self.action_marks.as_mut() {
+            let mark = &mut marks
+                .entry(Arc::as_ptr(t))
+                .or_insert_with(|| (Arc::clone(t), ActionMark::default()))
+                .1;
+            mark.site.get_or_insert_with(|| written.clone());
+            mark.written.get_or_insert(written);
+        }
+    }
+
+    /// Mark `t` with where the expression it was lowered from is written.
+    pub(crate) fn mark_site(&mut self, t: &KeraRef, site: Written) {
         if self.action_marks.is_some() && !self.may_be_a_step(t) {
             return;
         }
@@ -152,8 +221,46 @@ impl<'a> Lowerer<'a> {
                 .entry(Arc::as_ptr(t))
                 .or_insert_with(|| (Arc::clone(t), ActionMark::default()))
                 .1
-                .inlined
-                .get_or_insert(inlined);
+                .site
+                .get_or_insert(site);
+        }
+    }
+
+    /// Mark `t` as the lowered body of `inlined` ([`Self::mark_disjunction`]
+    /// for how two marks on one node stand).
+    pub(crate) fn mark_inlined(&mut self, t: &KeraRef, inlined: Inlined<'a>) {
+        if self.action_marks.is_some() && !self.may_be_a_step(t) {
+            return;
+        }
+        if let Some(marks) = self.action_marks.as_mut() {
+            let mark = &mut marks
+                .entry(Arc::as_ptr(t))
+                .or_insert_with(|| (Arc::clone(t), ActionMark::default()))
+                .1;
+            match (&mark.inlined, inlined) {
+                // The first definition whose body this is: what the walk
+                // comes to inside it is placed there, and what is marked
+                // from here on is the application.
+                (None, mut inlined) => {
+                    let inner = mark.site.take();
+                    if let Inlined::Applied { body, at, .. } = &mut inlined {
+                        *at = inner.or_else(|| body.as_ref().map(|(_, w)| w.clone()));
+                    }
+                    mark.inlined = Some(inlined);
+                }
+                // A substituted body is one action whatever it holds,
+                // another instance's member above all.
+                (Some(_), whole @ Inlined::Whole(_)) => {
+                    mark.site = None;
+                    mark.inlined = Some(whole);
+                }
+                // `Foo == Bar(x)`: the application is `Foo`'s body.
+                (Some(_), Inlined::Applied { body, .. }) => {
+                    if let Some((_, place)) = body {
+                        mark.site.get_or_insert(place);
+                    }
+                }
+            }
         }
     }
 }

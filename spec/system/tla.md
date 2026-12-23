@@ -91,7 +91,10 @@ rather than slipping through a catch-all.
 6. A `SPECIFICATION` conjunct guarded by the configuration's constants –
    `Fair => WF_v(A)`, `IF Fair THEN … ELSE …` – is settled before it is
    classified (`safety_form_under`): the conjunct a true guard leaves, or
-   nothing. Inside a quantified fairness clause a condition on the bound
+   nothing. A constant of a module read through an instance is what the
+   instance puts in its place, the `WITH` or the same name where the
+   `INSTANCE` is written; only the root's constants are the
+   configuration's. Inside a quantified fairness clause a condition on the bound
    values (`IF p \in Leaders THEN WF_v(A(p)) ELSE WF_v(B(p))`) is decided
    per instance; one that reads the state is refused. A guard written as a
    disjunction with a formula of the constants – `~On \/ (WF … /\ SF …)`,
@@ -109,7 +112,13 @@ rather than slipping through a catch-all.
    conjuncts are classified in the instanced module, and the roles, the
    subscript and the fairness are lowered through `Y` (`RoleSource::through`,
    `FairnessClause::through`), through each of a chain where `Y!Spec` is a
-   member of another. Its steps are `UnnamedAction`, as TLC has them. A
+   member of another. An **unnamed** `INSTANCE M WITH …` is a step of the
+   same path (`unnamed_instance`): a `Spec`, or a property, that is `M`'s is
+   read under the substitution, and is visible in a module that extends the
+   one the instance is written in (`visible_definition`), unless the
+   instance is `LOCAL`. Its steps are `UnnamedAction`, as TLC has them. A
+   state-level member written in the formula (`I!Init /\ [][I!Next]_v`) is
+   an initial predicate, and the steps are `I!Next`. A
    parameterised instance's member (`IM(y)!Spec`) is declined. A named
    instance is its module's own (`Lowerer::instance`): two modules may each
    name one `K`. So is every name read inside an instance: a definition, a
@@ -415,9 +424,12 @@ rather than slipping through a catch-all.
     `Next`. A role read in a module that extends the model – every
     `<Model>Checks.tla` – is entered and split the same way, SANY wrapping
     none of an `EXTENDS`' definitions in a substitution node; it was one
-    action, `Next`, every step of it. An `\E` whose bound reads a binder is
-    split or whole as TLC can
-    enumerate the bound with no state under that binding. The lowerer
+    action, `Next`, every step of it. A definition the configuration
+    replaces (`Pop <- Mut_Pop`) is entered under the name of the one put in
+    its place. An `\E` whose bound reads a binder is split or whole as TLC
+    can enumerate the bound with no state under that binding. A model value
+    is written by its bare name (`Value::as_tlc`), where a trace and the ITF
+    file show the string it is kept as, `"ModelValue_o"`. The lowerer
     leaves the marks the engine reads (`nixie-tla/src/lower/actions.rs`),
     each holding its node until the term's marks are taken – an address
     alone is another node's once the first is dropped – and they follow
@@ -431,6 +443,20 @@ rather than slipping through a catch-all.
     written `[p1 |-> …, c1 |-> …]` is a member of `[Threads -> States]`.
     The file is
     the whole graph, so `--dump` is refused with `--reduce` and `--induct`.
+
+    `--coverage` reports, per action of that same split, the distinct states
+    it was the first to reach and the successors it generated – what TLC's
+    `-coverage` heads each action with, and its numbers on one worker. A
+    disjunct that is no definition of its own is told from its siblings by
+    where it is written. Every action as written is listed, one that took no
+    step as *never taken*: the list is read before the folding, which
+    removes an action a constant turns off. The counts are those of the
+    one-threaded search on every N; of a search a violation ends, those up
+    to there. Counts per expression are not given: a term is lowered with
+    its definitions inlined, shared and memoised, and how often a part of it
+    is evaluated says nothing of the specification. Refused with `--reduce`,
+    whose search leaves steps out.
+
     The lowerer's work budget is a hundred times the encoder's
     (`explicit::LOWERING_BUDGET`, 10,000,000 steps per role): the encoder
     meets inlining that doubles at every level on a term it encodes once,
@@ -547,7 +573,11 @@ rather than slipping through a catch-all.
     what its threads have offered, by the state's values, and a thread
     that finds a successor among them takes its edge to the offer rather
     than read its constraints and invariants again and offer a second
-    candidate; the generation it found the state at is kept, and the state
+    candidate. Two threads that both looked before either offered make two
+    candidates of one state, and the first offer stands, so that no thread
+    takes edges to both. A state's fairness facts are laid out by its
+    successors as its thread recorded them, and the merge SHALL keep that
+    record as it is. The generation it found the state at is kept, and the state
     takes the earliest of its generations in the layer. The merge takes the
     candidates in order of frontier position, then successor position –
     the order the one-threaded search would have reached them in – and

@@ -208,7 +208,8 @@ impl<'m> RoleSource<'m> {
         }
     }
 
-    /// The named instances the role is read through, outermost first.
+    /// The instances the role is read through, outermost first: a named one
+    /// by its name, an unnamed one as [`unnamed_instance`] has it.
     #[must_use]
     pub fn through(&self) -> &[String] {
         match self {
@@ -222,18 +223,26 @@ impl<'m> RoleSource<'m> {
     pub fn describe(&self) -> String {
         match self {
             Self::Name { name, through, .. } => {
-                let mut path = through.clone();
-                path.push(name.clone());
+                let mut path = written(through);
+                path.push(name);
                 path.join("!")
             }
-            Self::Expr { expr, through, .. } if through.is_empty() => {
-                format!("{} (written inline)", brief(expr))
+            Self::Expr { expr, through, .. } => {
+                let mut path = written(through);
+                match bare_name(expr) {
+                    // A name the instanced module sees and does not define.
+                    Some(name) => {
+                        path.push(name);
+                        path.join("!")
+                    }
+                    None if path.is_empty() => format!("{} (written inline)", brief(expr)),
+                    None => format!(
+                        "{} (written inline, read through `{}`)",
+                        brief(expr),
+                        path.join("!")
+                    ),
+                }
             }
-            Self::Expr { expr, through, .. } => format!(
-                "{} (written inline, read through `{}`)",
-                brief(expr),
-                through.join("!")
-            ),
         }
     }
 }
@@ -275,6 +284,49 @@ pub struct VisibleDef<'m> {
     pub params: &'m [crate::ast::OpDecl],
     /// Its body.
     pub body: &'m Expr,
+    /// The **unnamed** instance it is visible through, with the module that
+    /// writes the instance, when it is a member of one: its body means what
+    /// it does under that instance's substitution, and a reader that takes
+    /// the body takes [`Self::through`] with it.
+    pub instance: Option<(&'m Module, &'m crate::ast::Instance)>,
+}
+
+impl VisibleDef<'_> {
+    /// The instances the body is read through, as [`RoleSource::through`]
+    /// names them: the unnamed one, or none.
+    #[must_use]
+    pub fn through(&self) -> Vec<String> {
+        self.instance
+            .map(|(_, i)| unnamed_instance(&i.module.name))
+            .into_iter()
+            .collect()
+    }
+}
+
+/// How a path of instances (`through`) names the unnamed `INSTANCE module`:
+/// by what no identifier is. A module instantiated twice without a name in
+/// one scope would define every name twice, which TLA+ forbids.
+#[must_use]
+pub fn unnamed_instance(module: &str) -> String {
+    format!("{UNNAMED}{module}")
+}
+
+/// The module of an unnamed instance, where `step` of a path is one.
+#[must_use]
+pub fn unnamed_instance_module(step: &str) -> Option<&str> {
+    step.strip_prefix(UNNAMED)
+}
+
+const UNNAMED: &str = "INSTANCE ";
+
+/// A path as the specification writes it: an unnamed instance adds nothing
+/// to a member's name.
+fn written(through: &[String]) -> Vec<&str> {
+    through
+        .iter()
+        .map(String::as_str)
+        .filter(|s| unnamed_instance_module(s).is_none())
+        .collect()
 }
 
 /// The modules whose definitions `module` sees by bare name, **dependency
@@ -310,7 +362,9 @@ pub fn extends_closure<'m>(spec: &'m LoadedSpec, module: &'m Module) -> Vec<&'m 
 
 /// The definition `name` resolves to in `module`'s scope, when a role may
 /// name it: a zero-argument operator definition of the module itself, of an
-/// **unnamed** instance, or of a module it transitively extends.
+/// **unnamed** instance, or of a module it transitively extends – an
+/// unnamed instance of one of those included, as `EXTENDS` re-exports what
+/// an instance defines, unless it is `LOCAL`.
 ///
 /// An unnamed `INSTANCE M WITH …` makes `M`'s members visible without a
 /// prefix, which is how model files are written (`MC.tla`: `INSTANCE
@@ -339,24 +393,26 @@ pub fn visible_definition<'m>(
                 module: m,
                 params,
                 body,
+                instance: None,
             }),
             _ => None,
         })
     };
-    if let Some(d) = own(module) {
-        return Some(d);
-    }
-    for u in &module.units {
-        if let UnitKind::Instance { instance, .. } = &u.kind
-            && let Some((_, target)) = spec
-                .modules
-                .iter()
-                .find(|(n, _)| *n == instance.module.name)
-            && let Some(d) = own(target)
-        {
-            return Some(d);
-        }
-    }
+    let instanced = |m: &'m Module| -> Option<VisibleDef<'m>> {
+        m.units.iter().find_map(|u| match &u.kind {
+            UnitKind::Instance { local, instance } if !local || std::ptr::eq(m, module) => {
+                let (_, target) = spec
+                    .modules
+                    .iter()
+                    .find(|(n, _)| *n == instance.module.name)?;
+                Some(VisibleDef {
+                    instance: Some((m, instance)),
+                    ..own(target)?
+                })
+            }
+            _ => None,
+        })
+    };
     // Nearest first: `module`, then what it extends in source order, then
     // what those extend. TLA+ forbids one name in two extended modules, so
     // the order decides only which is reported, and decides it the same way
@@ -364,7 +420,7 @@ pub fn visible_definition<'m>(
     extends_closure(spec, module)
         .iter()
         .rev()
-        .find_map(|m| own(m))
+        .find_map(|m| own(m).or_else(|| instanced(m)))
 }
 
 /// Why a `SPECIFICATION` formula could not be reduced to its safety fragment.
@@ -505,7 +561,7 @@ pub fn safety_form_under<'m>(
 
 /// [`safety_form_under`], with the configuration's replacements too:
 /// `replaced(name)` is the definition a `CONSTANT name <- Def` line of the
-/// configuration puts in `name`'s place, and the module it is written in.
+/// configuration puts in `name`'s place, as the root sees it.
 ///
 /// A conjunct guarded by a formula of the configuration's constants – `Fair
 /// => WF_vars(A)`, `IF Fair THEN … ELSE …`, with `~`, `/\`, `\/`, `=>`,
@@ -532,7 +588,7 @@ pub fn safety_form_configured<'m>(
     levels: &[(String, LevelReport)],
     name: &str,
     constant: &dyn Fn(&str) -> Option<bool>,
-    replaced: &dyn Fn(&str) -> Option<(&'m Module, &'m Expr)>,
+    replaced: &dyn Fn(&str) -> Option<VisibleDef<'m>>,
 ) -> Result<SafetyForm<'m>, BehaviorFormError> {
     let def = visible_definition(spec, module, name)
         .ok_or_else(|| BehaviorFormError::NoSuchDefinition(name.to_string()))?;
@@ -561,7 +617,7 @@ pub fn safety_form_configured<'m>(
         descended: 0,
     };
     let mut parts = Parts::default();
-    walk.conjuncts(def.module, def.body, &mut parts)?;
+    walk.conjuncts(&def, &mut parts)?;
     parts.finish(def.body)
 }
 
@@ -627,7 +683,7 @@ struct Walk<'s, 'f> {
     /// The configuration's boolean constants ([`safety_form_under`]).
     constant: &'f dyn Fn(&str) -> Option<bool>,
     /// The configuration's `<-` replacements ([`safety_form_configured`]).
-    replaced: &'f dyn Fn(&str) -> Option<(&'s Module, &'s Expr)>,
+    replaced: &'f dyn Fn(&str) -> Option<VisibleDef<'s>>,
     descended: usize,
 }
 
@@ -639,9 +695,34 @@ const MAX_ABBREVIATIONS: usize = 32;
 /// folding it (`Owed == Returns`, `Returns == Owed` is no formula).
 const MAX_GUARD_DEFINITIONS: usize = 32;
 
-/// A conjunct still to classify: the module it is written in, and the named
+/// An instance a conjunct is read through: how a path names it, the module
+/// that writes the `INSTANCE`, and the clause.
+#[derive(Clone)]
+struct Step<'s> {
+    name: String,
+    source: &'s Module,
+    instance: &'s crate::ast::Instance,
+}
+
+/// The path `steps` make, for the lowering ([`RoleSource::through`]).
+fn names_of(steps: &[Step<'_>]) -> Vec<String> {
+    steps.iter().map(|s| s.name.clone()).collect()
+}
+
+/// `steps`, and the unnamed instance `def` is visible through, if any.
+fn into_definition<'s>(steps: &[Step<'s>], def: &VisibleDef<'s>) -> Vec<Step<'s>> {
+    let mut out = steps.to_vec();
+    out.extend(def.instance.map(|(source, instance)| Step {
+        name: unnamed_instance(&instance.module.name),
+        source,
+        instance,
+    }));
+    out
+}
+
+/// A conjunct still to classify: the module it is written in, and the
 /// instances it is read through, outermost first.
-type Conjunct<'s> = (&'s Module, &'s Expr, Vec<String>);
+type Conjunct<'s> = (&'s Module, &'s Expr, Vec<Step<'s>>);
 
 impl<'s, 'f> Walk<'s, 'f> {
     /// Whether `q`, a member of a named instance `module` declares, is a
@@ -657,7 +738,7 @@ impl<'s, 'f> Walk<'s, 'f> {
                 return false;
             };
             let found = if q.is_qualified() {
-                named_instance_member(self.spec, module, q)
+                named_instance_member(self.spec, module, q).map(|m| (m.target, m.def, m.name))
             } else {
                 q.base().and_then(|id| {
                     let d = visible_definition(self.spec, module, &id.name)
@@ -691,20 +772,20 @@ impl<'s, 'f> Walk<'s, 'f> {
         false
     }
 
-    /// Flatten `expr` – as written in `module` – into conjuncts, descending
+    /// Flatten the formula `def` names into conjuncts, descending
     /// through `/\` lists, parentheses and temporal-level abbreviations, and
     /// classify each. The first unpreservable one, in source order, is the
     /// error.
     fn conjuncts(
         &mut self,
-        module: &'s Module,
-        expr: &'s Expr,
+        def: &VisibleDef<'s>,
         parts: &mut Parts<'s>,
     ) -> Result<(), BehaviorFormError> {
-        // With each conjunct, the named instances it is read through: a
-        // behaviour formula that is a member of one (`Spec == Y!Spec`) has
-        // its conjuncts read through it.
-        let mut stack: Vec<Conjunct<'s>> = vec![(module, expr, Vec::new())];
+        // With each conjunct, the instances it is read through: a behaviour
+        // formula that is a member of one (`Spec == Y!Spec`, or `Spec`
+        // itself with `INSTANCE M WITH …` unnamed) has its conjuncts read
+        // through it.
+        let mut stack: Vec<Conjunct<'s>> = vec![(def.module, def.body, into_definition(&[], def))];
         while let Some((m, e, through)) = stack.pop() {
             match &e.kind {
                 ExprKind::Paren(inner) => stack.push((m, inner, through)),
@@ -728,11 +809,12 @@ impl<'s, 'f> Walk<'s, 'f> {
         &mut self,
         module: &'s Module,
         e: &'s Expr,
-        through: Vec<String>,
+        steps: Vec<Step<'s>>,
         parts: &mut Parts<'s>,
         stack: &mut Vec<Conjunct<'s>>,
     ) -> Result<(), BehaviorFormError> {
-        let path = through.join("!");
+        let through = names_of(&steps);
+        let path = written(&through).join("!");
         let other = || UnsupportedClause::Other {
             rendered: if path.is_empty() {
                 brief(e)
@@ -743,14 +825,14 @@ impl<'s, 'f> Walk<'s, 'f> {
         };
         // A conjunct guarded by the configuration's constants: the guard is
         // settled and what it leaves is classified in the conjunct's place.
-        if let Some((holds, rest)) = self.settle(module, e) {
+        if let Some((holds, rest)) = self.settle(module, &steps, e) {
             parts.settled.push(SettledGuard {
                 rendered: brief(e),
                 span: e.span,
                 holds,
             });
             if let Some(rest) = rest {
-                stack.push((module, rest, through));
+                stack.push((module, rest, steps));
             }
             return Ok(());
         }
@@ -778,7 +860,7 @@ impl<'s, 'f> Walk<'s, 'f> {
                             },
                         ));
                     }
-                    parts.next = Some((role_of(body, module, through), subscript.as_ref()));
+                    parts.next = Some((self.role_of(body, module, &steps), subscript.as_ref()));
                     Ok(())
                 }
                 // `[]` of an action-level formula that is not `[A]_v`:
@@ -876,11 +958,7 @@ impl<'s, 'f> Walk<'s, 'f> {
                 // the lowering will read it, as TLC reads a definition
                 // override: the replacement's body, in the module that
                 // writes it.
-                let replaced = (self.replaced)(&id.name).map(|(module, body)| VisibleDef {
-                    module,
-                    params: &[],
-                    body,
-                });
+                let replaced = (self.replaced)(&id.name);
                 let definition = replaced
                     .or_else(|| visible_definition(self.spec, module, &id.name))
                     .filter(|d| d.params.is_empty());
@@ -915,22 +993,21 @@ impl<'s, 'f> Walk<'s, 'f> {
                     return match definition {
                         Some(d) if self.descended < MAX_ABBREVIATIONS => {
                             self.descended += 1;
-                            stack.push((d.module, d.body, through));
+                            // A replacement is the root's definition, whatever
+                            // the name was read through.
+                            let from = if replaced.is_some() { &[][..] } else { &steps };
+                            stack.push((d.module, d.body, into_definition(from, &d)));
                             Ok(())
                         }
                         _ => Err(BehaviorFormError::Unsupported(other())),
                     };
                 }
-                parts.init.push(RoleSource::Name {
-                    name: id.name.clone(),
-                    home: module,
-                    through,
-                });
+                parts.init.push(self.role_of(e, module, &steps));
                 Ok(())
             }
             // A member of a **named** instance of no parameters (`I!Spec`,
             // `K!Fairness`; `IM(y)!Spec` is declined, a parameterised
-            // instance being no member to read). Two readings.
+            // instance being no member to read). Three readings.
             //
             // A temporal-level member whose body is nothing but fairness
             // (`K!Fairness`) is a fairness conjunct of the formula as it
@@ -944,33 +1021,53 @@ impl<'s, 'f> Walk<'s, 'f> {
             // a composition's `Y == INSTANCE M WITH k <- y_k, …`): its
             // conjuncts are classified in the instanced module, each read
             // through `Y` – the roles as `Y!Init`, `Y!Next`, the fairness
-            // through the same instance. A parameterised instance's member
-            // and an unresolvable one are declined by name.
+            // through the same instance.
+            //
+            // A state-level member is an initial predicate. A parameterised
+            // instance's member and an unresolvable one are declined by
+            // name.
             ExprKind::Name(q) if q.is_qualified() => {
-                match named_instance_member(self.spec, module, q) {
-                    Some((target, d, _)) if self.member_is_temporal(module, q) => {
-                        match fairness_only(self.spec, target, self.level_of, d.body) {
-                            Some(weak) => {
-                                parts.fairness.push(FairnessClause {
-                                    weak,
-                                    quantified: quantified(d.body),
-                                    rendered: brief(e),
-                                    span: e.span,
-                                    expr: e,
-                                    home: module,
-                                    through,
-                                });
-                                Ok(())
-                            }
-                            None if self.descended < MAX_ABBREVIATIONS => {
-                                self.descended += 1;
-                                let mut inner = through;
-                                inner.extend(q.path.first().map(|i| i.name.clone()));
-                                stack.push((target, d.body, inner));
-                                Ok(())
-                            }
-                            None => Err(BehaviorFormError::Unsupported(other())),
-                        }
+                let Some(member) = named_instance_member(self.spec, module, q) else {
+                    return Err(BehaviorFormError::Unsupported(other()));
+                };
+                let d = member.def;
+                if self.member_is_temporal(module, q) {
+                    let own = d.instance.is_none() && std::ptr::eq(d.module, member.target);
+                    // A fairness the instanced module sees and does not
+                    // define is no member to lower as the node it is: its
+                    // conditions are classified one by one, below.
+                    if own
+                        && let Some(weak) =
+                            fairness_only(self.spec, member.target, self.level_of, d.body)
+                    {
+                        parts.fairness.push(FairnessClause {
+                            weak,
+                            quantified: quantified(d.body),
+                            rendered: brief(e),
+                            span: e.span,
+                            expr: e,
+                            home: module,
+                            through,
+                        });
+                        return Ok(());
+                    }
+                    if self.descended >= MAX_ABBREVIATIONS {
+                        return Err(BehaviorFormError::Unsupported(other()));
+                    }
+                    self.descended += 1;
+                    let mut inner = steps;
+                    inner.push(member.step);
+                    stack.push((d.module, d.body, into_definition(&inner, &d)));
+                    return Ok(());
+                }
+                // A state-level member (`Spec == I!Init /\ [][I!Next]_v`) is
+                // an initial predicate like any other, written here: the
+                // lowering reads the name where it stands, under the
+                // instance.
+                match (self.level_of)(member.target, member.name) {
+                    Some(Level::Constant | Level::State) => {
+                        parts.init.push(self.role_of(e, module, &steps));
+                        Ok(())
                     }
                     _ => Err(BehaviorFormError::Unsupported(other())),
                 }
@@ -985,7 +1082,7 @@ impl<'s, 'f> Walk<'s, 'f> {
             // was already classified above.
             _ => match syntactic_level(e, module, self.level_of) {
                 Level::Constant | Level::State => {
-                    parts.init.push(role_of(e, module, through));
+                    parts.init.push(self.role_of(e, module, &steps));
                     Ok(())
                 }
                 Level::Action | Level::Temporal => Err(BehaviorFormError::Unsupported(other())),
@@ -998,10 +1095,15 @@ impl<'s> Walk<'s, '_> {
     /// `C => F` or `IF C THEN F ELSE G` whose guard `C` the configuration's
     /// constants decide: what the guard evaluates to, and the conjunct left
     /// in the formula's place (none where `C => F` is `TRUE`).
-    fn settle(&self, module: &'s Module, e: &'s Expr) -> Option<(bool, Option<&'s Expr>)> {
+    fn settle(
+        &self,
+        module: &'s Module,
+        steps: &[Step<'s>],
+        e: &'s Expr,
+    ) -> Option<(bool, Option<&'s Expr>)> {
         match &e.kind {
             ExprKind::Infix { op, lhs, rhs, .. } if op == "=>" => {
-                let holds = self.fold(module, lhs)?;
+                let holds = self.fold_at(module, steps, lhs, 0)?;
                 Some((holds, holds.then_some(&**rhs)))
             }
             ExprKind::If {
@@ -1009,7 +1111,7 @@ impl<'s> Walk<'s, '_> {
                 then_branch,
                 else_branch,
             } => {
-                let holds = self.fold(module, cond)?;
+                let holds = self.fold_at(module, steps, cond, 0)?;
                 Some((
                     holds,
                     Some(if holds {
@@ -1024,63 +1126,33 @@ impl<'s> Walk<'s, '_> {
     }
 
     /// The value of a formula of the configuration's boolean constants and
-    /// the literals, or `None` where it is anything else.
-    fn fold(&self, module: &'s Module, e: &'s Expr) -> Option<bool> {
-        self.fold_at(module, e, 0)
-    }
-
-    /// [`Self::fold`], `depth` definitions in: a name that stands for such a
-    /// formula (`RestartIsOwed == Returns`) is its body, read where the
-    /// definition was written, up to [`MAX_GUARD_DEFINITIONS`] of them – a
-    /// cycle is no formula.
-    fn fold_at(&self, module: &'s Module, e: &'s Expr, depth: usize) -> Option<bool> {
+    /// the literals, written in `module` and read through `steps`, or `None`
+    /// where it is anything else; `depth` definitions in: a name that stands
+    /// for such a formula (`RestartIsOwed == Returns`) is its body, read
+    /// where the definition was written, up to [`MAX_GUARD_DEFINITIONS`] of
+    /// them – a cycle is no formula.
+    fn fold_at(
+        &self,
+        module: &'s Module,
+        steps: &[Step<'s>],
+        e: &'s Expr,
+        depth: usize,
+    ) -> Option<bool> {
         nixie_base::stack_guard!(None);
         match &e.kind {
-            ExprKind::Paren(inner) => self.fold_at(module, inner, depth),
-            ExprKind::Name(q) if !q.is_qualified() => {
-                let id = q.base()?;
-                match id.name.as_str() {
-                    "TRUE" => Some(true),
-                    "FALSE" => Some(false),
-                    n => {
-                        // A definition the configuration puts in the name's
-                        // place comes first, as the lowering will read it.
-                        if let Some((home, body)) = (self.replaced)(n) {
-                            return (depth < MAX_GUARD_DEFINITIONS)
-                                .then(|| self.fold_at(home, body, depth + 1))?;
-                        }
-                        // A constant this module or one it extends declares
-                        // comes next, as the lowering reads it (`CONSTANT`
-                        // before a definition of the same name, where TLA+
-                        // forbids the clash).
-                        if extends_closure(self.spec, module)
-                            .iter()
-                            .chain(core::iter::once(&module))
-                            .any(|m| {
-                                m.constants()
-                                    .iter()
-                                    .any(|d| d.arity == 0 && d.name.name == n)
-                            })
-                        {
-                            return (self.constant)(n);
-                        }
-                        // A definition, and only a zero-argument one: what
-                        // it stands for, where it was written. An
-                        // undeclared, undefined name is a free one, not a
-                        // value the configuration could give.
-                        let d = visible_definition(self.spec, module, n)?;
-                        (d.params.is_empty() && depth < MAX_GUARD_DEFINITIONS)
-                            .then(|| self.fold_at(d.module, d.body, depth + 1))?
-                    }
-                }
-            }
+            ExprKind::Paren(inner) => self.fold_at(module, steps, inner, depth),
+            ExprKind::Name(q) if !q.is_qualified() => match q.base()?.name.as_str() {
+                "TRUE" => Some(true),
+                "FALSE" => Some(false),
+                n => self.fold_name(module, steps, n, depth),
+            },
             ExprKind::Prefix { op, operand, .. } if op == "~" => {
-                self.fold_at(module, operand, depth).map(|b| !b)
+                self.fold_at(module, steps, operand, depth).map(|b| !b)
             }
             ExprKind::Infix { op, lhs, rhs, .. } => {
                 let (a, b) = (
-                    self.fold_at(module, lhs, depth)?,
-                    self.fold_at(module, rhs, depth)?,
+                    self.fold_at(module, steps, lhs, depth)?,
+                    self.fold_at(module, steps, rhs, depth)?,
                 );
                 match op.as_str() {
                     "/\\" => Some(a && b),
@@ -1092,7 +1164,7 @@ impl<'s> Walk<'s, '_> {
                 }
             }
             ExprKind::Junction { kind, items } => {
-                let mut vals = items.iter().map(|i| self.fold_at(module, i, depth));
+                let mut vals = items.iter().map(|i| self.fold_at(module, steps, i, depth));
                 match kind {
                     Junct::And => vals.try_fold(true, |acc, v| Some(acc && v?)),
                     Junct::Or => vals.try_fold(false, |acc, v| Some(acc || v?)),
@@ -1101,22 +1173,85 @@ impl<'s> Walk<'s, '_> {
             _ => None,
         }
     }
-}
 
-/// The role a conjunct names: its name when it is a single unqualified
-/// identifier, otherwise the formula itself.
-fn role_of<'m>(e: &'m Expr, module: &'m Module, through: Vec<String>) -> RoleSource<'m> {
-    match bare_name(e) {
-        Some(name) => RoleSource::Name {
-            name: name.to_string(),
-            home: module,
-            through,
-        },
-        None => RoleSource::Expr {
-            expr: unwrap_parens(e),
-            home: module,
-            through,
-        },
+    /// What the name `n` in a guard stands for ([`Self::fold_at`]).
+    fn fold_name(
+        &self,
+        module: &'s Module,
+        steps: &[Step<'s>],
+        n: &str,
+        depth: usize,
+    ) -> Option<bool> {
+        if depth >= MAX_GUARD_DEFINITIONS {
+            return None;
+        }
+        // A constant this module or one it extends declares, read through an
+        // instance, is what the instance puts in its place – the `WITH`, or
+        // the same name where the instance is written: only the root's
+        // constants are the configuration's. `G == INSTANCE M WITH Fair <-
+        // ~Fair` had `G!Spec` assume the fairness that `Fair` guards by the
+        // root's `Fair`, and a property was proved that fails.
+        let constant = extends_closure(self.spec, module).iter().any(|m| {
+            m.constants()
+                .iter()
+                .any(|d| d.arity == 0 && d.name.name == n)
+        });
+        if constant && let Some((step, outer)) = steps.split_last() {
+            let mut given = step.instance.substitutions.iter();
+            return match given.find(|(of, _)| of.name == n) {
+                Some((_, by)) => self.fold_at(step.source, outer, by, depth + 1),
+                None => self.fold_name(step.source, outer, n, depth + 1),
+            };
+        }
+        // A definition the configuration puts in the name's place comes
+        // next, as the lowering will read it: the root's.
+        if let Some(d) = (self.replaced)(n) {
+            return d
+                .params
+                .is_empty()
+                .then(|| self.fold_at(d.module, &into_definition(&[], &d), d.body, depth + 1))?;
+        }
+        // Then the root's constant, as the lowering reads it (`CONSTANT`
+        // before a definition of the same name, where TLA+ forbids the
+        // clash).
+        if constant {
+            return (self.constant)(n);
+        }
+        // A definition, and only a zero-argument one: what it stands for,
+        // where it was written. An undeclared, undefined name is a free one,
+        // not a value the configuration could give.
+        let d = visible_definition(self.spec, module, n)?;
+        d.params
+            .is_empty()
+            .then(|| self.fold_at(d.module, &into_definition(steps, &d), d.body, depth + 1))?
+    }
+
+    /// The role a conjunct names: its name when it is a single unqualified
+    /// identifier, otherwise the formula itself. A name read through an
+    /// instance whose module sees it and does not define it – by its own
+    /// `EXTENDS` or unnamed instance – is no member to ask the instance for,
+    /// and is lowered as the formula it is, in that module's scope.
+    fn role_of(&self, e: &'s Expr, module: &'s Module, steps: &[Step<'s>]) -> RoleSource<'s> {
+        let through = names_of(steps);
+        let member = |name: &str| {
+            steps.last().is_none_or(|step| {
+                step.instance.module.name == module.name.name
+                    && visible_definition(self.spec, module, name)
+                        .is_none_or(|d| d.instance.is_none() && std::ptr::eq(d.module, module))
+            })
+        };
+        match bare_name(e) {
+            Some(name) if member(name) => RoleSource::Name {
+                name: name.to_string(),
+                home: module,
+                through,
+            },
+            _ => RoleSource::Expr {
+                expr: unwrap_parens(e),
+                home: module,
+                through,
+            },
+        }
     }
 }
 
@@ -1291,10 +1426,21 @@ pub fn fairness_only<'s>(
     (seen > 0).then_some(all_weak)
 }
 
+/// A member of a named instance ([`named_instance_member`]).
+struct Member<'m, 'q> {
+    /// The instance, as a step of a path.
+    step: Step<'m>,
+    /// The instanced module.
+    target: &'m Module,
+    /// What the member is defined as, and where.
+    def: VisibleDef<'m>,
+    /// Its name, read in `target` for its level.
+    name: &'q str,
+}
+
 /// `I!X` through a named instance `I` of no parameters that `module`
-/// declares, where the instantiated module is loaded and defines `X` as a
-/// zero-argument operator: that module, the definition, and `X`'s name –
-/// read where it is defined, for its level and for what its body holds.
+/// declares, or one it extends – `LOCAL` in its own module only – where the
+/// instantiated module is loaded and sees `X` as a zero-argument operator.
 /// `None` for anything else: a path of another length, an instance that
 /// takes parameters or was never resolved, a member that is no nullary
 /// definition.
@@ -1302,40 +1448,44 @@ fn named_instance_member<'m, 'q>(
     spec: &'m LoadedSpec,
     module: &'m Module,
     q: &'q crate::ast::QualName,
-) -> Option<(&'m Module, VisibleDef<'m>, &'q str)> {
+) -> Option<Member<'m, 'q>> {
     let [inst, member] = q.path.as_slice() else {
         return None;
     };
-    module.units.iter().find_map(|u| match &u.kind {
-        UnitKind::ModuleDef {
-            name,
-            params,
+    let named = |m: &'m Module| {
+        m.units.iter().find_map(|u| match &u.kind {
+            UnitKind::ModuleDef {
+                local,
+                name,
+                params,
+                instance,
+            } if name.name == inst.name
+                && params.is_empty()
+                && (!local || std::ptr::eq(m, module)) =>
+            {
+                Some((m, instance))
+            }
+            _ => None,
+        })
+    };
+    let (source, instance) = extends_closure(spec, module)
+        .into_iter()
+        .rev()
+        .find_map(named)?;
+    let (_, target) = spec
+        .modules
+        .iter()
+        .find(|(n, _)| *n == instance.module.name)?;
+    let def = visible_definition(spec, target, &member.name).filter(|d| d.params.is_empty())?;
+    Some(Member {
+        step: Step {
+            name: inst.name.clone(),
+            source,
             instance,
-            ..
-        } if name.name == inst.name && params.is_empty() => {
-            let (_, target) = spec
-                .modules
-                .iter()
-                .find(|(n, _)| *n == instance.module.name)?;
-            target
-                .units
-                .iter()
-                .find_map(|u| match &u.kind {
-                    UnitKind::OpDef {
-                        name: n,
-                        params,
-                        body,
-                        ..
-                    } if n.name == member.name && params.is_empty() => Some(VisibleDef {
-                        module: target,
-                        params,
-                        body,
-                    }),
-                    _ => None,
-                })
-                .map(|d| (target, d, member.name.as_str()))
-        }
-        _ => None,
+        },
+        target,
+        def,
+        name: member.name.as_str(),
     })
 }
 

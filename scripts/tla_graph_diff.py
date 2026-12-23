@@ -105,14 +105,23 @@ def parse(label):
             s = text[pos + 1 : end]
             pos = end + 1
             return '"' + s + '"'
-        if text.startswith("TRUE", pos):
-            pos += 4
-            return "TRUE"
-        if text.startswith("FALSE", pos):
-            pos += 5
-            return "FALSE"
+        if c == "(":
+            # A function whose domain is not all strings: `(k :> v @@ …)`.
+            pos += 1
+            pairs = []
+            while True:
+                key = value()
+                expect(":>")
+                pairs.append(key + "|" + value())
+                ws()
+                if text[pos] == ")":
+                    pos += 1
+                    return "(" + ", ".join(sorted(pairs)) + ")"
+                expect("@@")
         m = NUM.match(text, pos)
-        assert m, at()
+        if not m:
+            # A model value, by its bare name.
+            return name()
         first = int(m.group(0))
         pos = m.end()
         if text.startswith("..", pos):

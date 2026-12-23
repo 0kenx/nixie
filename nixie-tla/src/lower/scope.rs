@@ -78,6 +78,8 @@ impl<'a> Lowerer<'a> {
         // The cache is keyed by name and holds the *previous* body's lowering,
         // so it has to go or the replacement silently does nothing.
         self.cache.remove(name);
+        self.replacing
+            .insert(std::ptr::from_ref(def.body), with.to_string());
         self.defs.insert(name.to_string(), def.clone());
         // The definition the root's name stands for may be an extended
         // module's own, and that module's other definitions read it in its
@@ -133,17 +135,7 @@ impl<'a> Lowerer<'a> {
         // role may name it (`--inv=Safety` with `INSTANCE y2k WITH …`):
         // lower it through the instance machinery, substitution and all –
         // exactly what a bare use of the name inside a body does.
-        let inst = self
-            .open_instances
-            .iter()
-            .position(|i| {
-                !i.builtin
-                    && self
-                        .module_defs
-                        .get(&i.module.name.name)
-                        .is_some_and(|m| m.contains_key(name))
-            })
-            .map(|ix| self.open_instances[ix].clone());
+        let inst = self.open_visible(module, name);
         if let Some(inst) = inst {
             return self.lower_member(&inst, name);
         }
@@ -171,8 +163,8 @@ impl<'a> Lowerer<'a> {
     /// override against the extended module's `Next`.
     ///
     /// A role is read in `home`'s scope: `home`'s own definition, else the
-    /// nearest module `home` extends – never the root's, which may redefine
-    /// the same name.
+    /// nearest module `home` extends, else a member of an unnamed instance one
+    /// of them writes – never the root's, which may redefine the same name.
     ///
     /// # Errors
     ///
@@ -196,6 +188,13 @@ impl<'a> Lowerer<'a> {
         } else {
             self.extends_definer(home, name)
         };
+        if defining.is_none()
+            && let Some(inst) = self.open_visible(home, name)
+        {
+            // Visible there as its own definitions are.
+            self.lower_module = Some(home);
+            return self.lower_member(&inst, name);
+        }
         match defining {
             Some(m) => self.lower_extended(m, name),
             None => {

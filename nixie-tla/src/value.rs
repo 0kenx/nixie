@@ -396,61 +396,119 @@ const _: () = {
     shared::<Name>();
 };
 
+/// The prefix of the string a TLC model value is kept as, which keeps the
+/// model value `n1` apart from the string `"n1"`.
+///
+/// Apalache's `ConfigModelValue.STR_PREFIX`, so a specification read by both
+/// tools sees the same distinctions.
+pub const MODEL_VALUE_PREFIX: &str = "ModelValue_";
+
+impl Value {
+    /// The value as TLC writes it, a model value by its bare name: `n1`,
+    /// where the value's own display shows the string it is kept as,
+    /// `"ModelValue_n1"`.
+    #[must_use]
+    pub fn as_tlc(&self) -> AsTlc<'_> {
+        AsTlc {
+            value: self,
+            bare: true,
+        }
+    }
+}
+
 impl fmt::Display for Value {
-    /// Print as TLC does, so that a differential comparison can be textual.
+    /// Print as TLC does, so that a differential comparison can be textual;
+    /// a model value as the string it is kept as ([`Value::as_tlc`]).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Bool(b) => f.write_str(if *b { "TRUE" } else { "FALSE" }),
-            Self::Int(i) => write!(f, "{i}"),
-            Self::Str(s) => write!(f, "{:?}", s.as_str()),
-            Self::Set(xs) => {
+        AsTlc {
+            value: self,
+            bare: false,
+        }
+        .fmt(f)
+    }
+}
+
+/// A value in TLC's syntax ([`Value::as_tlc`]).
+#[derive(Debug, Clone, Copy)]
+pub struct AsTlc<'v> {
+    value: &'v Value,
+    /// Whether a model value is written by its bare name.
+    bare: bool,
+}
+
+impl<'v> AsTlc<'v> {
+    /// A part of the value, written as the whole is.
+    fn part(self, value: &'v Value) -> Self {
+        Self { value, ..self }
+    }
+
+    /// The name of the model value `s` stands for, where it is written bare.
+    fn model_value(self, s: &'v Name) -> Option<&'v str> {
+        s.as_str()
+            .strip_prefix(MODEL_VALUE_PREFIX)
+            .filter(|_| self.bare)
+    }
+}
+
+impl fmt::Display for AsTlc<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.value {
+            Value::Bool(b) => f.write_str(if *b { "TRUE" } else { "FALSE" }),
+            Value::Int(i) => write!(f, "{i}"),
+            Value::Str(s) => match self.model_value(s) {
+                Some(name) => f.write_str(name),
+                None => write!(f, "{:?}", s.as_str()),
+            },
+            Value::Set(xs) => {
                 f.write_str("{")?;
                 for (i, x) in xs.iter().enumerate() {
                     if i > 0 {
                         f.write_str(", ")?;
                     }
-                    write!(f, "{x}")?;
+                    self.part(x).fmt(f)?;
                 }
                 f.write_str("}")
             }
-            Self::Variant(tag, payload) => write!(f, "{tag}({payload})"),
-            Self::Tuple(xs) => {
+            Value::Variant(tag, payload) => write!(f, "{tag}({})", self.part(payload)),
+            Value::Tuple(xs) => {
                 f.write_str("<<")?;
                 for (i, x) in xs.iter().enumerate() {
                     if i > 0 {
                         f.write_str(", ")?;
                     }
-                    write!(f, "{x}")?;
+                    self.part(x).fmt(f)?;
                 }
                 f.write_str(">>")
             }
-            Self::Record(fs) => {
+            Value::Record(fs) => {
                 f.write_str("[")?;
                 for (i, (k, v)) in fs.iter().enumerate() {
                     if i > 0 {
                         f.write_str(", ")?;
                     }
-                    write!(f, "{k} |-> {v}")?;
+                    write!(f, "{k} |-> {}", self.part(v))?;
                 }
                 f.write_str("]")
             }
             // TLC prints a function as `(k1 :> v1 @@ k2 :> v2)`, and one
             // whose domain is all strings as the record it also is
-            // (`FcnRcdValue.toString`: `[k1 |-> v1, k2 |-> v2]`).
-            Self::Fun(m) => {
+            // (`FcnRcdValue.toString`: `[k1 |-> v1, k2 |-> v2]`). A model
+            // value is no string.
+            Value::Fun(m) => {
                 if m.is_empty() {
                     return f.write_str("<<>>");
                 }
-                if m.iter().all(|(k, _)| matches!(k, Self::Str(_))) {
+                let string = |k| matches!(k, &Value::Str(ref s) if self.model_value(s).is_none());
+                if m.iter().all(|(k, _)| string(k)) {
                     f.write_str("[")?;
                     for (i, (k, v)) in m.iter().enumerate() {
                         if i > 0 {
                             f.write_str(", ")?;
                         }
-                        let Self::Str(k) = k else {
+                        let Value::Str(k) = k else {
                             unreachable!("a domain of all strings, checked just above")
                         };
-                        write!(f, "{k} |-> {v}")?;
+                        write!(f, "{k} |-> {}", self.part(v))?;
                     }
                     f.write_str("]")
                 } else {
@@ -459,7 +517,7 @@ impl fmt::Display for Value {
                         if i > 0 {
                             f.write_str(" @@ ")?;
                         }
-                        write!(f, "{k} :> {v}")?;
+                        write!(f, "{} :> {}", self.part(k), self.part(v))?;
                     }
                     f.write_str(")")
                 }
@@ -827,8 +885,29 @@ impl fmt::Debug for Fields {
 /// compared text by order – and by binary search beyond. Ordered,
 /// compared and hashed as the sorted sequence, the order the tree had – by
 /// size first, then member by member, as TLC orders sets.
-#[derive(Clone, Default, PartialEq, Eq, Hash)]
-pub struct Members(Vec<Value>);
+#[derive(Clone, Default)]
+pub struct Members(
+    Vec<Value>,
+    /// Whether the set was written `a..b` and nothing has been made of it
+    /// since: TLC keeps such a set as its bounds and prints it so. No part
+    /// of what the set is: equal sets are equal, and hash and sort alike,
+    /// however they were written.
+    bool,
+);
+
+impl PartialEq for Members {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for Members {}
+
+impl std::hash::Hash for Members {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
 
 /// Up to this many members, membership is a scan by equality.
 const SCAN: usize = 8;
@@ -847,7 +926,22 @@ impl Members {
             v.sort_unstable();
         }
         v.dedup();
-        Self(v)
+        Self(v, false)
+    }
+
+    /// The integers from `lo` to `hi`, remembered as the interval it is.
+    #[must_use]
+    pub fn interval(lo: i128, hi: i128) -> Self {
+        Self((lo..=hi).map(Value::Int).collect(), true)
+    }
+
+    /// The bounds of a set evaluated from `a..b` and not changed since.
+    #[must_use]
+    pub fn as_interval(&self) -> Option<(i128, i128)> {
+        match (self.1, self.0.first(), self.0.last()) {
+            (true, Some(Value::Int(lo)), Some(Value::Int(hi))) => Some((*lo, *hi)),
+            _ => None,
+        }
     }
 
     fn find(&self, x: &Value) -> Result<usize, usize> {
@@ -875,6 +969,7 @@ impl Members {
             Ok(_) => false,
             Err(at) => {
                 self.0.insert(at, x);
+                self.1 = false;
                 true
             }
         }
@@ -885,6 +980,7 @@ impl Members {
         match self.find(x) {
             Ok(at) => {
                 self.0.remove(at);
+                self.1 = false;
                 true
             }
             Err(_) => false,
@@ -951,7 +1047,7 @@ impl Members {
         }
         out.extend_from_slice(&a[i..]);
         out.extend_from_slice(&b[j..]);
-        Self(out)
+        Self(out, false)
     }
 
     /// `self \cap other`, merged.
@@ -971,7 +1067,7 @@ impl Members {
                 }
             }
         }
-        Self(out)
+        Self(out, false)
     }
 
     /// `self \ other`, merged.
@@ -997,7 +1093,7 @@ impl Members {
                 }
             }
         }
-        Self(out)
+        Self(out, false)
     }
 
     /// Whether every member is one of `other`'s.

@@ -115,7 +115,8 @@ use crate::trace::{State, Trace};
 use actions::{Action, Actions};
 use disk::Disk;
 use memory::Memory;
-use names::Dot;
+pub use names::ActionCoverage;
+use names::{Dot, StepId};
 use nixie_tla::kera::Name;
 use nixie_tla::memo::Ident;
 use nixie_tla::{Evaluator, Kera, KeraRef, Lowerer, Temporal, Value};
@@ -127,6 +128,7 @@ use std::sync::RwLock;
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use successors::Assignment;
 use successors::{Gen, Mode};
 
@@ -175,6 +177,8 @@ pub struct Spec {
     /// TLC's split of `next` into named actions, by node: what names a step
     /// ([`crate::explicit::names`]).
     actions: Arc<names::Actions>,
+    /// The actions of `Next` as written, before a constant folds one away.
+    declared: Arc<[names::Step]>,
     /// Which nodes of the terms the search evaluates mention `'`.
     primes: Arc<successors::Primes>,
     /// What of the configuration was read and not acted on, said out loud.
@@ -279,6 +283,11 @@ pub struct Options {
     /// variables, every step generated with the name of the action that took
     /// it, in TLC's format. The whole graph, so not with `reduce`.
     pub dump: Option<std::path::PathBuf>,
+    /// Count what each action of `Next` gave ([`Stats::coverage`]). Not with
+    /// `reduce`, whose search names no step: nothing is counted then.
+    pub coverage: bool,
+    /// Measure the search as TLC reports one ([`Stats::shape`]).
+    pub shape: bool,
     /// The fewest states a layer must hold to be given to the threads: a
     /// smaller one is expanded by the calling thread alone, which costs
     /// less than waking the others.
@@ -314,6 +323,8 @@ impl Default for Options {
             #[cfg(test)]
             pretend_spilled: false,
             dump: None,
+            coverage: false,
+            shape: false,
             small_layer: search::SMALL_LAYER,
             max_memory: None,
             disk: None,
@@ -358,6 +369,24 @@ pub struct Stats {
     /// The states and the steps of the state graph written
     /// ([`Options::dump`]); `None` when none was.
     pub dumped: Option<(usize, usize)>,
+    /// What each action of `Next` gave, those that took no step included, in
+    /// the order they are written ([`Options::coverage`]); empty when not
+    /// asked for. Of a search a violation ended, what it gave up to there.
+    pub coverage: Vec<ActionCoverage>,
+    /// The same as the search counts it, by the actions' numbers.
+    pub(crate) counts: names::Counts,
+    /// The initial states generated, those found twice counted twice, and
+    /// those outside a `CONSTRAINT` too.
+    pub initial: usize,
+    /// The search as TLC reports one, where it was asked for
+    /// ([`Options::shape`]).
+    pub shape: Option<Shape>,
+    /// Where a violation stopped the search: the state being expanded, and
+    /// whether the state found there was new.
+    pub(crate) stopped: Option<(u32, bool)>,
+    /// The behaviour up to the state an evaluation failed in, when one did:
+    /// that state last.
+    pub failed: Vec<State>,
     /// The layers of the search that were given to its threads, the calling
     /// thread among them: 0 on one thread, and for every layer too small to
     /// be worth waking the others.
@@ -369,6 +398,120 @@ pub struct Stats {
     /// The most the process held where its memory was read, in bytes, when a
     /// `max_memory` was given; `None` otherwise.
     pub peak_bytes: Option<u64>,
+}
+
+/// What TLC says of a search beside its counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Shape {
+    /// The distinct initial states.
+    pub initial: usize,
+    /// The states found and not expanded: TLC's queue as the search ended.
+    pub left: usize,
+    /// The deepest level a state was found at, the initial states' being 1.
+    pub depth: usize,
+    /// Of the states expanded in full, how many were the first to reach how
+    /// many states: TLC's "outdegree".
+    pub degrees: std::collections::BTreeMap<u32, usize>,
+}
+
+/// The shape of the search `ex` records: a whole one, or one that stopped at
+/// the state `stopped` names ([`Stats::stopped`]).
+fn shape(ex: &Explored, stopped: Option<(u32, bool)>) -> Result<Shape, String> {
+    let n = ex.rows.len();
+    let expanded = stopped.map_or(n, |(s, _)| s as usize);
+    let mut children = vec![0u32; n];
+    let mut initial = 0;
+    // By number, and not by the parents in memory: with a disk, the earliest
+    // are there.
+    for i in 0..n {
+        match ex.parent_of(u32::try_from(i).map_err(|_| "more than 2^32 states".to_string())?)? {
+            u32::MAX => initial += 1,
+            p => children[p as usize] += 1,
+        }
+    }
+    let mut degrees = std::collections::BTreeMap::new();
+    for &c in children.iter().take(expanded) {
+        *degrees.entry(c).or_insert(0) += 1;
+    }
+    // The last state found is among the deepest: the search goes by layers.
+    let mut depth = 0;
+    let mut at = n.checked_sub(1);
+    while let Some(i) = at {
+        depth += 1;
+        let i = u32::try_from(i).map_err(|_| "more than 2^32 states".to_string())?;
+        at = Some(ex.parent_of(i)? as usize).filter(|p| *p != u32::MAX as usize);
+    }
+    Ok(Shape {
+        initial,
+        left: stopped.map_or(0, |(s, new)| {
+            n.saturating_sub(s as usize + 1 + usize::from(new))
+        }),
+        depth,
+        degrees,
+    })
+}
+
+/// A trace taken again, step by step, as TLC takes it to print it.
+#[derive(Debug, Default)]
+pub(crate) struct Replay {
+    /// The states, their values as the enumeration made them this time.
+    pub states: Vec<State>,
+    /// The action of each step: the first of the split that takes it.
+    pub steps: Vec<StepId>,
+    /// The successors generated on the way, by their action: those of every
+    /// action tried up to the one that took the step, and all of its own.
+    pub generated: Vec<(StepId, usize)>,
+}
+
+/// Take the steps of `trace` again. TLC keeps a trace as fingerprints and
+/// finds its states again by enumerating: which is where the names it prints
+/// come from, and part of what its coverage counts.
+pub(crate) fn replay(spec: &Spec, trace: &[State]) -> Result<Replay, String> {
+    scoped(spec, || {
+        let taken = Arc::new(AtomicU32::new(0));
+        let mut succ = Gen::with_actions(
+            Arc::clone(&spec.var_set),
+            Arc::clone(&spec.primes),
+            Arc::clone(&spec.actions),
+        )
+        .counting_actions(Arc::clone(&taken));
+        let same = |a: &State, b: &State| spec.vars.iter().all(|v| a.get(v) == b.get(v));
+        let mut out = Replay::default();
+        let Some(first) = trace.first() else {
+            return Ok(out);
+        };
+        let mut env = initial_states(spec, &mut succ)?
+            .into_iter()
+            .find(|a| same(a, first))
+            .unwrap_or_else(|| first.clone());
+        out.states.push(env.clone());
+        for next in trace.iter().skip(1) {
+            let mut found: Option<(State, StepId, u32)> = None;
+            let generated = &mut out.generated;
+            succ.enumerate(Mode::Action, &spec.next, &mut env, &mut |a, action| {
+                let instance = taken.load(Ordering::Relaxed);
+                if found.as_ref().is_some_and(|(_, _, i)| *i != instance) {
+                    return false;
+                }
+                let Some(action) = action else {
+                    return true;
+                };
+                generated.push((action, 1));
+                if found.is_none() && same(a, next) {
+                    found = Some((a.clone(), action, instance));
+                }
+                true
+            })
+            .map_err(|st| st.0)?;
+            let Some((state, action, _)) = found else {
+                return Err("internal: a step of the trace is none of `Next`".to_string());
+            };
+            out.steps.push(action);
+            env = state;
+            out.states.push(env.clone());
+        }
+        Ok(out)
+    })
 }
 
 /// The most replays the cycle condition may ask for before the search is
@@ -501,6 +644,7 @@ impl Spec {
             action_constraints: self.action_constraints.clone(),
             recursive: Arc::new(nixie_tla::Map::clone(&self.recursive)),
             actions: Arc::new(self.actions.for_thread(&var_set)),
+            declared: Arc::clone(&self.declared),
             primes: Arc::clone(&self.primes),
             var_set,
             notes: Vec::new(),
@@ -694,9 +838,7 @@ impl<'a> Spec {
                     why: "its module has no level report".into(),
                 });
             };
-            let (tree, own) = property_parts(
-                spec, &mut low, root, def.module, def.body, home, &reports, name,
-            )?;
+            let (tree, own) = property_parts(spec, &mut low, root, &def, home, &reports, name)?;
             props.push((name.clone(), tree));
             parts.push(own);
         }
@@ -806,6 +948,24 @@ impl<'a> Spec {
                 .filter_map(|(at, mark)| Some((Arc::as_ptr(went.get(&at)?), mark)))
                 .collect();
             (next, marks)
+        };
+        // A next-state action read through an instance (`Spec == Y!Spec`) is
+        // one substituted body to TLC, which enters none of its definitions:
+        // every step of it is `UnnamedAction`.
+        let whole = !roles.next.through().is_empty();
+        let step_root = match &roles.next {
+            nixie_tla_syntax::RoleSource::Name { name, .. } if !whole => Name::from(name.as_str()),
+            _ => Name::from("UnnamedAction"),
+        };
+        // The actions as written, before the folding drops one that a
+        // constant turned off.
+        let declared: Arc<[names::Step]> = {
+            let _scope = nixie_tla::RecursiveScope::enter(Arc::clone(&recursive));
+            let none = nixie_tla::Map::default();
+            let marks = if whole { &none } else { &recorded };
+            names::Actions::build(&next, marks, &mut levels, &var_set, step_root.clone())
+                .steps()
+                .into()
         };
         let recursive: Arc<HashMap<String, nixie_tla::kera::RecDef>> = Arc::new(
             Arc::unwrap_or_clone(recursive)
@@ -921,20 +1081,12 @@ impl<'a> Spec {
             let now = planned.get(at).map_or(at, |now| Arc::as_ptr(&now));
             marks.insert(now, mark.clone());
         }
-        // A next-state action read through an instance (`Spec == Y!Spec`) is
-        // one substituted body to TLC, which enters none of its definitions:
-        // every step of it is `UnnamedAction`.
-        let whole = !roles.next.through().is_empty();
         if whole {
             marks.clear();
         }
         // TLC's names for the steps of `next` ([`names`]): the marks resolved
         // into one role per node the enumeration walks through, with SANY's
         // levels of the arguments and the evaluator for a constant bound.
-        let step_root = match &roles.next {
-            nixie_tla_syntax::RoleSource::Name { name, .. } if !whole => Name::from(name.as_str()),
-            _ => Name::from("UnnamedAction"),
-        };
         let actions = {
             let _scope = nixie_tla::RecursiveScope::enter(Arc::clone(&folded_recursive));
             Arc::new(names::Actions::build(
@@ -1046,11 +1198,27 @@ impl<'a> Spec {
             action_constraints,
             recursive,
             actions,
+            declared,
             primes: Arc::default(),
             notes,
         };
         prepared.primes = Arc::new(successors::Primes::of(prepared.searched()));
         Ok(prepared)
+    }
+
+    /// The actions of the split, each at its number.
+    pub(crate) fn steps(&self) -> &[names::Step] {
+        self.actions.steps()
+    }
+
+    /// The actions as written, those a constant turned off among them.
+    pub(crate) fn declared_steps(&self) -> &[names::Step] {
+        &self.declared
+    }
+
+    /// What of each property is left to the graph, where anything is.
+    pub(crate) fn live_parts(&self) -> impl Iterator<Item = &Temporal> {
+        self.split.iter().filter_map(|sp| sp.rest.as_ref())
     }
 
     /// The state variables, in the order states are kept in.
@@ -1821,6 +1989,9 @@ fn check_inner(
     // The memory limit (`--max-memory`): read from the first state on.
     let memory = opts.max_memory.map(memory::Memory::new);
     let out = search_inner(spec, opts, stats, gate, &mut dump, memory.as_ref());
+    if !stats.counts.is_empty() {
+        stats.coverage = names::coverage(spec.actions.steps(), &spec.declared, &stats.counts);
+    }
     if let Some(d) = dump {
         stats.dumped = Some(
             d.finish()
@@ -1918,7 +2089,11 @@ fn search_inner(
     let vars = &spec.vars;
     // With the graph written, every successor comes under the name TLC
     // gives its step; without it, the walk reads no roles.
-    let mut succ = if dump.is_some() {
+    let counting = opts.coverage && !opts.reduce;
+    if counting {
+        stats.counts = vec![(0, 0); spec.actions.steps().len()];
+    }
+    let mut succ = if dump.is_some() || counting {
         Gen::with_actions(
             Arc::clone(&spec.var_set),
             Arc::clone(&spec.primes),
@@ -2144,6 +2319,7 @@ fn search_inner(
 
     // ======== the initial states ========
     let inits = initial_states(spec, &mut succ)?;
+    stats.initial = inits.len();
 
     // ======== the search ========
     // Every state expanded whole: layer by layer, on `opts.workers` threads,
@@ -2287,9 +2463,9 @@ fn search_inner(
                     }
                     _ => {
                         ex.whole.set(s as usize);
-                        let mut succs: Vec<(nixie_tla::Env, Option<Name>)> = Vec::new();
+                        let mut succs: Vec<(nixie_tla::Env, Option<StepId>)> = Vec::new();
                         succ.enumerate(Mode::Action, &spec.next, &mut env, &mut |a, name| {
-                            succs.push((a.clone(), name.cloned()));
+                            succs.push((a.clone(), name));
                             true
                         })
                         .map_err(|st| {
@@ -2304,6 +2480,9 @@ fn search_inner(
                 }
                 if succs.is_empty() && opts.check_deadlock {
                     stats.states = ex.rows.len();
+                    if opts.shape {
+                        stats.shape = Some(shape(&ex, Some((s, false)))?);
+                    }
                     return Ok(Verdict::Deadlock {
                         trace: Trace {
                             states: ex.path(vars, s)?,
@@ -2316,6 +2495,10 @@ fn search_inner(
                 let mut edges: Vec<u32> = Vec::new();
                 for (a, action) in &mut succs {
                     stats.generated += 1;
+                    let count = action.filter(|_| counting).map(|i| i as usize);
+                    if let Some(i) = count {
+                        stats.counts[i].1 += 1;
+                    }
                     let mut keep = true;
                     for c in &spec.action_constraints {
                         if !holds(
@@ -2359,13 +2542,24 @@ fn search_inner(
                         a,
                         s,
                         dump.as_mut(),
-                        action.as_ref(),
+                        action.map(|i| &spec.actions.steps()[i as usize].name),
                     )? {
-                        Admit::Fresh(t) => (t, true),
+                        Admit::Fresh(t) => {
+                            if let Some(i) = count {
+                                stats.counts[i].0 += 1;
+                            }
+                            (t, true)
+                        }
                         Admit::Known(t) => (t, false),
                         Admit::Excluded => continue,
                         Admit::Violation(v) => {
                             stats.states = ex.rows.len();
+                            if let Some(i) = count {
+                                stats.counts[i].0 += 1;
+                            }
+                            if opts.shape {
+                                stats.shape = Some(shape(&ex, Some((s, true)))?);
+                            }
                             return Ok(v);
                         }
                     };
@@ -2384,6 +2578,9 @@ fn search_inner(
                                 let mut states = ex.path(vars, s)?;
                                 states.push(ex.state(vars, t)?);
                                 stats.states = ex.rows.len();
+                                if opts.shape {
+                                    stats.shape = Some(shape(&ex, Some((s, fresh)))?);
+                                }
                                 return implied(spec, name, prop, states, true);
                             }
                         }
@@ -2435,6 +2632,9 @@ fn search_inner(
             }
         }
         stats.states = ex.rows.len();
+        if opts.shape {
+            stats.shape = Some(shape(&ex, None)?);
+        }
         break ex;
     };
     if fallback {
@@ -2717,7 +2917,7 @@ fn fairness_clauses<'a>(
     Some(clauses)
 }
 
-/// The property `body` as the tree the search reads, and its conjuncts at
+/// The property `def` as the tree the search reads, and its conjuncts at
 /// the top level, each with the fairness its antecedent assumes.
 ///
 /// A conjunct `H => Q` whose antecedent `H` holds fairness conditions
@@ -2738,14 +2938,16 @@ fn property_parts<'a>(
     spec: &'a LoadedSpec,
     low: &mut Lowerer<'a>,
     root: &'a Module,
-    module: &'a Module,
-    body: &'a Expr,
+    def: &nixie_tla_syntax::VisibleDef<'a>,
     home: &nixie_tla_syntax::LevelReport,
     reports: &[(String, nixie_tla_syntax::LevelReport)],
     name: &str,
 ) -> Result<(Temporal, Vec<(Temporal, Vec<FairnessClause<'a>>)>), SetupError> {
+    // A member of an unnamed instance is read under its substitution, all of
+    // it.
+    let (module, body, through) = (def.module, def.body, def.through());
     let lowered = |low: &mut Lowerer<'a>, e: &'a Expr| {
-        low.lower_temporal(module, e, home)
+        low.lower_temporal_through(&through, module, e, home)
             .map_err(|e| SetupError::Lower {
                 name: name.to_string(),
                 why: e.to_string(),
@@ -2755,7 +2957,7 @@ fn property_parts<'a>(
         implication(c).is_some_and(|(h, _)| {
             surface_conjuncts(h)
                 .into_iter()
-                .any(|x| fairness_clauses(x, module, &[], spec, reports, low).is_some())
+                .any(|x| fairness_clauses(x, module, &through, spec, reports, low).is_some())
         })
     };
     // No conjunct assumes fairness: the property as lowered, as it always was.
@@ -2772,7 +2974,7 @@ fn property_parts<'a>(
         let mut clauses = Vec::new();
         let mut others = Vec::new();
         for conjunct in surface_conjuncts(h) {
-            match fairness_clauses(conjunct, module, &[], spec, reports, low) {
+            match fairness_clauses(conjunct, module, &through, spec, reports, low) {
                 Some(found) => clauses.extend(found),
                 None => others.push(conjunct),
             }
@@ -2783,15 +2985,18 @@ fn property_parts<'a>(
         }
         let mut rest: Vec<KeraRef> = Vec::new();
         for conjunct in others {
-            rest.push(low.lower_expr_in(root, module, conjunct).map_err(|e| {
-                SetupError::Lower {
-                    name: name.to_string(),
-                    why: format!(
-                        "its antecedent assumes fairness, and its other conjunct `{}` does \
+            let read = if through.is_empty() {
+                low.lower_expr_in(root, module, conjunct)
+            } else {
+                low.lower_expr_through(&through, conjunct)
+            };
+            rest.push(read.map_err(|e| SetupError::Lower {
+                name: name.to_string(),
+                why: format!(
+                    "its antecedent assumes fairness, and its other conjunct `{}` does \
                              not lower: {e}",
-                        nixie_tla_syntax::behavior::brief(conjunct)
-                    ),
-                }
+                    nixie_tla_syntax::behavior::brief(conjunct)
+                ),
             })?);
         }
         let claim = lowered(low, claim)?;

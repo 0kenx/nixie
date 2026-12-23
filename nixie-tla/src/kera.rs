@@ -230,10 +230,52 @@ impl Ord for Name {
         if self.id == other.id {
             std::cmp::Ordering::Equal
         } else {
-            self.as_str().cmp(other.as_str())
+            match ORDER.get() {
+                None => self.as_str().cmp(other.as_str()),
+                Some(ranks) => {
+                    let rank = |n: &Self| ranks.get(n.id as usize).copied().unwrap_or(u32::MAX);
+                    rank(self)
+                        .cmp(&rank(other))
+                        .then_with(|| self.as_str().cmp(other.as_str()))
+                }
+            }
         }
     }
 }
+
+/// The rank of each name by its index, where the process orders names by
+/// something other than their text ([`order_names`]).
+static ORDER: OnceLock<Box<[u32]>> = OnceLock::new();
+
+/// Order names as `names` lists them, and every other one after those, by
+/// its text: for the whole process, and once.
+///
+/// TLC orders strings, record fields and model values by when its parser
+/// first met each, and prints sets so and chooses by it; a run that must
+/// read as TLC's sets the same order. To be called before any value is
+/// built: a set sorted under one order is not sorted under another.
+///
+/// # Errors
+///
+/// An order is already in force.
+pub fn order_names<'n>(names: impl IntoIterator<Item = &'n str>) -> Result<(), NamesOrdered> {
+    let mut ranks: Vec<u32> = Vec::new();
+    for (rank, name) in (0..).zip(names) {
+        let at = Name::from(name).id as usize;
+        if ranks.len() <= at {
+            ranks.resize(at + 1, u32::MAX);
+        }
+        if ranks[at] == u32::MAX {
+            ranks[at] = rank;
+        }
+    }
+    ORDER.set(ranks.into()).map_err(|_| NamesOrdered)
+}
+
+/// Names are ordered once in a process ([`order_names`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the order of names is already set")]
+pub struct NamesOrdered;
 
 impl fmt::Debug for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

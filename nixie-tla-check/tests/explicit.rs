@@ -31,7 +31,6 @@ fn run_loaded(spec: &LoadedSpec, cfg: &str) -> (Verdict, Stats) {
             .filter(|r| r.module.is_none())
             .and_then(|r| nixie_tla_syntax::visible_definition(spec, module, &r.to))
             .filter(|d| d.params.is_empty())
-            .map(|d| (d.module, d.body))
     };
     let form = nixie_tla_syntax::safety_form_configured(
         spec,
