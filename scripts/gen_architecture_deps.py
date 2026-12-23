@@ -43,7 +43,7 @@ GROUPS = [
     (
         "The TLA+ front end",
         "A separate product on the same solver: KerA-kernel IR, lowering, bounded model checking. Built on request (`cargo build -p nixie-tla-check`).",
-        ["nixie-tla-syntax", "nixie-tla", "nixie-tla-check"],
+        ["nixie-tla-syntax", "nixie-tla", "nixie-tla-explicit", "nixie-tla-check"],
     ),
     (
         "WebAssembly",
@@ -160,7 +160,7 @@ def render(meta: dict) -> str:
     lines.append("")
     lines.append("A line `A → B, C` reads: `A` depends on `B` and `C` (normal dependencies only, optional ones marked; dev-dependencies and feature-conditional edges such as `nlsat` are in the manifests). `nixie-core → nixie-math` is for SMT-LIB `div`/`mod` semantics and `nixie-time` for the clock; nothing else in the foundation reaches upward.")
     lines.append("")
-    order = ["nixie-time", "nixie-math", "nixie-base", "nixie-core", "nixie-sat", "nixie-nlsat", "nixie-proof", "nixie-theories", "nixie-solver", "nixie-heap", "nixie-spacer", "nixie-opt", "nixie-ml", "nixie-smtcomp", "nixie-testcorpus", "nixie", "nixie-cli", "nixie-wasm", "nixie-nostd-smoke", "nixie-tla-syntax", "nixie-tla", "nixie-tla-check", "bench-regression", "bench-profile", "nixie-z3-parity", "nixie-obligation"]
+    order = ["nixie-time", "nixie-math", "nixie-base", "nixie-core", "nixie-sat", "nixie-nlsat", "nixie-proof", "nixie-theories", "nixie-solver", "nixie-heap", "nixie-spacer", "nixie-opt", "nixie-ml", "nixie-smtcomp", "nixie-testcorpus", "nixie", "nixie-cli", "nixie-wasm", "nixie-nostd-smoke", "nixie-tla-syntax", "nixie-tla", "nixie-tla-explicit", "nixie-tla-check", "bench-regression", "bench-profile", "nixie-z3-parity", "nixie-obligation"]
     assert sorted(order) == sorted(members), set(order) ^ set(members)
     for n in order:
         p = by_name[n]

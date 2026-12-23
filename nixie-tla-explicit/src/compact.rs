@@ -13,7 +13,7 @@
 //! What each holds is counted (`memory`, on each): a search given a memory
 //! limit (`--max-memory`) reads it to say when its tables have grown past
 //! the limit, and moves the earliest of its rows to the disk
-//! (`explicit::disk`) whole chunks at a time.
+//! (`disk`) whole chunks at a time.
 
 use hashbrown::HashTable;
 use nixie_tla::Value;
@@ -32,7 +32,7 @@ use std::hash::{BuildHasher as _, Hasher};
 /// are smaller ([`Rows::on_disk`]): a chunk is the least that moves, and
 /// the frontier's chunk stays, so a chunk is what the disk may hold back.
 #[derive(Debug, Default)]
-pub(crate) struct Rows {
+pub struct Rows {
     width: usize,
     /// Rows per chunk, as a shift.
     shift: usize,
@@ -50,13 +50,13 @@ const ROW_SHIFT: usize = 12;
 const DISK_SHIFT: usize = 6;
 
 impl Rows {
-    pub(crate) fn new(width: usize) -> Self {
+    pub fn new(width: usize) -> Self {
         Self::chunked(width, ROW_SHIFT)
     }
 
     /// Rows of a search that moves them to the disk: chunks of
     /// [`DISK_SHIFT`] rows, that what the disk holds back be little.
-    pub(crate) fn on_disk(width: usize) -> Self {
+    pub fn on_disk(width: usize) -> Self {
         Self::chunked(width, DISK_SHIFT)
     }
 
@@ -75,26 +75,26 @@ impl Rows {
     }
 
     /// The first row held in memory; the rows before it are on the disk.
-    pub(crate) fn base(&self) -> usize {
+    pub fn base(&self) -> usize {
         self.base
     }
 
     /// How many rows the chunks hold.
-    pub(crate) fn in_memory(&self) -> usize {
+    pub fn in_memory(&self) -> usize {
         self.len - self.base
     }
 
     /// The bytes the chunks hold.
-    pub(crate) fn memory(&self) -> usize {
+    pub fn memory(&self) -> usize {
         self.chunks.iter().map(|c| c.capacity() * 4).sum()
     }
 
     /// The bytes chunk `c` holds.
-    pub(crate) fn chunk_memory(&self, c: usize) -> usize {
+    pub fn chunk_memory(&self, c: usize) -> usize {
         self.chunks[c].capacity() * 4
     }
 
-    pub(crate) fn push(&mut self, row: &[u32]) {
+    pub fn push(&mut self, row: &[u32]) {
         debug_assert_eq!(row.len(), self.width, "a row of another width");
         if self.in_memory() >> self.shift == self.chunks.len() {
             self.chunks.push(if self.chunks.is_empty() {
@@ -110,7 +110,7 @@ impl Rows {
 
     /// Row `i`, which must be there and in memory: a row on the disk is
     /// read by whoever keeps a trace of it, through the search's record.
-    pub(crate) fn row(&self, i: usize) -> &[u32] {
+    pub fn row(&self, i: usize) -> &[u32] {
         assert!(
             i >= self.base,
             "row {i} is on the disk: the reader of a row keeps it in memory"
@@ -121,49 +121,49 @@ impl Rows {
 
     /// How many leading chunks hold rows before `keep_from` alone: the
     /// chunks a spill may move to the disk.
-    pub(crate) fn droppable(&self, keep_from: usize) -> usize {
+    pub fn droppable(&self, keep_from: usize) -> usize {
         (keep_from.saturating_sub(self.base) >> self.shift).min(self.chunks.len())
     }
 
     /// The rows of the first `c` chunks, by number.
-    pub(crate) fn first(&self, c: usize) -> impl Iterator<Item = &[u32]> {
+    pub fn first(&self, c: usize) -> impl Iterator<Item = &[u32]> {
         self.chunks[..c]
             .iter()
             .flat_map(|chunk| chunk.chunks_exact(self.width))
     }
 
     /// Forget the first `c` chunks: their rows are on the disk now.
-    pub(crate) fn drop_first(&mut self, c: usize) {
+    pub fn drop_first(&mut self, c: usize) {
         self.chunks.drain(..c);
         self.base += c << self.shift;
     }
 
     /// Rows per chunk.
-    pub(crate) fn chunk_rows(&self) -> usize {
+    pub fn chunk_rows(&self) -> usize {
         1 << self.shift
     }
 }
 
 /// The hash a row is found by, in 64 bits: the tables over rows and the
 /// disk's filter of them.
-pub(crate) fn hash_row(row: &[u32]) -> u64 {
+pub fn hash_row(row: &[u32]) -> u64 {
     BuildHasher::default().hash_one(row)
 }
 
 /// The states by their rows: the numbers alone, each row read back off the
 /// [`Rows`] the states are kept in.
 #[derive(Debug, Default)]
-pub(crate) struct StateIndex(HashTable<u32>);
+pub struct StateIndex(HashTable<u32>);
 
 impl StateIndex {
-    pub(crate) fn find(&self, rows: &Rows, row: &[u32]) -> Option<u32> {
+    pub fn find(&self, rows: &Rows, row: &[u32]) -> Option<u32> {
         self.0
             .find(hash_row(row), |&i| rows.row(i as usize) == row)
             .copied()
     }
 
     /// Number `i`, whose row `rows` holds and no number here has.
-    pub(crate) fn insert(&mut self, rows: &Rows, i: u32) {
+    pub fn insert(&mut self, rows: &Rows, i: u32) {
         self.0
             .insert_unique(hash_row(rows.row(i as usize)), i, |&j| {
                 hash_row(rows.row(j as usize))
@@ -171,14 +171,14 @@ impl StateIndex {
     }
 
     /// The bytes the table holds.
-    pub(crate) fn memory(&self) -> usize {
+    pub fn memory(&self) -> usize {
         table_bytes(&self.0)
     }
 
     /// Hold the numbers from `from` on, alone: those are the rows `rows`
     /// keeps in memory once the rest has moved to the disk. Built again
     /// rather than pruned: a pruned table keeps the room its entries took.
-    pub(crate) fn rebuild(&mut self, rows: &Rows, from: u32) {
+    pub fn rebuild(&mut self, rows: &Rows, from: u32) {
         let mut table = HashTable::with_capacity(rows.len().saturating_sub(from as usize));
         for i in from..(rows.len() as u32) {
             table.insert_unique(hash_row(rows.row(i as usize)), i, |&j| {
@@ -205,12 +205,12 @@ fn table_bytes<T>(table: &HashTable<T>) -> usize {
 /// The candidates of one thread in one layer: their rows, end to end, and
 /// where each was found. Freed with the layer.
 #[derive(Default)]
-pub(crate) struct Candidates {
+pub struct Candidates {
     width: usize,
     rows: Vec<u32>,
     /// Per candidate: the state of the layer it was found from, and which
     /// of that state's successors it is.
-    pub(crate) at: Vec<(u32, u32)>,
+    pub at: Vec<(u32, u32)>,
     index: HashTable<u32>,
 }
 
@@ -220,25 +220,25 @@ fn flat(rows: &[u32], width: usize, i: u32) -> &[u32] {
 }
 
 impl Candidates {
-    pub(crate) fn new(width: usize) -> Self {
+    pub fn new(width: usize) -> Self {
         Self {
             width,
             ..Self::default()
         }
     }
 
-    pub(crate) fn row(&self, i: u32) -> &[u32] {
+    pub fn row(&self, i: u32) -> &[u32] {
         flat(&self.rows, self.width, i)
     }
 
-    pub(crate) fn find(&self, row: &[u32]) -> Option<u32> {
+    pub fn find(&self, row: &[u32]) -> Option<u32> {
         self.index
             .find(hash_row(row), |&i| self.row(i) == row)
             .copied()
     }
 
     /// Offer `row`, which no candidate here has.
-    pub(crate) fn push(&mut self, i: u32, row: &[u32], at: (u32, u32)) {
+    pub fn push(&mut self, i: u32, row: &[u32], at: (u32, u32)) {
         self.rows.extend_from_slice(row);
         self.at.push(at);
         let (rows, width) = (&self.rows, self.width);
@@ -248,7 +248,7 @@ impl Candidates {
 
     /// Every row's entries, each with its variable's position, to be
     /// spelled over other tables. The rows are not found by afterwards.
-    pub(crate) fn respell(&mut self, mut f: impl FnMut(usize, &mut u32)) {
+    pub fn respell(&mut self, mut f: impl FnMut(usize, &mut u32)) {
         self.index = HashTable::new();
         if self.width == 0 {
             return;
@@ -261,13 +261,13 @@ impl Candidates {
     }
 
     /// Every row, end to end.
-    pub(crate) fn rows(&self) -> &[u32] {
+    pub fn rows(&self) -> &[u32] {
         &self.rows
     }
 
     /// The bytes the candidates hold: their rows, where each was found and
     /// the index over them.
-    pub(crate) fn memory(&self) -> usize {
+    pub fn memory(&self) -> usize {
         self.rows.capacity() * 4 + self.at.capacity() * 8 + table_bytes(&self.index)
     }
 }
@@ -290,29 +290,24 @@ fn same_at(a: &[u32], b: &[u32], pos: &[usize]) -> bool {
 /// The rows whose projection onto some positions was seen, one number per
 /// projection: the first row that had it, wherever the caller keeps rows.
 #[derive(Debug, Default)]
-pub(crate) struct Projections(HashTable<u32>);
+pub struct Projections(HashTable<u32>);
 
 impl Projections {
     /// Whether a row that agrees with `row` at `pos` was kept.
-    pub(crate) fn holds<'r>(
-        &self,
-        row: &[u32],
-        pos: &[usize],
-        rows: impl Fn(u32) -> &'r [u32],
-    ) -> bool {
+    pub fn holds<'r>(&self, row: &[u32], pos: &[usize], rows: impl Fn(u32) -> &'r [u32]) -> bool {
         self.0
             .find(hash_at([row], pos), |&i| same_at(rows(i), row, pos))
             .is_some()
     }
 
     /// Keep row `i`, whose projection is not kept.
-    pub(crate) fn keep<'r>(&mut self, i: u32, pos: &[usize], rows: impl Fn(u32) -> &'r [u32]) {
+    pub fn keep<'r>(&mut self, i: u32, pos: &[usize], rows: impl Fn(u32) -> &'r [u32]) {
         self.0
             .insert_unique(hash_at([rows(i)], pos), i, |&j| hash_at([rows(j)], pos));
     }
 
     /// The bytes the table holds.
-    pub(crate) fn memory(&self) -> usize {
+    pub fn memory(&self) -> usize {
         table_bytes(&self.0)
     }
 
@@ -321,7 +316,7 @@ impl Projections {
     /// forgotten is evaluated again where it is asked for; nothing rests
     /// on what the table holds. Built again rather than pruned: a pruned
     /// table keeps the room its entries took.
-    pub(crate) fn forget_below(&mut self, from: u32, pos: &[usize], rows: &Rows) {
+    pub fn forget_below(&mut self, from: u32, pos: &[usize], rows: &Rows) {
         let kept: Vec<u32> = self.0.iter().filter(|&&i| i >= from).copied().collect();
         let mut table = HashTable::with_capacity(kept.len());
         for i in kept {
@@ -335,7 +330,7 @@ impl Projections {
 
 /// As [`Projections`], of the steps between two rows: each kept as the
 /// caller's name `S` for it.
-pub(crate) struct Steps<S>(HashTable<S>);
+pub struct Steps<S>(HashTable<S>);
 
 impl<S> Default for Steps<S> {
     fn default() -> Self {
@@ -346,12 +341,7 @@ impl<S> Default for Steps<S> {
 impl<S: Copy> Steps<S> {
     /// Whether a step that agrees with `step` at `pos`, in both its states,
     /// was kept.
-    pub(crate) fn holds<'r>(
-        &self,
-        step: S,
-        pos: &[usize],
-        rows: impl Fn(S) -> [&'r [u32]; 2],
-    ) -> bool {
+    pub fn holds<'r>(&self, step: S, pos: &[usize], rows: impl Fn(S) -> [&'r [u32]; 2]) -> bool {
         let [a, b] = rows(step);
         self.0
             .find(hash_at([a, b], pos), |&k| {
@@ -362,13 +352,13 @@ impl<S: Copy> Steps<S> {
     }
 
     /// Keep `step`, whose projection is not kept.
-    pub(crate) fn keep<'r>(&mut self, step: S, pos: &[usize], rows: impl Fn(S) -> [&'r [u32]; 2]) {
+    pub fn keep<'r>(&mut self, step: S, pos: &[usize], rows: impl Fn(S) -> [&'r [u32]; 2]) {
         self.0
             .insert_unique(hash_at(rows(step), pos), step, |&k| hash_at(rows(k), pos));
     }
 
     /// The bytes the table holds.
-    pub(crate) fn memory(&self) -> usize {
+    pub fn memory(&self) -> usize {
         table_bytes(&self.0)
     }
 }
@@ -382,7 +372,7 @@ impl<S: Copy> Steps<S> {
 /// states, then started over: what it holds is counted with the search's
 /// tables, so a memory limit sees it.
 #[derive(Debug, Default)]
-pub(crate) struct Echo {
+pub struct Echo {
     width: usize,
     /// The rows, end to end, over the search's tables, and under each its
     /// state's number.
@@ -395,9 +385,9 @@ pub(crate) struct Echo {
 impl Echo {
     /// The most states an echo holds before it starts over: a quarter of
     /// a million, some ten megabytes.
-    pub(crate) const FULL: usize = 1 << 18;
+    pub const FULL: usize = 1 << 18;
 
-    pub(crate) fn new(width: usize) -> Self {
+    pub fn new(width: usize) -> Self {
         Self {
             width,
             ..Self::default()
@@ -406,7 +396,7 @@ impl Echo {
 
     /// The number of the state whose row is `row`, where the last merge
     /// found one on the disk.
-    pub(crate) fn find(&self, row: &[u32]) -> Option<u32> {
+    pub fn find(&self, row: &[u32]) -> Option<u32> {
         let (rows, width) = (&self.rows, self.width);
         self.index
             .find(hash_row(row), |&i| flat(rows, width, i) == row)
@@ -414,7 +404,7 @@ impl Echo {
     }
 
     /// Keep state `id`, whose row no echo holds.
-    pub(crate) fn push(&mut self, row: &[u32], id: u32) {
+    pub fn push(&mut self, row: &[u32], id: u32) {
         if self.find(row).is_some() {
             return;
         }
@@ -426,7 +416,7 @@ impl Echo {
             .insert_unique(hash_row(row), i, |&j| hash_row(flat(rows, width, j)));
     }
 
-    pub(crate) fn width(&self) -> usize {
+    pub fn width(&self) -> usize {
         self.width
     }
 
@@ -436,14 +426,14 @@ impl Echo {
     }
 
     /// The bytes the echo holds.
-    pub(crate) fn memory(&self) -> usize {
+    pub fn memory(&self) -> usize {
         self.rows.capacity() * 4 + self.ids.capacity() * 4 + table_bytes(&self.index)
     }
 }
 
 /// The hash a value is found by, in 32 bits: what a table keeps of it, so
 /// that growing hashes no value again.
-pub(crate) fn hash_value(v: &Value) -> u32 {
+pub fn hash_value(v: &Value) -> u32 {
     let h = BuildHasher::default().hash_one(v);
     (h ^ (h >> 32)) as u32
 }
@@ -459,7 +449,7 @@ fn hash_ident(id: &Ident) -> u64 {
 
 /// Distinct values, each held once and found by what it is.
 #[derive(Default)]
-pub(crate) struct Values {
+pub struct Values {
     values: Vec<Value>,
     index: HashTable<(u32, u32)>,
 }
@@ -469,37 +459,37 @@ impl Values {
         self.values.len()
     }
 
-    pub(crate) fn get(&self, i: u32) -> &Value {
+    pub fn get(&self, i: u32) -> &Value {
         &self.values[i as usize]
     }
 
     /// `v`, whose hash is `h` ([`hash_value`]).
-    pub(crate) fn find(&self, v: &Value, h: u32) -> Option<u32> {
+    pub fn find(&self, v: &Value, h: u32) -> Option<u32> {
         self.index
             .find(spread(h), |&(k, i)| k == h && self.values[i as usize] == *v)
             .map(|&(_, i)| i)
     }
 
     /// Hold `v`, of hash `h`, which is not held, as number `i`: the count.
-    pub(crate) fn push(&mut self, v: Value, h: u32, i: u32) {
+    pub fn push(&mut self, v: Value, h: u32, i: u32) {
         self.values.push(v);
         self.index
             .insert_unique(spread(h), (h, i), |&(k, _)| spread(k));
     }
 
     /// Each value's hash and number, in no order.
-    pub(crate) fn hashes(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+    pub fn hashes(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.index.iter().copied()
     }
 
-    pub(crate) fn into_values(self) -> Vec<Value> {
+    pub fn into_values(self) -> Vec<Value> {
         self.values
     }
 
     /// The bytes the table's own arrays hold: the values' slot each, and
     /// the index. What the values hold on their own – the trees they are –
     /// is not the table's to count.
-    pub(crate) fn memory(&self) -> usize {
+    pub fn memory(&self) -> usize {
         self.values.capacity() * size_of::<Value>() + table_bytes(&self.index)
     }
 }
@@ -507,10 +497,10 @@ impl Values {
 /// The values of a [`Values`] by their identities ([`Ident`]): their
 /// numbers, each identity read back off the value.
 #[derive(Default)]
-pub(crate) struct Idents(HashTable<u32>);
+pub struct Idents(HashTable<u32>);
 
 impl Idents {
-    pub(crate) fn find(&self, values: &Values, id: &Ident) -> Option<u32> {
+    pub fn find(&self, values: &Values, id: &Ident) -> Option<u32> {
         self.0
             .find(hash_ident(id), |&i| {
                 Ident::of(values.get(i)).as_ref() == Some(id)
@@ -519,7 +509,7 @@ impl Idents {
     }
 
     /// Number `i` of `values`, whose identity is `id`.
-    pub(crate) fn insert(&mut self, values: &Values, id: &Ident, i: u32) {
+    pub fn insert(&mut self, values: &Values, id: &Ident, i: u32) {
         self.0.insert_unique(hash_ident(id), i, |&j| {
             // A value here has an identity: it was found by it.
             Ident::of(values.get(j)).map_or(0, |id| hash_ident(&id))
@@ -527,14 +517,14 @@ impl Idents {
     }
 
     /// The bytes the table holds.
-    pub(crate) fn memory(&self) -> usize {
+    pub fn memory(&self) -> usize {
         table_bytes(&self.0)
     }
 }
 
 /// A list of numbers per state, end to end in chunks.
 #[derive(Debug, Default)]
-pub(crate) struct Lists {
+pub struct Lists {
     /// Per state: the chunk its list is in, where it starts there, and its
     /// length.
     at: Vec<(u32, u32, u32)>,
@@ -546,12 +536,12 @@ const LIST_CHUNK: usize = 1 << 16;
 
 impl Lists {
     /// One more state, its list empty.
-    pub(crate) fn push_empty(&mut self) {
+    pub fn push_empty(&mut self) {
         self.at.push((0, 0, 0));
     }
 
     /// State `s`'s list, set once.
-    pub(crate) fn set(&mut self, s: usize, list: &[u32]) {
+    pub fn set(&mut self, s: usize, list: &[u32]) {
         if list.is_empty() {
             return;
         }
@@ -573,7 +563,7 @@ impl Lists {
         chunk.extend_from_slice(list);
     }
 
-    pub(crate) fn list(&self, s: usize) -> &[u32] {
+    pub fn list(&self, s: usize) -> &[u32] {
         let (c, from, n) = self.at[s];
         if n == 0 {
             return &[];
@@ -582,26 +572,26 @@ impl Lists {
     }
 
     /// How many numbers the lists hold.
-    pub(crate) fn total(&self) -> usize {
+    pub fn total(&self) -> usize {
         self.at.iter().map(|&(_, _, n)| n as usize).sum()
     }
 
     /// The bytes the lists hold.
-    pub(crate) fn memory(&self) -> usize {
+    pub fn memory(&self) -> usize {
         self.at.capacity() * 12 + self.chunks.iter().map(|c| c.capacity() * 4).sum::<usize>()
     }
 }
 
 /// Marks, a bit each.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Bits {
+pub struct Bits {
     words: Vec<u64>,
     len: usize,
 }
 
 impl Bits {
     /// `len` marks, none set.
-    pub(crate) fn zeros(len: usize) -> Self {
+    pub fn zeros(len: usize) -> Self {
         Self {
             words: vec![0; len.div_ceil(64)],
             len,
@@ -612,7 +602,7 @@ impl Bits {
         self.len
     }
 
-    pub(crate) fn push(&mut self, b: bool) {
+    pub fn push(&mut self, b: bool) {
         if self.len.is_multiple_of(64) {
             self.words.push(0);
         }
@@ -622,22 +612,22 @@ impl Bits {
         }
     }
 
-    pub(crate) fn set(&mut self, i: usize) {
+    pub fn set(&mut self, i: usize) {
         debug_assert!(i < self.len, "a mark past the last");
         self.words[i / 64] |= 1 << (i % 64);
     }
 
-    pub(crate) fn get(&self, i: usize) -> Option<bool> {
+    pub fn get(&self, i: usize) -> Option<bool> {
         (i < self.len).then(|| self.words[i / 64] >> (i % 64) & 1 == 1)
     }
 
     /// Whether any is set.
-    pub(crate) fn any(&self) -> bool {
+    pub fn any(&self) -> bool {
         self.words.iter().any(|&w| w != 0)
     }
 
     /// The bytes the marks hold.
-    pub(crate) fn memory(&self) -> usize {
+    pub fn memory(&self) -> usize {
         self.words.capacity() * 8
     }
 }

@@ -146,7 +146,7 @@ enum SetRepr {
 /// The encoding's size is driven by candidate counts, and they multiply:
 /// `A \X B` is `|A| * |B|`, `SUBSET A` is `2^|A|`. A ceiling turns a blow-up
 /// into a reported refusal rather than an out-of-memory kill.
-pub(crate) const DEFAULT_MAX_CANDIDATES: usize = 4_096;
+pub(crate) const DEFAULT_MAX_CANDIDATES: usize = crate::frames::MAX_CANDIDATES;
 
 /// How many members a `SUBSET`'s base may have for the powerset to be
 /// expanded as a value: `2^8 = 256` subsets. The candidate budget above

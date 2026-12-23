@@ -113,12 +113,7 @@ pub enum Stuttering {
     Excluded,
 }
 
-/// The lasso prefix. Chosen to collide with nothing a TLA+ user can write
-/// (`__` is not a legal identifier start in TLA+... it *is* legal, but the
-/// Apalache-reserved `__` prefix is the ecosystem's convention for "mine,
-/// not yours"; the names follow Apalache's so a user reading a trace
-/// recognises them).
-pub const IN_LOOP: &str = "__InLoop";
+pub use nixie_tla_explicit::lasso::IN_LOOP;
 /// The loop-close predicate's conventional name (Apalache's); here it is a
 /// term, not a definition, but traces and messages name it the same.
 pub const LOOP_OK: &str = "__LoopOK";

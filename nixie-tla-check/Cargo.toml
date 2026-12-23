@@ -26,6 +26,7 @@ mimalloc = { workspace = true }
 # `HashTable`: tables of indices, or of entries that hold their own key.
 hashbrown = { workspace = true }
 nixie-tla = { workspace = true }
+nixie-tla-explicit = { workspace = true }
 nixie-tla-syntax = { workspace = true }
 # `std` is required: `nixie-time` freezes its clock without it, and
 # `nixie-math` asserts at compile time that it has not been frozen.

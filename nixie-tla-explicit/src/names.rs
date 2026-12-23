@@ -31,7 +31,7 @@
 //!   bound that reads nothing but constants is decided here, once.
 //!
 //! The enumeration carries the name in force on each pending conjunct
-//! ([`super::successors`]), so the one in force at a successor's emission is
+//! (`successors`), so the one in force at a successor's emission is
 //! the leaf's.
 
 use super::graph::GraphSink;
@@ -48,7 +48,7 @@ type Marks<'a> = nixie_tla::Map<*const Kera, nixie_tla::lower::ActionMark<'a>>;
 
 /// How a node the enumeration walks through figures in TLC's split of `Next`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Role {
+pub enum Role {
     /// The walk goes on below: under the definition's name when it entered
     /// one, else under the name in force.
     Split(Option<StepId>),
@@ -66,11 +66,11 @@ pub(crate) enum Role {
 }
 
 /// An action of the split, as [`Actions`] numbers them.
-pub(crate) type StepId = u32;
+pub type StepId = u32;
 
 /// An action of TLC's split of `Next`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Step {
+pub struct Step {
     /// The name TLC gives its steps.
     pub name: Name,
     /// Where it is written, for one that is a disjunct and not a definition
@@ -83,9 +83,9 @@ pub(crate) struct Step {
     pub site: Site,
 }
 
-/// Where TLC places an action of its split ([`crate::tlc`]).
+/// Where TLC places an action of its split (the checker's `tlc`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct Site {
+pub struct Site {
     /// Where the action is written: what the walk stopped at. `None` for the
     /// body of the role itself, and for a member of an instance.
     pub leaf: Option<Written>,
@@ -98,7 +98,7 @@ pub(crate) struct Site {
 }
 
 /// The roles of one lowered `Next`, by the identity of its nodes.
-pub(crate) struct Actions {
+pub struct Actions {
     /// By address, which a table every thread reads can hold: the nodes
     /// live in the specification beside it.
     roles: Arc<HashMap<usize, Role>>,
@@ -119,7 +119,7 @@ impl Actions {
     /// The evaluator that reads a constant bound needs the recursive
     /// operators in scope ([`nixie_tla::RecursiveScope`]), as the search
     /// will have them.
-    pub(crate) fn build(
+    pub fn build(
         next: &KeraRef,
         marks: &Marks<'_>,
         levels: &mut [(String, nixie_tla_syntax::ExprLevels)],
@@ -273,7 +273,7 @@ impl Actions {
     /// reads an unassigned variable becomes a disjunction of its own).
     /// The same roles for another thread, with what it finds out of the
     /// bounds kept for itself.
-    pub(crate) fn for_thread(&self, vars: &Arc<Set<Name>>) -> Self {
+    pub fn for_thread(&self, vars: &Arc<Set<Name>>) -> Self {
         Self {
             roles: Arc::clone(&self.roles),
             steps: Arc::clone(&self.steps),
@@ -283,7 +283,7 @@ impl Actions {
     }
 
     /// The actions, each at its number.
-    pub(crate) fn steps(&self) -> &[Step] {
+    pub fn steps(&self) -> &[Step] {
         &self.steps
     }
 
@@ -291,7 +291,7 @@ impl Actions {
         self.enumerable.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(crate) fn role(&self, t: &KeraRef) -> Option<&Role> {
+    pub fn role(&self, t: &KeraRef) -> Option<&Role> {
         self.roles.get(&(Arc::as_ptr(t) as usize))
     }
 
@@ -299,7 +299,7 @@ impl Actions {
     /// state, under the binders' values in `env`: the bound read without the
     /// state's variables, as TLC's `contexts(…, TLCState.Empty, …)` reads it.
     /// Asked once per binding; a binder not in `env` reads as not enumerable.
-    pub(crate) fn enumerable(&self, t: &KeraRef, set: &KeraRef, env: &Env) -> bool {
+    pub fn enumerable(&self, t: &KeraRef, set: &KeraRef, env: &Env) -> bool {
         let binders = match self.role(t) {
             Some(Role::Binder { binders, .. }) => binders,
             _ => return true,
@@ -347,13 +347,13 @@ pub struct ActionCoverage {
 
 /// What each action gave, by its number, as the search counts it: the states
 /// first reached and the successors generated.
-pub(crate) type Counts = Vec<(usize, usize)>;
+pub type Counts = Vec<(usize, usize)>;
 
 /// The coverage of the actions `steps`, `counts` of each; and, with nothing,
 /// every action of `declared` that is not among them: one the constants
 /// turned off is folded away before the search has a number for it, and is
 /// the one a reader of the coverage looks for.
-pub(crate) fn coverage(steps: &[Step], declared: &[Step], counts: &Counts) -> Vec<ActionCoverage> {
+pub fn coverage(steps: &[Step], declared: &[Step], counts: &Counts) -> Vec<ActionCoverage> {
     let mut out: Vec<ActionCoverage> = Vec::new();
     let taken = steps.iter().zip(counts.iter().copied());
     for (s, (distinct, generated)) in taken.chain(declared.iter().map(|s| (s, (0, 0)))) {
@@ -406,7 +406,7 @@ fn free_names(t: &KeraRef) -> Set<Name> {
 /// labelled with the action's name. Node identifiers are TLC's fingerprints;
 /// here they are the search's numbers for the states – anything unique
 /// serves, a reader takes them as keys.
-pub(crate) struct Dot {
+pub struct Dot {
     out: std::io::BufWriter<std::fs::File>,
     /// The states of each depth of the search, the initial states at 1: one
     /// `{rank = same; …}` line each at the end, as TLC writes them.
@@ -419,7 +419,7 @@ pub(crate) struct Dot {
 
 impl Dot {
     /// The file at `path`, with the graph's head written.
-    pub(crate) fn open(path: &std::path::Path) -> std::io::Result<Self> {
+    pub fn open(path: &std::path::Path) -> std::io::Result<Self> {
         use std::io::Write;
         let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
         out.write_all(
@@ -435,7 +435,7 @@ impl Dot {
 
     /// The ranks, and the graph's close: what TLC's `close()` appends. The
     /// states and the steps written.
-    pub(crate) fn finish(mut self) -> std::io::Result<(usize, usize)> {
+    pub fn finish(mut self) -> std::io::Result<(usize, usize)> {
         use std::io::Write;
         for rank in &self.ranks {
             write!(self.out, "{{rank = same; ")?;
@@ -506,7 +506,7 @@ fn unwritable(e: std::io::Error) -> String {
 /// A value is in TLC's syntax, a model value by its bare name
 /// ([`Value::as_tlc`]); a quote and a backslash
 /// are escaped, a line end of a value's own becomes `\n`.
-pub(crate) fn label(vars: &[Name], values: &State) -> String {
+pub fn label(vars: &[Name], values: &State) -> String {
     let mut text = String::new();
     for v in vars {
         let Some(value) = values.get(v) else {

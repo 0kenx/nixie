@@ -134,8 +134,8 @@ in the entered rule, which is exact unless its value reads the state.
 
 *Written 2026-12-23, against the commit that adds it.*
 
-A program that links `nixie-tla-check` takes the graph as the search finds it:
-`explicit::graph::state_graph(&Model::new("M.tla", "M.cfg"), &mut sink)`, where
+A program that links `nixie-tla-explicit` takes the graph as the search finds it:
+`graph::state_graph(&Model::new("M.tla", "M.cfg"), &mut sink)`, where
 the sink is a `GraphSink` with a method for a state and one for a step. The dot
 file is written by a sink as well (`names::Dot`), so both are told the same
 states and steps, in one order. The environment is not read: `NIXIE_TLA_LIB` is

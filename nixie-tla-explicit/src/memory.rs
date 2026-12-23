@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// The bytes the process holds, as the operating system counts them:
 /// Linux's resident size, in bytes; `None` where the OS does not say.
 #[allow(clippy::needless_return)] // the Linux block is a statement, the other the tail
-pub(crate) fn resident() -> Option<u64> {
+pub fn resident() -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
         let status = std::fs::read_to_string("/proc/self/status").ok()?;
@@ -63,9 +63,9 @@ pub fn describe_bytes(bytes: u64) -> String {
 }
 
 /// The limit a run was given, and what it reads of its memory.
-pub(crate) struct Memory {
+pub struct Memory {
     /// The most the process may hold, in bytes.
-    pub(crate) limit: u64,
+    pub limit: u64,
     /// The resident size when the search's tables were first read, and what
     /// they held then: read once, by the first to ask.
     base: OnceLock<(u64, u64)>,
@@ -74,7 +74,7 @@ pub(crate) struct Memory {
 }
 
 impl Memory {
-    pub(crate) fn new(limit: u64) -> Self {
+    pub fn new(limit: u64) -> Self {
         Self {
             limit,
             base: OnceLock::new(),
@@ -85,7 +85,7 @@ impl Memory {
     /// The search's memory when its tables hold `held` bytes: what the
     /// process held when they were first read, plus what they have grown by
     /// since. Before the first reading, the process's own resident size.
-    pub(crate) fn used(&self, held: usize) -> u64 {
+    pub fn used(&self, held: usize) -> u64 {
         let held = u64::try_from(held).unwrap_or(u64::MAX);
         self.base.get().map_or_else(
             || self.resident().unwrap_or(held),
@@ -94,7 +94,7 @@ impl Memory {
     }
 
     /// Read the search's tables the first time: `held` is what they hold now.
-    pub(crate) fn baseline(&self, held: usize) {
+    pub fn baseline(&self, held: usize) {
         let _ = self.base.set((
             self.resident().unwrap_or(0),
             u64::try_from(held).unwrap_or(u64::MAX),
@@ -102,7 +102,7 @@ impl Memory {
     }
 
     /// The resident size now, as far as the OS says it.
-    pub(crate) fn resident(&self) -> Option<u64> {
+    pub fn resident(&self) -> Option<u64> {
         let now = resident();
         if let Some(now) = now {
             self.peak.fetch_max(now, Ordering::Relaxed);
@@ -111,12 +111,12 @@ impl Memory {
     }
 
     /// The most the process held at a reading.
-    pub(crate) fn peak(&self) -> u64 {
+    pub fn peak(&self) -> u64 {
         self.peak.load(Ordering::Relaxed)
     }
 
     /// Between layers: over the limit by either reading.
-    pub(crate) fn over(&self, held: usize) -> bool {
+    pub fn over(&self, held: usize) -> bool {
         self.used(held) > self.limit || self.resident().is_some_and(|r| r > self.limit)
     }
 
@@ -125,7 +125,7 @@ impl Memory {
     /// the layer began (`since`, its resident size then). What the search
     /// holds is read exactly; the resident size only as it grew, so that a
     /// free the allocator has not yet returned does not end the next layer.
-    pub(crate) fn within(&self, held: usize, since: Option<u64>) -> bool {
+    pub fn within(&self, held: usize, since: Option<u64>) -> bool {
         if self.used(held) > self.limit {
             return true;
         }
@@ -136,7 +136,7 @@ impl Memory {
     /// What the search's tables should hold once states have moved to the
     /// disk: half the limit's worth of growth, that a layer may grow into
     /// the other half before the next spill.
-    pub(crate) fn goal(&self) -> u64 {
+    pub fn goal(&self) -> u64 {
         self.base.get().map_or(0, |&(then, held_then)| {
             (self.limit / 2)
                 .saturating_add(held_then)
@@ -145,7 +145,7 @@ impl Memory {
     }
 
     /// Why the search stopped, with what was held.
-    pub(crate) fn reason(&self, held: usize, when: &str) -> String {
+    pub fn reason(&self, held: usize, when: &str) -> String {
         let resident = self.resident().map_or_else(
             || "the process's memory is not read on this system".to_string(),
             |r| format!("the process holds {}", describe_bytes(r)),

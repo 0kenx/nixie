@@ -6,7 +6,7 @@
 //! A constant can turn a step off, and a state only that step reaches is
 //! then reached by no behaviour. The search finds that out by exhausting
 //! what is left, and the solver by an induction the invariant alone seldom
-//! carries: mitos's `Entries` asks that no entry is for the object `"q"`,
+//! carries: a kernel model's `Entries` asks that no entry is for the object `"q"`,
 //! which one step makes, and the step begins with a constant that is
 //! `FALSE`. Twenty gigabytes and fifty million states said nothing of it.
 //! That no entry's `obj` is ever `"q"` is read off the specification.
@@ -38,7 +38,7 @@
 //!   proved then.
 
 use super::Spec;
-use nixie_core::stack::StackBudget;
+use nixie_base::stack::StackBudget;
 use nixie_tla::kera::{ArithOp, CmpOp, Name, SetOp};
 use nixie_tla::{Kera, KeraRef, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -144,7 +144,7 @@ impl Abs {
     /// none.
     fn unlisted(self, depth: usize) -> Self {
         // As deep as the values nest: `shape` lists a set's members again.
-        nixie_core::stack_guard!(Self::Top);
+        nixie_base::stack_guard!(Self::Top);
         let Self::Vals(vs) = &self else { return self };
         let mut shapes = vs.iter().map(Self::shape);
         let Some(first) = shapes.next() else {
@@ -181,7 +181,7 @@ impl Abs {
 
     /// What is one or the other.
     fn join(&self, other: &Self, depth: usize) -> Self {
-        nixie_core::stack_guard!(Self::Top);
+        nixie_base::stack_guard!(Self::Top);
         if depth > DEEPEST {
             return Self::Top;
         }
@@ -389,7 +389,7 @@ impl Walk<'_> {
     /// What `t`, read as an action, makes of `scope`; `None` where it allows
     /// no step.
     fn act(&mut self, t: &KeraRef, scope: Scope) -> Option<Scope> {
-        nixie_core::stack_guard!(Some(self.poison(scope)));
+        nixie_base::stack_guard!(Some(self.poison(scope)));
         if !self.step() {
             return Some(self.poison(scope));
         }
@@ -595,7 +595,7 @@ impl Walk<'_> {
     }
 
     fn eval(&mut self, t: &KeraRef, scope: &Scope, primed: bool) -> Abs {
-        nixie_core::stack_guard!(self.fail());
+        nixie_base::stack_guard!(self.fail());
         if !self.step() {
             return self.fail();
         }
@@ -988,8 +988,8 @@ impl Walk<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::bmc::SpecRoles;
-    use crate::explicit::{Options, Spec, Stats, Verdict, check, proved_by_values};
+    use crate::roles::SpecRoles;
+    use crate::{Options, Spec, Stats, Verdict, check, proved_by_values};
     use nixie_tla_syntax::{LoadedSpec, parse_config, parse_file};
 
     /// Which of `invs` the values prove of `body`, with what is proved held
@@ -1003,7 +1003,7 @@ mod tests {
             "Init",
             "Next",
             module,
-            crate::bmc::Roles {
+            crate::roles::Roles {
                 init: "Init",
                 next: "Next",
                 inv: &[],
@@ -1030,7 +1030,7 @@ mod tests {
         proved
     }
 
-    /// The shape of mitos's `Entries`: a table of records, and an object only
+    /// The shape of a kernel model's `Entries`: a table of records, and an object only
     /// one step makes an entry for, which a constant turns off.
     const TABLE: &str = r#"CONSTANTS Sends
 VARIABLES cap, now

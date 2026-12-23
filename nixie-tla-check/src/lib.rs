@@ -7,13 +7,10 @@
 
 pub mod arena;
 pub mod bmc;
-mod compact;
 pub mod encode;
-pub mod explicit;
 pub mod fairness;
-pub mod frames;
+mod inductive;
 pub mod itf;
-pub mod library;
 #[cfg(feature = "server")]
 pub mod server;
 pub mod settings;
@@ -22,8 +19,13 @@ pub mod temporal;
 pub mod tlc;
 pub mod trace;
 
+/// The state search, a crate of its own: it asks no solver.
+pub use nixie_tla_explicit as explicit;
+pub use nixie_tla_explicit::{frames, library};
+
 pub use arena::{Member, SetCell, Value};
 pub use bmc::{Bmc, Outcome, Roles, Scope, SetupError, SpecRoles};
 pub use encode::{EncodeError, Encoder, SetEncoding};
 pub use frames::Frames;
+pub use inductive::{Inductive, inductive};
 pub use sorts::{NoSort, sort_of};

@@ -7,6 +7,7 @@ members = [
     "nixie-time",
     "nixie-tla-syntax",
     "nixie-tla",
+    "nixie-tla-explicit",
     "nixie-tla-check",
     "nixie-math",
     "nixie-sat",
@@ -111,6 +112,7 @@ nixie-base = { version = "0.4.7", path = "nixie-base", default-features = false 
 nixie-tla-syntax = { version = "0.4.7", path = "nixie-tla-syntax" }
 # TLA+ IR: the KerA kernel and lowering from surface syntax.
 nixie-tla = { version = "0.4.7", path = "nixie-tla" }
+nixie-tla-explicit = { version = "0.4.7", path = "nixie-tla-explicit" }
 nixie-math = { version = "0.4.7", path = "nixie-math", default-features = false }
 nixie-sat = { version = "0.4.7", path = "nixie-sat", default-features = false }
 nixie-nlsat = { version = "0.4.7", path = "nixie-nlsat" }

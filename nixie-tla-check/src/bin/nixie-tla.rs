@@ -2437,7 +2437,7 @@ fn run_explicit(
         let mut ask = |prepared: &explicit::Spec| -> Vec<explicit::Proved> {
             println!("  the search goes on: asking the solver's 1-induction");
             let then = nixie_time::Instant::now();
-            let answer = explicit::inductive(prepared, spec, module, roles, config);
+            let answer = nixie_tla_check::inductive(prepared, spec, module, roles, config);
             let seconds = then.elapsed().as_secs_f64();
             for n in &answer.notes {
                 eprintln!("note: {n}");
