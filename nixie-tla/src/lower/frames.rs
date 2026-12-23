@@ -291,7 +291,12 @@ impl<'a> Lowerer<'a> {
                     // built to mark collects nothing.
                     let inlined = if self.action_marks.is_some() {
                         applied.1.map(|module| ActionInlined::Applied {
-                            name: Name::from(name.as_str()),
+                            name: Name::from(
+                                self.replacing
+                                    .get(&std::ptr::from_ref(body))
+                                    .unwrap_or(&name)
+                                    .as_str(),
+                            ),
                             args: applied.0.iter().collect(),
                             module,
                             bound: if applied.0.is_empty() {
@@ -299,6 +304,10 @@ impl<'a> Lowerer<'a> {
                             } else {
                                 self.bound_surface_names()
                             },
+                            body: self
+                                .current_module()
+                                .map(|home| (body, actions::Written::inside(home, body))),
+                            at: None,
                         })
                     } else {
                         None
@@ -431,6 +440,14 @@ impl<'a> Lowerer<'a> {
                     if let Some(here) = self.ctx_saves.pop() {
                         self.ctx = here;
                     }
+                }
+                Frame::Site(e) => {
+                    if let (Some(home), Some(root)) = (self.current_module(), values.last()) {
+                        self.mark_site(root, actions::Written::inside(home, e));
+                    }
+                }
+                Frame::OpenMember(inst, member, span) => {
+                    self.push_instance_body(&inst, &member, None, &[], span, &mut stack)?;
                 }
                 Frame::PopInstanceCtx => {
                     self.ctx.pop();
@@ -924,7 +941,11 @@ impl<'a> Lowerer<'a> {
 
         stack.push(Frame::Build(expr, total + 1));
         stack.push(Frame::PopScope);
-        stack.push(Frame::Expand(body));
+        if matches!(expr.kind, ExprKind::Quant { .. }) {
+            self.push_sited(body, stack);
+        } else {
+            stack.push(Frame::Expand(body));
+        }
         stack.push(Frame::PushScope { scope, env: None });
         // Domains are outside the binder's scope.
         for b in bounds.iter().rev() {
@@ -1476,7 +1497,7 @@ impl<'a> Lowerer<'a> {
                 for _ in defs {
                     stack.push(Frame::PopScope);
                 }
-                stack.push(Frame::Expand(body));
+                self.push_sited(body, stack);
                 for f in frames.into_iter().rev() {
                     stack.push(f);
                 }
@@ -1484,7 +1505,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::Let { defs, body } => {
                 let (saved, saved_insts) = self.enter_let(defs)?;
                 stack.push(Frame::PopLetDefs(saved, saved_insts));
-                stack.push(Frame::Expand(body));
+                self.push_sited(body, stack);
             }
             ExprKind::Except { base, updates } => {
                 self.expand_except(e, base, updates, stack);
@@ -1531,6 +1552,15 @@ impl<'a> Lowerer<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Expand `e`, and mark what it lowers to with where it is written, for
+    /// a lowerer that marks ([`Self::with_action_names`]).
+    fn push_sited(&self, e: &'a Expr, stack: &mut Vec<Frame<'a>>) {
+        if self.action_marks.is_some() {
+            stack.push(Frame::Site(e));
+        }
+        stack.push(Frame::Expand(e));
     }
 
     /// Expand a bare or instance-qualified name reference (`ExprKind::Name`).

@@ -400,7 +400,9 @@ impl<'a> Lowerer<'a> {
                 span,
             ));
         }
-        self.push_instance_body(&inst, member, Some(inst_name), args, span, stack)
+        let named = nixie_tla_syntax::unnamed_instance_module(inst_name).is_none();
+        let instance = named.then_some(inst_name);
+        self.push_instance_body(&inst, member, instance, args, span, stack)
     }
 
     /// As [`Self::push_instance_member`], for a member reached without the
@@ -418,12 +420,32 @@ impl<'a> Lowerer<'a> {
         stack: &mut Vec<Frame<'a>>,
     ) -> Result<()> {
         let target = inst.module;
-        let Some(def) = self
-            .module_defs
-            .get(&target.name.name)
-            .and_then(|m| m.get(member))
-            .cloned()
-        else {
+        // The module's own definition, else what it sees by that name: a
+        // module it extends defines it, or an unnamed instance of theirs –
+        // whose member is read in the module's scope, under both.
+        let found = match self.definition_in(target, member) {
+            Some(Defined::Op(def)) => Some(def),
+            Some(Defined::Open(open)) if args.is_empty() => {
+                let (names, ops, sources) = self.instance_substitutions(inst, span)?;
+                stack.push(Frame::PopInstanceCtx);
+                stack.push(Frame::OpenMember(open, member.to_string(), span));
+                return self.push_instance_context(
+                    inst,
+                    names,
+                    ops,
+                    sources,
+                    Arc::from([]),
+                    Member::Op {
+                        name: member.to_string(),
+                        instance: instance.map(str::to_string),
+                    },
+                    &[],
+                    stack,
+                );
+            }
+            _ => None,
+        };
+        let Some(def) = found else {
             return Err(LowerError::unsupported(
                 &format!("`{member}`"),
                 &format!(
@@ -543,7 +565,7 @@ impl<'a> Lowerer<'a> {
 
     /// Run `read` with the chain's instances entered from the root's scope,
     /// and leave every one entered, whether or not it failed.
-    fn under_instances<T>(
+    pub(crate) fn under_instances<T>(
         &mut self,
         chain: &[String],
         span: Span,
@@ -592,6 +614,16 @@ impl<'a> Lowerer<'a> {
         module: Option<&'a Module>,
         name: &str,
     ) -> Option<&Instantiation<'a>> {
+        // An unnamed one, as a path of instances has it.
+        if let Some(of) = nixie_tla_syntax::unnamed_instance_module(name) {
+            return self.extends_closure(module?).into_iter().find_map(|m| {
+                self.open_instances.iter().find(|i| {
+                    !i.builtin
+                        && i.module.name.name == of
+                        && i.source.is_some_and(|s| std::ptr::eq(s, m))
+                })
+            });
+        }
         let declared = |m: &'a Module| {
             self.module_instances
                 .get(&m.name.name)
@@ -789,7 +821,7 @@ impl<'a> Lowerer<'a> {
                 )))
             }
             Member::Op { name, .. } => Some(ActionInlined::Applied {
-                name: Name::from(name),
+                name: Name::from(name.as_str()),
                 args: args.to_vec(),
                 module: target,
                 bound: if args.is_empty() {
@@ -797,6 +829,13 @@ impl<'a> Lowerer<'a> {
                 } else {
                     self.bound_surface_names()
                 },
+                body: match self.definition_in(target, &name) {
+                    Some(Defined::Op(def)) => {
+                        Some((def.body, super::actions::Written::inside(target, def.body)))
+                    }
+                    _ => None,
+                },
+                at: None,
             }),
         };
         stack.push(Frame::PushInstanceCtx {
@@ -1016,19 +1055,32 @@ impl<'a> Lowerer<'a> {
             if fun.is_some() {
                 return fun;
             }
-            let open = self.open_instances.iter().find(|i| {
-                !i.builtin
-                    && i.source.is_some_and(|s| std::ptr::eq(s, cur))
-                    && self
-                        .module_defs
-                        .get(&i.module.name.name)
-                        .is_some_and(|d| d.contains_key(name))
-            });
-            if let Some(inst) = open {
+            if let Some(inst) = self.open_in(cur, name) {
                 return Some(Defined::Open(inst.clone()));
             }
         }
         None
+    }
+
+    /// The unnamed instance `m` itself writes that defines `name`.
+    fn open_in(&self, m: &'a Module, name: &str) -> Option<&Instantiation<'a>> {
+        self.open_instances.iter().find(|i| {
+            !i.builtin
+                && i.source.is_some_and(|s| std::ptr::eq(s, m))
+                && self
+                    .module_defs
+                    .get(&i.module.name.name)
+                    .is_some_and(|d| d.contains_key(name))
+        })
+    }
+
+    /// The unnamed instance that makes `name` visible in `m`: one `m`
+    /// writes, or a module it extends, nearest first.
+    pub(crate) fn open_visible(&self, m: &'a Module, name: &str) -> Option<Instantiation<'a>> {
+        self.extends_closure(m)
+            .into_iter()
+            .find_map(|cur| self.open_in(cur, name))
+            .cloned()
     }
 
     /// `m` and every module it extends, nearest first, but for the built-in

@@ -37,6 +37,28 @@ impl<'a> Lowerer<'a> {
         out
     }
 
+    /// [`Self::lower_temporal`], of a formula read through instances
+    /// ([`Self::lower_expr_through`]): a property that is a member of an
+    /// unnamed one, under its substitution.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::lower_temporal`], and an instance unknown where it is named.
+    pub fn lower_temporal_through(
+        &mut self,
+        chain: &[String],
+        module: &'a Module,
+        expr: &'a Expr,
+        levels: &nixie_tla_syntax::LevelReport,
+    ) -> Result<Temporal> {
+        if chain.is_empty() {
+            return self.lower_temporal(module, expr, levels);
+        }
+        self.under_instances(chain, expr.span, |low| {
+            low.lower_temporal(module, expr, levels)
+        })
+    }
+
     /// One node of the temporal walk. The nesting is the formula's own
     /// depth – bounded by the step budget's sibling, since a deep `[]…[]`
     /// chain is legal TLA+ – but the walk is structural and each leaf goes

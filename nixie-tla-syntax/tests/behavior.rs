@@ -958,7 +958,6 @@ fn a_guard_the_configuration_replaces_is_read_as_replaced() {
         (n == "RestartIsOwed")
             .then(|| visible_definition(&spec, module, "Mut_NotOwed"))
             .flatten()
-            .map(|d| (d.module, d.body))
     };
     let f = nixie_tla_syntax::safety_form_configured(
         &spec,
@@ -991,7 +990,6 @@ fn a_guard_the_configuration_replaces_is_read_as_replaced() {
         (n == "RestartIsOwed")
             .then(|| visible_definition(&spec, module, "P"))
             .flatten()
-            .map(|d| (d.module, d.body))
     };
     assert!(matches!(
         nixie_tla_syntax::safety_form_configured(
@@ -1034,7 +1032,6 @@ Spec == Init /\ [][Next]_x /\ Fairness
         (n == "Fairness")
             .then(|| visible_definition(&spec, module, "Mut_Fairness"))
             .flatten()
-            .map(|d| (d.module, d.body))
     };
     let f = nixie_tla_syntax::safety_form_configured(
         &spec,
@@ -1083,7 +1080,6 @@ Spec == Init /\ [][Next]_x /\ Fairness
         (n == "Fairness")
             .then(|| visible_definition(&spec, module, "Mut_Fairness"))
             .flatten()
-            .map(|d| (d.module, d.body))
     };
     let f = nixie_tla_syntax::safety_form_configured(
         &spec,

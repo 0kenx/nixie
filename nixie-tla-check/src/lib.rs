@@ -19,6 +19,7 @@ pub mod server;
 pub mod settings;
 pub mod sorts;
 pub mod temporal;
+pub mod tlc;
 pub mod trace;
 
 pub use arena::{Member, SetCell, Value};

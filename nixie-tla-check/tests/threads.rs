@@ -148,6 +148,7 @@ fn check(src: &'static str, cfg: &'static str, workers: usize) -> (Verdict, Stat
         check_deadlock: config.check_deadlock.unwrap_or(true),
         workers,
         small_layer: 0,
+        coverage: true,
         ..Options::default()
     };
     let mut stats = Stats::default();
@@ -179,13 +180,34 @@ fn report((v, s): &(Verdict, Stats)) -> String {
     )
 }
 
+/// What each action gave the search, a line each.
+fn actions(s: &Stats) -> String {
+    s.coverage.iter().fold(String::new(), |mut out, c| {
+        let at =
+            c.at.as_ref()
+                .map_or_else(String::new, |at| format!(" {}:{}", at.line, at.column));
+        out.push_str(&format!(
+            "\n<{}{at}> {}:{}",
+            c.name, c.distinct, c.generated
+        ));
+        out
+    })
+}
+
 /// The cell on every thread count: its report and how many of its layers
 /// were given to the threads, the one-threaded search first.
+///
+/// What each action gave is the same on every count too, a search that a
+/// violation ends included.
 fn everywhere(src: &'static str, cfg: &'static str) -> Vec<(String, usize)> {
+    let mut first = None;
     THREADS
         .iter()
         .map(|&w| {
             let out = run(src, cfg, w);
+            let gave = actions(&out.1);
+            assert!(!gave.is_empty(), "the actions are counted");
+            assert_eq!(first.get_or_insert(gave.clone()), &gave, "{w} thread(s)");
             (report(&out), out.1.shared_layers)
         })
         .collect()
@@ -1062,4 +1084,68 @@ fn inducted(src: &'static str, cfg: &'static str, tune: impl FnOnce(&mut Options
         }]
     });
     (v, stats, asked)
+}
+
+/// An action per way of being taken: often, never, by an argument that reads
+/// the state, by a disjunct written bare, and behind a constant that is off.
+const COVER: &str = r#"
+---- MODULE Cover ----
+EXTENDS Naturals
+CONSTANT On
+VARIABLES x, y
+vars == <<x, y>>
+Init == x \in 0..1 /\ y = 0
+Up(d) == x < 6 /\ x' = x + d /\ y' = y
+Never(d) == x > 100 /\ x' = x - d /\ y' = y
+Off == On /\ x' = 0 /\ y' = 0
+Whole(z) == (z = 3 /\ y' = 1 /\ x' = x) \/ (z = 4 /\ y' = 2 /\ x' = x)
+Mixed == \/ (y = 1 /\ y' = 0 /\ x' = 0)
+         \/ (y = 7 /\ y' = 0 /\ x' = 0)
+Dep == \E n \in 0..x : n = 2 /\ y' = 3 /\ x' = x
+Next == \/ \E d \in 1..2 : Up(d) \/ Never(d)
+        \/ Off
+        \/ Whole(x)
+        \/ Mixed
+        \/ Dep
+        \/ (x = 50 /\ UNCHANGED vars)
+        \/ (y = 3 /\ UNCHANGED vars)
+Con == x # 6
+Spec == Init /\ [][Next]_vars
+OK == TRUE
+====
+"#;
+
+/// The coverage of the actions, against TLC 2.19's `-coverage 1` on one
+/// worker, whose numbers these are: the states an action was first to reach
+/// and the successors it generated, those outside the constraint among them;
+/// two disjuncts of one definition apart; and an action never taken listed
+/// with nothing, whether a guard keeps it from it or a constant the folding
+/// removes it by. The same on every thread count.
+#[test]
+fn the_coverage_of_the_actions_is_tlc_s_on_every_thread_count() {
+    for w in THREADS {
+        let (_, s) = run(
+            COVER,
+            "CONSTANT On = FALSE\nSPECIFICATION Spec\nCONSTRAINT Con\nINVARIANT OK\n\
+             CHECK_DEADLOCK FALSE\n",
+            w,
+        );
+        let mut got: Vec<String> = actions(&s).trim().lines().map(str::to_string).collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                "<Dep> 5:17",
+                "<Mixed 12:14> 0:4",
+                "<Mixed 13:14> 0:0",
+                "<Never> 0:0",
+                "<Next 20:13> 0:0",
+                "<Next 21:13> 0:5",
+                "<Off> 0:0",
+                "<Up> 10:30",
+                "<Whole> 2:7",
+            ],
+            "{w} thread(s)"
+        );
+    }
 }

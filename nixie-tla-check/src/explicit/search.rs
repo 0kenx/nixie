@@ -54,6 +54,7 @@
 
 use super::disk::{self, Disk};
 use super::memory::Memory;
+use super::names::StepId;
 use super::successors::{Gen, Mode};
 use super::{Explored, Options, Proved, Spec, Stats, Table, Verdict, holds, memo_bytes};
 use crate::bmc::prove::Facts;
@@ -134,8 +135,14 @@ enum Event {
     },
     /// The state has no successor.
     Deadlock { f: u32 },
-    /// The search cannot continue.
-    Error { f: u32, k: u32, why: String },
+    /// The search cannot continue: what it was reading was the state `f`, or
+    /// `state`, one found from it.
+    Error {
+        f: u32,
+        k: u32,
+        why: String,
+        state: Option<State>,
+    },
 }
 
 impl Event {
@@ -156,7 +163,10 @@ impl Event {
     fn keeps_its_state(&self) -> bool {
         matches!(
             self,
-            Self::Invariant { .. } | Self::Stutter { .. } | Self::StepProperty { .. }
+            Self::Invariant { .. }
+                | Self::Stutter { .. }
+                | Self::StepProperty { .. }
+                | Self::Error { state: Some(_), .. }
         )
     }
 }
@@ -219,6 +229,12 @@ struct Handback {
     /// Per expanded state: how many successors it generated, as far as the
     /// thread took it.
     gens: Vec<(u32, u32)>,
+    /// Per expanded state and action that generated a successor of it: how
+    /// many ([`Options::coverage`]).
+    taken: Vec<(u32, StepId, u32)>,
+    /// The action of each successor that may be the first generation of a
+    /// new state, by its key.
+    reached_by: Vec<((u32, u32), StepId)>,
     /// Per expanded state, in the order of its successors: where each edge
     /// leads: how many edges, of `targets` end to end. Kept only when the
     /// graph is.
@@ -258,6 +274,8 @@ impl Handback {
             again: Vec::new(),
             final_id: Vec::new(),
             gens: Vec::new(),
+            taken: Vec::new(),
+            reached_by: Vec::new(),
             edges: Vec::new(),
             targets: Vec::new(),
             facts: Vec::new(),
@@ -285,6 +303,8 @@ impl Handback {
             + self.facts.capacity() * size_of::<StateFacts>()
             + self.events.capacity() * size_of::<Event>()
             + self.unchecked.capacity()
+            + self.taken.capacity() * size_of::<(u32, StepId, u32)>()
+            + self.reached_by.capacity() * size_of::<((u32, u32), StepId)>()
     }
 }
 
@@ -433,7 +453,7 @@ struct Thread<'s> {
 }
 
 impl<'s> Thread<'s> {
-    fn new(spec: &'s Spec, w: u32) -> Self {
+    fn new(spec: &'s Spec, w: u32, counting: bool) -> Self {
         // Two evaluators, each keeping recursive calls' values for one
         // state: `ev` for a new state's invariants, `ev_step` for the steps
         // out of the state being expanded. One would mix the two states'
@@ -445,7 +465,15 @@ impl<'s> Thread<'s> {
         Self {
             w,
             spec,
-            succ: Gen::new(Arc::clone(&spec.var_set), Arc::clone(&spec.primes)),
+            succ: if counting {
+                Gen::with_actions(
+                    Arc::clone(&spec.var_set),
+                    Arc::clone(&spec.primes),
+                    Arc::clone(&spec.actions),
+                )
+            } else {
+                Gen::new(Arc::clone(&spec.var_set), Arc::clone(&spec.primes))
+            },
             ev,
             ev_step,
             ev_fair: Evaluator::new(),
@@ -540,7 +568,12 @@ impl<'s> Thread<'s> {
                 Ok(Admission::Stopped) => true,
                 Ok(_) => false,
                 Err(why) => {
-                    hb.events.push(Event::Error { f, k: 0, why });
+                    hb.events.push(Event::Error {
+                        f,
+                        k: 0,
+                        why,
+                        state: Some(inits[f as usize].clone()),
+                    });
                     true
                 }
             };
@@ -562,17 +595,25 @@ impl<'s> Thread<'s> {
         });
         let facts = facts.flatten();
         let mut succs: Vec<State> = Vec::new();
-        if let Err(st) = self
-            .succ
-            .enumerate(Mode::Action, &spec.next, &mut env, &mut |a, _| {
-                succs.push(a.clone());
-                true
-            })
+        // The action of each, at its own place, where the steps are counted
+        // by it.
+        let mut by: Vec<Option<StepId>> = Vec::new();
+        if let Err(st) =
+            self.succ
+                .enumerate(Mode::Action, &spec.next, &mut env, &mut |a, action| {
+                    if action.is_some() {
+                        by.resize(succs.len(), None);
+                        by.push(action);
+                    }
+                    succs.push(a.clone());
+                    true
+                })
         {
             hb.events.push(Event::Error {
                 f,
                 k: 0,
                 why: format!("`Next`, from a state at depth {}: {}", layer.depth, st.0),
+                state: None,
             });
             hb.gens.push((f, 0));
             return true;
@@ -591,6 +632,14 @@ impl<'s> Thread<'s> {
         for (k, a) in succs.iter_mut().enumerate() {
             let k = u32::try_from(k).unwrap_or(u32::MAX);
             generated += 1;
+            let action = by.get(k as usize).copied().flatten();
+            if let Some(action) = action {
+                // A state's successors come action by action, mostly.
+                match hb.taken.last_mut() {
+                    Some((g, i, n)) if (*g, *i) == (f, action) => *n += 1,
+                    _ => hb.taken.push((f, action, 1)),
+                }
+            }
             // The action constraints and invariants read state `s`.
             let mut keep = true;
             for c in &spec.action_constraints {
@@ -608,7 +657,12 @@ impl<'s> Thread<'s> {
                         break;
                     }
                     Err(why) => {
-                        hb.events.push(Event::Error { f, k, why });
+                        hb.events.push(Event::Error {
+                            f,
+                            k,
+                            why,
+                            state: None,
+                        });
                         stopped = true;
                         break;
                     }
@@ -641,7 +695,12 @@ impl<'s> Thread<'s> {
                         break;
                     }
                     Err(why) => {
-                        hb.events.push(Event::Error { f, k, why });
+                        hb.events.push(Event::Error {
+                            f,
+                            k,
+                            why,
+                            state: None,
+                        });
                         stopped = true;
                         break;
                     }
@@ -650,7 +709,16 @@ impl<'s> Thread<'s> {
             if stopped {
                 break;
             }
-            let target = match self.admit(a, f, k, read, hb) {
+            let admitted = self.admit(a, f, k, read, hb);
+            if let Some(action) = action
+                && matches!(
+                    admitted,
+                    Ok(Admission::Stopped | Admission::Edge(Target::Pending { .. }))
+                )
+            {
+                hb.reached_by.push(((f, k), action));
+            }
+            let target = match admitted {
                 Ok(Admission::Edge(t)) => t,
                 Ok(Admission::Excluded) => continue,
                 Ok(Admission::Stopped) => {
@@ -658,7 +726,12 @@ impl<'s> Thread<'s> {
                     break;
                 }
                 Err(why) => {
-                    hb.events.push(Event::Error { f, k, why });
+                    hb.events.push(Event::Error {
+                        f,
+                        k,
+                        why,
+                        state: Some(a.clone()),
+                    });
                     stopped = true;
                     break;
                 }
@@ -708,7 +781,12 @@ impl<'s> Thread<'s> {
                                 break;
                             }
                             Err(why) => {
-                                events.push(Event::Error { f, k, why });
+                                events.push(Event::Error {
+                                    f,
+                                    k,
+                                    why,
+                                    state: None,
+                                });
                                 stopped = true;
                                 break;
                             }
@@ -1310,7 +1388,12 @@ impl<'s> Thread<'s> {
         hb.unchecked.push(deferred);
         if let Some(key) = key {
             let mut offers = read.layer.offers.lock().unwrap_or_else(|e| e.into_inner());
-            offers.by_values.insert(key.clone(), (self.w, c));
+            // The first offer stands. Another thread may have offered the
+            // state since `admit` looked, and its candidate be an edge's
+            // target already: written over, a third thread that steps to the
+            // state twice from one of its own would find one offer and then
+            // the other, and record two edges for one.
+            offers.by_values.entry(key.clone()).or_insert((self.w, c));
             // Kept the other way where a fairness clause's step will be
             // read on an edge to the state, and where the merge may have to
             // check the state itself.
@@ -1578,6 +1661,8 @@ fn merge(
     // ======== the states, in order ========
     let mut deeper: Vec<u32> = Vec::new();
     let mut event_state: Option<u32> = None;
+    // Where the last new state was found.
+    let mut last_new: Option<(u32, u32)> = None;
     let mut evaluations = 0usize;
     let mut kept = 0usize;
     // The invariant the event says fails, and where.
@@ -1587,6 +1672,10 @@ fn merge(
             _ => None,
         }
     });
+    let reached_by: nixie_tla::Map<(u32, u32), StepId> = hands
+        .iter_mut()
+        .flat_map(|hb| std::mem::take(&mut hb.reached_by))
+        .collect();
     // A state offered unchecked and not on the disk (`--disk`): the filter
     // said the disk might hold it and was wrong. Checked by the merge as the
     // one-threaded search checked it as it found it, in the same order, so
@@ -1639,10 +1728,14 @@ fn merge(
                 let id = u32::try_from(ex.rows.len())
                     .map_err(|_| "more than 2^32 states".to_string())?;
                 ex.push(id, row, layer.parent(f));
+                last_new = Some((f, k));
                 if layer.inits.is_some() {
                     ex.initial.push(id);
                 }
                 deeper.push(id);
+                if let Some(&action) = reached_by.get(&(f, k)) {
+                    stats.counts[action as usize].0 += 1;
+                }
                 // The invariants' evaluations, as the one-threaded search
                 // counted them: by the projections of the states it found,
                 // in its order. A state that fails one ends the count there.
@@ -1739,6 +1832,25 @@ fn merge(
                     stats.generated += at_k as usize + 1;
                 }
             }
+            // The same by action: a state's are in the order of its
+            // successors.
+            let mut left = at_k as usize + 1;
+            for &(f, action, n) in &hb.taken {
+                let n = if f < at_f {
+                    n as usize
+                } else if f == at_f {
+                    left.min(n as usize)
+                } else {
+                    continue;
+                };
+                if f == at_f {
+                    left -= n;
+                }
+                stats.counts[action as usize].1 += n;
+            }
+        }
+        if layer.inits.is_none() {
+            stats.stopped = Some((layer.parent(at_f), true));
         }
         stats.states = ex.rows.len();
         stats.invariant_evaluations += evaluations;
@@ -1760,22 +1872,20 @@ fn merge(
                 if s == u32::MAX {
                     continue;
                 }
-                // A target named twice is one edge of the record, as it is
-                // one of the graph (`graph_facts`).
-                let mut seen = nixie_tla::Set::default();
+                // The list as the thread recorded it, whatever it names
+                // twice: the state's fairness facts are laid out by it, and
+                // `graph_facts` and `to_graph` each make one edge of a
+                // repeat. A repeat dropped here moved every fact past it one
+                // edge off.
                 list.clear();
-                list.extend(
-                    edges
-                        .iter()
-                        .filter_map(|t| match *t {
-                            Target::Known(t) => Some(t),
-                            Target::Pending { w, c } => {
-                                let id = hands[w as usize].final_id[c as usize];
-                                (id != u32::MAX).then_some(id)
-                            }
-                        })
-                        .filter(|t| seen.insert(*t)),
-                );
+                list.extend(edges.iter().filter_map(|t| match *t {
+                    Target::Known(t) => Some(t),
+                    Target::Pending { w, c } => {
+                        // No id only past the event that ends the search.
+                        let id = hands[w as usize].final_id[c as usize];
+                        (id != u32::MAX).then_some(id)
+                    }
+                }));
                 out.set(s as usize, &list);
             }
         }
@@ -1800,6 +1910,11 @@ fn merge(
                 generated += g as usize;
             }
         }
+        for &(f, action, n) in &hb.taken {
+            if f <= stop_f {
+                stats.counts[action as usize].1 += n as usize;
+            }
+        }
     }
     stats.generated += generated;
     stats.invariant_evaluations += evaluations;
@@ -1810,6 +1925,9 @@ fn merge(
     // ======== the event ========
     if let Some((w, key, _)) = &stop {
         stats.states = ex.rows.len();
+        if layer.inits.is_none() {
+            stats.stopped = Some((layer.parent(key.0), last_new == Some(*key)));
+        }
         let w = *w;
         let event = hands[w]
             .events
@@ -1854,7 +1972,16 @@ fn merge(
                     states: ex.path(vars, s)?,
                 },
             },
-            Event::Error { why, .. } => return Err(why.clone()),
+            Event::Error { why, state, .. } => {
+                let mut states = if layer.inits.is_some() {
+                    Vec::new()
+                } else {
+                    ex.path(vars, s)?
+                };
+                states.extend(state.clone());
+                stats.failed = states;
+                return Err(why.clone());
+            }
         };
         return Ok(Merged::Stop(verdict));
     }
@@ -1946,6 +2073,7 @@ fn pool_thread<'a>(
     whole: &Spec,
     kept: Arc<SharedMemo>,
     memory: Option<&Memory>,
+    counting: bool,
 ) {
     let _memo = nixie_tla::memo::MemoScope::enter(kept);
     let spec = whole.for_thread();
@@ -1953,7 +2081,7 @@ fn pool_thread<'a>(
     // own, a thread-local being what an evaluator reads.
     let _recursive = nixie_tla::RecursiveScope::enter(Arc::clone(&spec.recursive));
     let _enabled = nixie_tla::EnabledScope::enter(enabled_oracle(&spec));
-    let mut thread = Thread::new(&spec, u32::try_from(w).unwrap_or(u32::MAX) + 1);
+    let mut thread = Thread::new(&spec, u32::try_from(w).unwrap_or(u32::MAX) + 1, counting);
     // The last layer this thread took. A layer it has already taken is
     // still published until the calling thread has collected it: left alone.
     let mut taken = 0u64;
@@ -2168,7 +2296,8 @@ pub(super) fn run(
     // What the memoised subterms were evaluated to, for every thread.
     let kept = Arc::new(SharedMemo::default());
     let _memo = nixie_tla::memo::MemoScope::enter(Arc::clone(&kept));
-    let mut main = Thread::new(spec, 0);
+    let counting = !stats.counts.is_empty();
+    let mut main = Thread::new(spec, 0, counting);
     // The threads, woken per layer. Their state outlives the scope they run
     // in, as what they borrow must.
     let pool = Pool {
@@ -2197,7 +2326,7 @@ pub(super) fn run(
             let (ex, memo) = (&ex, &memo);
             for w in 0..opts.workers - 1 {
                 let kept = Arc::clone(&kept);
-                scope.spawn(move || pool_thread(w, p, ex, memo, spec, kept, memory));
+                scope.spawn(move || pool_thread(w, p, ex, memo, spec, kept, memory, counting));
             }
         }
         let mut frontier: Arc<[u32]> = Arc::from(Vec::new());
@@ -2220,11 +2349,14 @@ pub(super) fn run(
             Merged::Layer(_) => Ok(None),
             Merged::Stop(v) => Ok(Some(v)),
         }
-    })?;
+    });
     let ex = ex.into_inner().unwrap_or_else(|e| e.into_inner());
     drop(memo);
     stats.disk_bytes = ex.disk_bytes();
-    if let Some(v) = stopped {
+    if opts.shape {
+        stats.shape = Some(super::shape(&ex, stats.stopped)?);
+    }
+    if let Some(v) = stopped? {
         return Ok(End::Verdict(v));
     }
     stats.states = ex.rows.len();
@@ -2258,10 +2390,11 @@ fn graph_facts(instances: &[Instance], ex: &Explored, facts: Vec<StateFacts>) ->
     // The graph's edges, as `to_graph` makes them of the record: a target a
     // state's successors name twice is one edge, and the
     // state's stuttering step one more where no successor is the state.
-    // A successor is named twice when two threads offer one state – the
-    // lookup in `Thread::admit` and the insert in `Thread::fresh` are not
-    // one step, the constraints' check sits between them – and the merge
-    // maps both offers to one id. Indexed by the entries as they stand,
+    // The threads name no successor twice since the first offer of a state
+    // stands (`Thread::fresh`); when the last one did, two threads offered
+    // one state – the lookup in `Thread::admit` and the insert are not one
+    // step, the constraints' check sits between them – a third found both,
+    // and the merge mapped them to one id. Indexed by the entries as they stand,
     // every `taken` fact past the first of those was read one edge off, and
     // the graph search took lassos for fair that were not: mitos's
     // `CallerKeys`, `Unknown` at twenty threads where one thread proves it.
@@ -2276,6 +2409,14 @@ fn graph_facts(instances: &[Instance], ex: &Explored, facts: Vec<StateFacts>) ->
         .collect();
     for (s, f) in facts.into_iter().enumerate().take(n) {
         let ts = list(s);
+        // The facts are by the list's own places: a list of another length
+        // would give an edge its neighbour's fact, and a lasso that is fair
+        // could be passed over as one that is not.
+        assert_eq!(
+            f.taken.len(),
+            ts.len() * n_instances,
+            "state {s}: the fairness facts are not of its recorded edges"
+        );
         for (i, p) in per.iter_mut().enumerate() {
             if f.assumed >> i & 1 == 1 {
                 p.assumed.set(s);
@@ -2428,7 +2569,7 @@ fn layers<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Bits, Explored, Facts, Instance, StateFacts, graph_facts};
+    use super::*;
     use crate::compact::Lists;
     use crate::fairness::Kind;
     use nixie_tla::kera::Kera;
@@ -2474,13 +2615,174 @@ mod tests {
                 enabled: 1,
                 taken: Bits::from_iter([true]),
             },
-            StateFacts::default(),
+            StateFacts {
+                taken: Bits::from_iter([false]),
+                ..StateFacts::default()
+            },
         ];
         let per: Vec<Facts> = graph_facts(&[inst], &ex, facts);
         // 0 -> 1, 0 -> 2, 0 -> 0; 1 -> 0, 1 -> 1; 2 -> 2.
         assert_eq!(per.len(), 1);
         let marks = [false, true, false, true, false, false];
         assert_eq!(per[0].taken, Bits::from_iter(marks));
+    }
+
+    /// `src` under `Init`, `Next` and the fairness of `Spec`.
+    fn prepared(src: &str) -> super::Spec {
+        let spec = nixie_tla_syntax::LoadedSpec::single(
+            nixie_tla_syntax::parse_file(src).expect("parses"),
+        );
+        let config = nixie_tla_syntax::parse_config("SPECIFICATION Spec\n").expect("parses");
+        let root = spec.root_module().expect("a root module");
+        let form = nixie_tla_syntax::safety_form_under(
+            &spec,
+            root,
+            &nixie_tla_syntax::check_spec(&spec),
+            "Spec",
+            &|_| None,
+        )
+        .expect("decomposes");
+        let roles = crate::bmc::SpecRoles {
+            init: form.init.clone(),
+            next: form.next.clone(),
+            inv: &[],
+            constraints: &[],
+            subscript: None,
+        };
+        // The fairness is lowered where a property is there to assume it.
+        let properties = ["Live".to_string()];
+        super::Spec::prepare(
+            &spec,
+            root,
+            &roles,
+            &[],
+            &properties,
+            &form.fairness,
+            &config,
+        )
+        .unwrap_or_else(|e| panic!("prepares: {e}"))
+    }
+
+    /// Two threads offer one state, each having looked before the other's
+    /// offer, and a third steps to it twice from one state, before the second
+    /// offer and after it: one edge, and every fairness fact its own edge's.
+    ///
+    /// The second offer took the first's place, the third thread recorded two
+    /// edges, and each of the two repairs of the facts past them undid the
+    /// other: the merge dropped the repeat from the list and not from the
+    /// facts, and `graph_facts` looked for it in the list. `CallerKeys` of
+    /// mitos was `Unknown` at twenty threads, on some runs. The threads are
+    /// driven by hand here, in the order that lost.
+    #[test]
+    fn a_state_two_threads_offer_is_one_edge_and_the_facts_stay_on_theirs() {
+        let spec = prepared(
+            r"---- MODULE T ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+A == x = 0 /\ x' = 2
+Next == (x = 0 /\ x' = 1) \/ A \/ (x = 0 /\ x' = 3)
+Spec == Init /\ [][Next]_x /\ WF_x(A)
+Live == <>(x = 2)
+====",
+        );
+        let at = |x: i128| -> State { [(Name::from("x"), Value::Int(x))].into_iter().collect() };
+        for repeated in [false, true] {
+            let mut ex = Explored::new(1, true, None);
+            let row = ex.row(&spec.vars, &at(0)).expect("a row");
+            ex.push(0, &row, u32::MAX);
+            ex.initial.push(0);
+            let mut memo: Memo = Vec::new();
+            let layer = Layer {
+                frontier: Arc::from([0]),
+                inits: None,
+                epoch: 1,
+                next: AtomicUsize::new(0),
+                stop_at: AtomicUsize::new(usize::MAX),
+                chunk: 1,
+                depth: 1,
+                check_deadlock: false,
+                want_out: true,
+                facts: true,
+                shared: true,
+                offers: Mutex::default(),
+                skipped: Vec::new(),
+                held: AtomicUsize::new(0),
+                offers_counted: AtomicUsize::new(0),
+                halted: AtomicBool::new(false),
+                since: None,
+                base: 0,
+            };
+            let mut threads: Vec<Thread<'_>> =
+                (0..3).map(|w| Thread::new(&spec, w, false)).collect();
+            let mut hands: Vec<Handback> = (0..3).map(|_| Handback::new(1, 0, 0)).collect();
+            {
+                let read = Read {
+                    ex: &ex,
+                    memo: &memo,
+                    layer: &layer,
+                    memory: None,
+                };
+                let edge = |a: Result<Admission, String>| match a {
+                    Ok(Admission::Edge(t)) => t,
+                    _ => panic!("an edge"),
+                };
+                // What `admit` does once its lookup has found no offer.
+                let offer = |t: &mut Thread<'_>, hb: &mut Handback| {
+                    let a = at(1);
+                    let row = t.row(&ex, hb, &a).expect("a row");
+                    let key = values_key(&spec.vars, &a).expect("a key");
+                    edge(t.fresh(&a, 0, 0, row, Some(key), &read, hb));
+                };
+                let (third, others) = threads.split_last_mut().expect("three");
+                let (hb, by) = hands.split_last_mut().expect("three");
+                offer(&mut others[0], &mut by[0]);
+                let before = edge(third.admit(&at(1), 0, 0, &read, hb));
+                offer(&mut others[1], &mut by[1]);
+                let after = edge(third.admit(&at(1), 0, 1, &read, hb));
+                assert!(before == after, "the first offer stands");
+                // The merge and the facts, of a record that names the state
+                // once and, whatever made it, of one that names it twice.
+                let mut edges = vec![before];
+                if repeated {
+                    edges.push(Target::Pending { w: 1, c: 0 });
+                }
+                for x in [2, 3] {
+                    edges.push(edge(third.admit(&at(x), 0, x as u32, &read, hb)));
+                }
+                let mut facts = StateFacts {
+                    assumed: 1,
+                    ..StateFacts::default()
+                };
+                third.fairness_on(0, &at(0), &edges, &mut facts, &ex, &layer.offers, hb);
+                hb.edges.push((0, edges.len() as u32));
+                hb.targets = edges;
+                hb.facts.push((0, facts));
+            }
+            let (mut facts, mut errors) = (Vec::new(), Vec::new());
+            let mut stats = Stats::default();
+            let merged = merge(
+                &spec,
+                &mut threads[0],
+                &Options::default(),
+                &mut stats,
+                &mut ex,
+                &mut memo,
+                &mut facts,
+                &mut errors,
+                &layer,
+                hands,
+            );
+            assert!(matches!(merged, Ok(Merged::Layer(next)) if next == [1, 2, 3]));
+            assert!(errors.is_empty());
+            let per = graph_facts(&spec.fairness, &ex, facts);
+            // 0 -> 1, 0 -> 2 by `A`, 0 -> 3, and each state's stutter.
+            assert_eq!(
+                per[0].taken,
+                Bits::from_iter([false, true, false, false, false, false, false]),
+                "a repeat recorded: {repeated}"
+            );
+        }
     }
 }
 
@@ -2514,12 +2816,14 @@ Corner == ~(x = N /\ y = N /\ z = 2)
         let mut stats = Stats::default();
         let verdict = explicit::check(prepared, opts, &mut stats);
         format!(
-            "{verdict:?}; {} {} {} {} {}",
+            "{verdict:?}; {} {} {} {} {} {:?} {:?}",
             stats.states,
             stats.generated,
             stats.depth,
             stats.invariant_evaluations,
-            stats.invariant_memo_hits
+            stats.invariant_memo_hits,
+            stats.counts,
+            stats.shape
         )
     }
 
@@ -2571,6 +2875,8 @@ Corner == ~(x = N /\ y = N /\ z = 2)
                     &Options {
                         workers,
                         small_layer: 0,
+                        coverage: true,
+                        shape: true,
                         ..Options::default()
                     },
                 );
@@ -2580,6 +2886,8 @@ Corner == ~(x = N /\ y = N /\ z = 2)
                     &Options {
                         workers,
                         small_layer: 0,
+                        coverage: true,
+                        shape: true,
                         disk: Some(dir.path().to_path_buf()),
                         disk_after_states: Some(0),
                         pretend_spilled: true,

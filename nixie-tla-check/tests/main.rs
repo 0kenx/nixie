@@ -63,6 +63,8 @@ mod ground_bounds;
 mod induct;
 #[path = "induction.rs"]
 mod induction;
+#[path = "instanced_spec.rs"]
+mod instanced_spec;
 #[path = "itf_output.rs"]
 mod itf_output;
 #[path = "lexical_scope.rs"]

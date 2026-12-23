@@ -183,6 +183,15 @@ struct Args {
     /// more than `N` are held in memory besides the frontier, whatever the
     /// memory.
     disk_after_states: Option<usize>,
+    /// `--coverage` with `--engine=explicit`: report what each action of
+    /// `Next` gave the search, those that took no step included.
+    coverage: bool,
+    /// `--compat=tlc`: read the configuration and report the run as TLC does
+    /// (`nixie_tla_check::tlc`); `--compat=apalache`, the default, as
+    /// Apalache does.
+    tlc: bool,
+    /// The options given that a run read as TLC's has no place for.
+    not_tlc: Vec<String>,
 }
 
 /// `--max-memory=SIZE`: a whole number of bytes, or one with a unit – `K`,
@@ -313,6 +322,17 @@ OPTIONS:
     --disk-after-states=N   with --disk: move states to the disk once more than N are
                         held in memory besides the frontier, whatever the memory
                         (a repeatable run of the disk)
+    --compat=TOOL       whose command line to stand in for: `apalache` (the
+                        default) or `tlc`. With `tlc` the run is TLC's: the
+                        configuration is SPEC.cfg unless --config names
+                        another, the search is the explicit-state one, and
+                        the report on stdout and the exit code are TLC
+                        2.19's. Takes --config, --workers, --coverage,
+                        --dump, --no-deadlock and --max-states
+    --coverage          with --engine=explicit: report, per action of `Next`, the
+                        distinct states it was first to reach and the steps it
+                        generated, as TLC's `-coverage` heads each action; one that
+                        took no step is said to be never taken. Not with --reduce
     --output-traces     write example<k>.itf.json (simulate)
     --no-cfg            accepted, no effect (a .cfg is not read by default)
     -h, --help          this text
@@ -418,6 +438,9 @@ fn parse_args() -> Result<Args, String> {
         max_memory: None,
         disk: None,
         disk_after_states: None,
+        coverage: false,
+        tlc: false,
+        not_tlc: Vec::new(),
     };
     let mut spec: Option<PathBuf> = None;
     for arg in it {
@@ -433,6 +456,22 @@ fn parse_args() -> Result<Args, String> {
                 v.map(std::string::ToString::to_string)
                     .ok_or_else(|| format!("`--{name}` needs a value: `--{name}=…`"))
             };
+            // What TLC takes from its command line, by this binary's names;
+            // the rest of what it is asked stands in the configuration.
+            if !matches!(
+                name,
+                "compat"
+                    | "config"
+                    | "workers"
+                    | "coverage"
+                    | "dump"
+                    | "deadlock"
+                    | "no-deadlock"
+                    | "max-states"
+                    | "engine"
+            ) {
+                a.not_tlc.push(format!("--{name}"));
+            }
             match name {
                 "help" => return Err(USAGE.to_string()),
                 // A comma-separated list, as in Apalache: `--inv=A,B` checks
@@ -487,6 +526,18 @@ fn parse_args() -> Result<Args, String> {
                         Some(need(value)?.parse().map_err(|_| {
                             "`--disk-after-states` needs a whole number".to_string()
                         })?);
+                }
+                "coverage" => a.coverage = true,
+                "compat" => {
+                    a.tlc = match need(value)?.as_str() {
+                        "tlc" => true,
+                        "apalache" => false,
+                        other => {
+                            return Err(format!(
+                                "`--compat` takes `apalache` (the default) or `tlc`, not `{other}`"
+                            ));
+                        }
+                    };
                 }
                 "no-stutter" => a.no_stutter = true,
                 "prove" => {
@@ -937,6 +988,9 @@ fn run_simulate(args: &Args, bmc: &mut Bmc, tm: &mut TermManager) -> u8 {
 }
 
 fn run(args: &Args) -> u8 {
+    if args.tlc {
+        return run_as_tlc(args);
+    }
     // `simulate` is accepted because it is `tla-connect`'s default mode, and
     // it does **not** do what Apalache's does. Apalache simulates: it walks
     // random behaviours, cheaply, without exhausting the space. This is a
@@ -1105,7 +1159,6 @@ fn run(args: &Args) -> u8 {
                                 nixie_tla_syntax::visible_definition(&spec, module, &r.to)
                             })
                             .filter(|d| d.params.is_empty())
-                            .map(|d| (d.module, d.body))
                     };
                     match nixie_tla_syntax::safety_form_configured(
                         &spec,
@@ -1478,6 +1531,13 @@ fn run(args: &Args) -> u8 {
         eprintln!(
             "error: --disk needs --max-memory=SIZE, to say when the memory is reached, or \
              --disk-after-states=N: otherwise no state would ever move to it"
+        );
+        return EXIT_SYSTEM;
+    }
+    if args.coverage && !args.explicit {
+        eprintln!(
+            "error: --coverage needs --engine=explicit: the actions are counted by the search \
+             that exhausts the states"
         );
         return EXIT_SYSTEM;
     }
@@ -2209,6 +2269,13 @@ fn run_explicit(
         eprintln!("note: {n}");
     }
     let reduce = args.reduce != Reduce::None;
+    if args.coverage && reduce {
+        eprintln!(
+            "error: --coverage and --reduce cannot go together: a reduced search leaves \
+             steps out, and an action it took none of may have some"
+        );
+        return EXIT_SYSTEM;
+    }
     if args.dump.is_some() {
         // The graph is what TLC dumps: every state and every step of the
         // whole search. A reduced search leaves steps out, and one that
@@ -2267,6 +2334,8 @@ fn run_explicit(
         max_memory: args.max_memory,
         disk: args.disk.clone(),
         disk_after_states: args.disk_after_states,
+        coverage: args.coverage,
+        shape: false,
     };
     println!(
         "checking by explicit-state search: {}{}{}",
@@ -2353,6 +2422,28 @@ fn run_explicit(
             states,
             steps
         );
+    }
+    if !stats.coverage.is_empty() {
+        println!("  the actions of `Next`, states first reached : steps generated");
+        for c in &stats.coverage {
+            let at = c.at.as_ref().map_or_else(String::new, |at| {
+                format!(
+                    " line {}, col {} of module {}",
+                    at.line, at.column, at.module
+                )
+            });
+            println!(
+                "    <{}{at}>: {}:{}{}",
+                c.name,
+                c.distinct,
+                c.generated,
+                if c.generated == 0 {
+                    " – never taken"
+                } else {
+                    ""
+                }
+            );
+        }
     }
     if args.workers > 1 {
         println!(
@@ -2525,6 +2616,42 @@ fn run_explicit(
             eprintln!("undecided: {why}");
             println!("The outcome is: Unknown");
             println!("EXITCODE: ERROR ({EXIT_SYSTEM})");
+            EXIT_SYSTEM
+        }
+    }
+}
+
+/// `check --compat=tlc`: the whole run, read and reported as TLC's.
+fn run_as_tlc(args: &Args) -> u8 {
+    if args.simulate || !args.not_tlc.is_empty() {
+        let what = if args.simulate {
+            "`simulate`".to_string()
+        } else {
+            args.not_tlc.join(", ")
+        };
+        eprintln!(
+            "error: --compat=tlc does not go with {what}: what TLC checks is written in its \
+             configuration file (SPEC.cfg, or --config=FILE)"
+        );
+        return EXIT_SYSTEM;
+    }
+    let opts = nixie_tla_check::tlc::Options {
+        spec: args.spec.clone(),
+        config: args.config.clone(),
+        workers: args.workers,
+        coverage: args.coverage,
+        dump: args.dump.clone(),
+        no_deadlock: args.no_deadlock,
+        library: std::env::var("NIXIE_TLA_LIB")
+            .map(|lib| nixie_tla_check::tlc::library_path(&lib))
+            .unwrap_or_default(),
+        max_states: args.max_states,
+    };
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    match nixie_tla_check::tlc::run(&opts, &mut out) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: the report could not be written: {e}");
             EXIT_SYSTEM
         }
     }

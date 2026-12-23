@@ -608,6 +608,10 @@ impl Bits {
         }
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
     pub(crate) fn push(&mut self, b: bool) {
         if self.len.is_multiple_of(64) {
             self.words.push(0);

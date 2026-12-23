@@ -1549,7 +1549,9 @@ impl Evaluator {
                         limit: self.max_set,
                     });
                 }
-                Ok(Value::set((lo..=hi).map(Value::Int)))
+                Ok(Value::set_of_members(crate::value::Members::interval(
+                    lo, hi,
+                )))
             }
             Kera::Times(parts) => {
                 let sets: Vec<Vec<Value>> = parts

@@ -50,6 +50,8 @@ after the action. Walking `Next` as written, under a name in force:
   the bound with no state and fails. One whose bound reads a *binder*
   (`\E U \in SUBSET S : Call(t, S, U, …)` under `\E t, S \in …`) is enumerated
   with no state under each binding: split or whole per binding.
+- a definition **replaced** by the configuration (`Pop <- Mut_Pop`) names its
+  steps after the replacement, `Mut_Pop`.
 - `SPECIFICATION Spec == Init /\ [][Next]_vars` takes `Next`'s body with no
   name; the steps are `Next` or the inner names. An action written inline
   (`[][x' = x + 1]_x`) is `UnnamedAction`.
@@ -89,6 +91,15 @@ times the encoder's. (A first reading of the same runs took minutes for the
 lowering; they were the *search* on the full model, 2 million generated
 states.) A recipe that hits the encoder's budget under `--engine=explicit`
 on an older build sees this.
+
+## Coverage
+
+`--coverage` counts the steps by the same names (2026-12-23), as TLC's
+`-coverage 1` heads each action: `<Start>: 4:12` is 4 distinct states first
+reached and 12 steps generated, and `0:0 – never taken` is an action that is
+vacuous in this configuration. It works with `--workers=N`, and its numbers are
+TLC's on one worker (TLC's own vary with more). An action a constant turns off
+is listed too. There are no counts per expression.
 
 ## Comparing two dumps
 

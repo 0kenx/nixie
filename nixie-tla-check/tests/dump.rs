@@ -320,6 +320,82 @@ Whole == x <= 2
     );
 }
 
+/// A definition a configuration replaces is entered under the name of the one
+/// put in its place, as every mutant of a `<Model>Checks.tla` is: TLC reads
+/// `Pop <- Mut_Pop` where the definition is read, and names the step after
+/// the definition it entered.
+///
+/// TLC 2.19: 3 distinct states, `Go` twice and `Mut_Back` once.
+#[test]
+fn a_replaced_action_names_its_steps_after_the_replacement() {
+    let spec = loaded(
+        &[
+            (
+                "Model",
+                r"---- MODULE Model ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Go == x < 2 /\ x' = x + 1
+Back == x > 0 /\ x' = x - 1
+Next == Go \/ Back
+Spec == Init /\ [][Next]_x
+====",
+            ),
+            (
+                "ModelChecks",
+                r"---- MODULE ModelChecks ----
+EXTENDS Model
+Mut_Back == x > 1 /\ x' = 0
+Whole == x <= 2
+====",
+            ),
+        ],
+        "ModelChecks",
+    );
+    let (_, _, dot) = dump_loaded(
+        &spec,
+        "CONSTANT Back <- Mut_Back\nSPECIFICATION Spec\nINVARIANT Whole\n",
+    );
+    let names: Vec<(String, usize)> = names(&dot).into_iter().collect();
+    assert_eq!(
+        names,
+        vec![("Go".to_string(), 2), ("Mut_Back".to_string(), 1)]
+    );
+}
+
+/// A model value is written by its bare name, wherever it stands, and a
+/// function on model values is no record: the labels are TLC 2.19's, but for
+/// the string of the same spelling, which keeps its quotes.
+#[test]
+fn a_model_value_is_written_as_tlc_writes_it() {
+    let (_, _, dot) = dump(
+        r#"---- MODULE Model ----
+CONSTANTS Ps, o
+VARIABLES pc, last
+Init == pc = [p \in Ps |-> "p1"] /\ last = <<o, "o">>
+Next == last' = <<{o}, [at |-> o]>> /\ UNCHANGED pc
+Spec == Init /\ [][Next]_<<pc, last>>
+OK == TRUE
+===="#,
+        "CONSTANTS Ps = {p1, p2}\n o = o\nSPECIFICATION Spec\nINVARIANT OK\n",
+    );
+    let labels: Vec<&str> = dot
+        .lines()
+        .filter(|l| !l.contains(" -> "))
+        .filter_map(|l| l.split_once("[label=\"")?.1.rsplit_once('"'))
+        .map(|(label, _)| label)
+        .collect();
+    let pc = r#"/\\ pc = (p1 :> \"p1\" @@ p2 :> \"p1\")"#;
+    assert_eq!(
+        labels,
+        [
+            format!(r#"/\\ last = <<o, \"o\">>\n{pc}"#),
+            format!(r"/\\ last = <<{{o}}, [at |-> o]>>\n{pc}"),
+        ]
+    );
+}
+
 /// The file is TLC's format through and through: the head, a filled node for
 /// an initial state and a bare one for a reached state, an edge with the
 /// colour attributes whether or not there is a colour, the ranks, the close.

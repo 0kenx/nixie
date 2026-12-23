@@ -60,7 +60,7 @@ mod scope;
 mod shared;
 mod temporal;
 
-pub use actions::{ActionMark, ActionMarks, Inlined as ActionInlined};
+pub use actions::{ActionMark, ActionMarks, Inlined as ActionInlined, Written};
 pub use canonical::Canonical;
 
 /// Default maximum inlining depth.
@@ -1634,6 +1634,10 @@ pub struct Lowerer<'a> {
     /// ([`Self::with_action_names`]), by the identity of the lowered node:
     /// `None` for a lowerer not built to mark.
     action_marks: Option<actions::Recorded<'a>>,
+    /// The definition each body a configuration put in another's place is of
+    /// ([`Self::replace_definition`]), by the body's address: TLC names a
+    /// step after the definition it entered, `Mut_Pop` under `Pop <- Mut_Pop`.
+    replacing: HashMap<*const Expr, String>,
     /// The nodes lowered so far, one of each ([`Self::with_shared_terms`]).
     shared: Option<shared::Shared>,
     /// One entry per inlined body being lowered and not yet left: the
@@ -1971,6 +1975,12 @@ pub(crate) enum Frame<'a> {
     },
     /// Leave an instance.
     PopInstanceCtx,
+    /// Lower the nullary member of an unnamed instance where it now stands:
+    /// inside the context of the instance whose module sees it so.
+    OpenMember(Instantiation<'a>, String, Span),
+    /// Mark the value on top with where the expression it is of is written
+    /// ([`Lowerer::mark_site`]).
+    Site(&'a Expr),
     /// Read what follows under these instance contexts, the ones in force
     /// set aside until [`Frame::LeaveCtx`]: a substituted operator's body
     /// ([`OpSubst`]).
@@ -2009,6 +2019,7 @@ impl<'a> Lowerer<'a> {
             let_rec_count: 0,
             binder_names: HashMap::default(),
             action_marks: None,
+            replacing: HashMap::default(),
             shared: None,
             inline_open: Vec::new(),
             instance_action: Vec::new(),
@@ -2872,6 +2883,18 @@ impl<'a> Lowerer<'a> {
         };
         if written_disjunction && self.action_marks.is_some() {
             self.mark_disjunction(&built);
+            let operands: Vec<&Expr> = match &e.kind {
+                ExprKind::Junction { items, .. } => items.iter().collect(),
+                ExprKind::Infix { lhs, rhs, .. } => vec![lhs.as_ref(), rhs.as_ref()],
+                _ => Vec::new(),
+            };
+            if let (Some(module), Kera::Or(kids)) = (self.current_module(), built.as_ref())
+                && kids.len() == operands.len()
+            {
+                for (kid, operand) in kids.iter().zip(operands) {
+                    self.mark_operand(kid, actions::Written::inside(module, operand));
+                }
+            }
         }
         Ok(built)
     }

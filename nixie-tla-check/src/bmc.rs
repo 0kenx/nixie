@@ -1368,7 +1368,7 @@ impl Bmc {
                     .map(|(_, r)| r)
                     .unwrap_or(&levels);
                 let tree = low
-                    .lower_temporal(def.module, def.body, home)
+                    .lower_temporal_through(&def.through(), def.module, def.body, home)
                     .map_err(|e| SetupError::Lower {
                         name: (*inv).to_string(),
                         why: e.to_string(),
@@ -1407,12 +1407,16 @@ impl Bmc {
                         wanted: "a constant-level formula over its one parameter".into(),
                     });
                 }
-                let body = low
-                    .lower_named_in(def.module, def.module, &name)
-                    .map_err(|e| SetupError::Lower {
-                        name: name.clone(),
-                        why: e.to_string(),
-                    })?;
+                let through = def.through();
+                let body = if through.is_empty() {
+                    low.lower_named_in(def.module, def.module, &name)
+                } else {
+                    low.lower_expr_through(&through, def.body)
+                };
+                let body = body.map_err(|e| SetupError::Lower {
+                    name: name.clone(),
+                    why: e.to_string(),
+                })?;
                 trace_params.insert(name.clone(), Name::from(def.params[0].name.name.clone()));
                 invs.push((name, body));
             } else {
@@ -5644,11 +5648,7 @@ pub(crate) fn config_value_to_kera(v: &ConfigValue) -> Option<KeraRef> {
     })
 }
 
-/// The prefix that keeps a model value apart from a string of the same name.
-///
-/// Matches Apalache's `ConfigModelValue.STR_PREFIX`, so a specification read
-/// by both tools sees the same distinctions.
-pub const MODEL_VALUE_PREFIX: &str = "ModelValue_";
+pub use nixie_tla::MODEL_VALUE_PREFIX;
 
 /// The `CONSTANT`-declared names of a module.
 pub(crate) fn constant_names(module: &Module) -> std::collections::HashSet<&str> {

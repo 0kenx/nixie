@@ -14,11 +14,12 @@
 //! set is taken, and a successor is emitted only when every variable is
 //! assigned and every guard on the way held.
 
-use super::names::{Actions, Role};
+use super::names::{Actions, Role, StepId};
 use nixie_tla::{EvalErrorKind, Evaluator, Kera, KeraRef, Name, Value};
 type HashMap<K, V> = nixie_tla::Map<K, V>;
 type HashSet<T> = nixie_tla::Set<T>;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// An assignment of the state variables, complete or not.
 pub(crate) type Assignment = nixie_tla::Env;
@@ -146,7 +147,7 @@ pub(crate) struct Gen {
     actions: Option<Arc<Actions>>,
     /// The action in force: the name TLC gives the step, set as each pending
     /// conjunct is taken, and read when a successor is emitted.
-    action: Option<Name>,
+    action: Option<StepId>,
     /// Whether a node reads a bound name, per node and name: what
     /// [`Gen::hoist`] asks of a quantifier's body.
     mentions: HashMap<(*const Kera, u32), bool>,
@@ -156,6 +157,11 @@ pub(crate) struct Gen {
     /// The variable the last evaluation found unassigned, by name: the one
     /// a guard's refusal names, rather than the first the action leaves.
     unassigned: Option<String>,
+    /// Counts the actions of the split walked into, one per instance: two
+    /// members of an `\E` the split goes through are two actions to TLC,
+    /// under one name. For a reader of the enumeration that must tell them
+    /// apart ([`super::replay`]).
+    taken: Option<Arc<AtomicU32>>,
 }
 
 /// One pending piece of the conjunction: the term; the action in force where
@@ -168,7 +174,7 @@ struct Pending {
     /// The term.
     t: KeraRef,
     /// The action in force where it was pushed.
-    action: Option<Name>,
+    action: Option<StepId>,
     /// Whether it is below the root of one action.
     inside: bool,
     /// For a quantifier pushed as a member's body: how many of its
@@ -189,7 +195,7 @@ type Todo = Vec<Pending>;
 /// What the enumeration hands back for a successor: the assignment, and the
 /// action in force – TLC's name for the step ([`Gen::with_actions`]), `None`
 /// when the walk names none.
-pub(crate) type Emit<'e> = dyn FnMut(&Assignment, Option<&Name>) -> bool + 'e;
+pub(crate) type Emit<'e> = dyn FnMut(&Assignment, Option<StepId>) -> bool + 'e;
 
 impl Gen {
     pub(crate) fn new(vars: Arc<HashSet<Name>>, known: Arc<Primes>) -> Self {
@@ -207,6 +213,20 @@ impl Gen {
             mentions: HashMap::default(),
             rest: HashMap::default(),
             unassigned: None,
+            taken: None,
+        }
+    }
+
+    /// Count the actions walked into in `taken`.
+    pub(crate) fn counting_actions(mut self, taken: Arc<AtomicU32>) -> Self {
+        self.taken = Some(taken);
+        self
+    }
+
+    /// The walk is at the root of one action.
+    fn count_action(&self) {
+        if let Some(n) = &self.taken {
+            n.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -359,7 +379,7 @@ impl Gen {
                 // and asks nothing of the assignment; an `ENABLED` oracle
                 // asks whether one exists, complete or not.
                 if self.probe || !self.complete {
-                    return Ok(emit(next, self.action.as_ref()));
+                    return Ok(emit(next, self.action));
                 }
                 // A successor, if it is complete.
                 if let Some(missing) = self.unassigned(mode, env, next) {
@@ -377,7 +397,7 @@ impl Gen {
                         .filter_map(|v| env.get(v).map(|x| (v.clone(), x.clone())))
                         .collect(),
                 };
-                return Ok(emit(&full, self.action.as_ref()));
+                return Ok(emit(&full, self.action));
             };
             // The action in force at this conjunct, and whether it is below
             // the root of one action: the role of the term under TLC's split
@@ -391,14 +411,15 @@ impl Gen {
             let mut inside = inside;
             if !inside && let Some(roles) = &self.actions {
                 self.action = match roles.role(&t) {
-                    Some(Role::Split(Some(n))) => Some(n.clone()),
+                    Some(Role::Split(Some(n))) => Some(*n),
                     Some(Role::Leaf(n)) => {
                         inside = true;
-                        Some(n.clone())
+                        self.count_action();
+                        Some(*n)
                     }
                     // Split or whole is decided when the `\E` is read, under
                     // its binders' values; either way the name is this one.
-                    Some(Role::Binder { name, .. }) => Some(name.clone()),
+                    Some(Role::Binder { name, .. }) => Some(*name),
                     Some(Role::Split(None)) | None => action,
                 };
             } else {
@@ -410,7 +431,7 @@ impl Gen {
                     // it goes on top.
                     todo.extend(xs.iter().rev().map(|x| Pending {
                         t: Arc::clone(x),
-                        action: self.action.clone(),
+                        action: self.action,
                         inside,
                         above: None,
                     }));
@@ -434,13 +455,13 @@ impl Gen {
                         }
                     }
                     if self.probe {
-                        return Ok(emit(next, self.action.as_ref()));
+                        return Ok(emit(next, self.action));
                     }
                     for x in xs {
                         let mut branch = todo.clone();
                         branch.push(Pending {
                             t: Arc::clone(x),
-                            action: self.action.clone(),
+                            action: self.action,
                             inside,
                             above: None,
                         });
@@ -460,7 +481,7 @@ impl Gen {
                     self.ev.bind_lazy(var, value, env, mode == Mode::Action);
                     todo.push(Pending {
                         t: Arc::clone(body),
-                        action: self.action.clone(),
+                        action: self.action,
                         inside,
                         above: None,
                     });
@@ -494,7 +515,7 @@ impl Gen {
                         return if members.is_empty() {
                             Ok(true)
                         } else {
-                            Ok(emit(next, self.action.as_ref()))
+                            Ok(emit(next, self.action))
                         };
                     }
                     // TLC enumerates a bound that reads a binder with no
@@ -505,6 +526,7 @@ impl Gen {
                         && !roles.enumerable(&t, set, env)
                     {
                         inside = true;
+                        self.count_action();
                     }
                     // The conjunction's leading conjuncts that read none
                     // of the quantifiers they sit under are the
@@ -527,7 +549,7 @@ impl Gen {
                         let mut branch = todo.clone();
                         branch.push(Pending {
                             t: Arc::clone(&body),
-                            action: self.action.clone(),
+                            action: self.action,
                             inside,
                             above: decided,
                         });
@@ -548,13 +570,13 @@ impl Gen {
                 Kera::Ite(c, a, b) => match self.eval(mode, c, env, next)? {
                     Some(Value::Bool(true)) => todo.push(Pending {
                         t: Arc::clone(a),
-                        action: self.action.clone(),
+                        action: self.action,
                         inside,
                         above: None,
                     }),
                     Some(Value::Bool(false)) => todo.push(Pending {
                         t: Arc::clone(b),
-                        action: self.action.clone(),
+                        action: self.action,
                         inside,
                         above: None,
                     }),
@@ -569,14 +591,14 @@ impl Gen {
                     // /\ b)`, which is what `IF` means at action level.
                     None => {
                         if self.probe {
-                            return Ok(emit(next, self.action.as_ref()));
+                            return Ok(emit(next, self.action));
                         }
                         let left = Kera::And(vec![Arc::clone(c), Arc::clone(a)]).rc();
                         let right =
                             Kera::And(vec![Kera::Not(Arc::clone(c)).rc(), Arc::clone(b)]).rc();
                         todo.push(Pending {
                             t: Kera::Or(vec![left, right]).rc(),
-                            action: self.action.clone(),
+                            action: self.action,
                             inside,
                             above: None,
                         });
@@ -618,7 +640,7 @@ impl Gen {
                         return if members.is_empty() {
                             Ok(true)
                         } else {
-                            Ok(emit(next, self.action.as_ref()))
+                            Ok(emit(next, self.action))
                         };
                     }
                     for m in members.iter().cloned() {

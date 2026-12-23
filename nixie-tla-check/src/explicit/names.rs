@@ -36,7 +36,7 @@
 
 use crate::trace::State;
 use nixie_tla::kera::{Kera, KeraRef, Name};
-use nixie_tla::lower::ActionInlined;
+use nixie_tla::lower::{ActionInlined, Written};
 use nixie_tla::{Env, Evaluator, Set, Value};
 use nixie_tla_syntax::Level;
 use std::collections::HashMap;
@@ -50,9 +50,9 @@ type Marks<'a> = nixie_tla::Map<*const Kera, nixie_tla::lower::ActionMark<'a>>;
 pub(crate) enum Role {
     /// The walk goes on below: under the definition's name when it entered
     /// one, else under the name in force.
-    Split(Option<Name>),
+    Split(Option<StepId>),
     /// One action from here down, named so.
-    Leaf(Name),
+    Leaf(StepId),
     /// An `\E` whose bound reads `binders`: split under `name` where the
     /// bound can be enumerated with no state, one action named `name` where
     /// it cannot (see the module docs).
@@ -60,8 +60,40 @@ pub(crate) enum Role {
         /// The free names of the bound that are not state variables.
         binders: Arc<[Name]>,
         /// The name in force.
-        name: Name,
+        name: StepId,
     },
+}
+
+/// An action of the split, as [`Actions`] numbers them.
+pub(crate) type StepId = u32;
+
+/// An action of TLC's split of `Next`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Step {
+    /// The name TLC gives its steps.
+    pub name: Name,
+    /// Where it is written, for one that is a disjunct and not a definition
+    /// of its own: two of them share their definition's name.
+    pub at: Option<Written>,
+    /// Whether it is one action whatever the state: not the name in force at
+    /// a split, nor at an `\E` that may be split further.
+    pub leaf: bool,
+    /// Where TLC places it.
+    pub site: Site,
+}
+
+/// Where TLC places an action of its split ([`crate::tlc`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Site {
+    /// Where the action is written: what the walk stopped at. `None` for the
+    /// body of the role itself, and for a member of an instance.
+    pub leaf: Option<Written>,
+    /// Where the body of the definition it is named after is written: `None`
+    /// for the role's own.
+    pub body: Option<Written>,
+    /// Whether it is a member of an instance, one action whatever it holds:
+    /// placed where the instance is written.
+    pub substituted: bool,
 }
 
 /// The roles of one lowered `Next`, by the identity of its nodes.
@@ -69,6 +101,8 @@ pub(crate) struct Actions {
     /// By address, which a table every thread reads can hold: the nodes
     /// live in the specification beside it.
     roles: Arc<HashMap<usize, Role>>,
+    /// The actions, each at its number.
+    steps: Arc<Vec<Step>>,
     /// The state variables, which a bound is read without.
     vars: Arc<Set<Name>>,
     /// Whether the `\E` at a node has a bound TLC can enumerate with no
@@ -92,6 +126,22 @@ impl Actions {
         root: Name,
     ) -> Self {
         let mut roles: HashMap<usize, Role> = HashMap::default();
+        let mut steps: Vec<Step> = Vec::new();
+        // The number of an action, one for every node that is the same one.
+        let mut step = |name: &Name, at: &Option<Written>, leaf: bool, site: Site| -> StepId {
+            let new = Step {
+                name: name.clone(),
+                at: at.clone(),
+                leaf,
+                site,
+            };
+            let i = steps.iter().position(|s| *s == new).unwrap_or_else(|| {
+                steps.push(new);
+                steps.len() - 1
+            });
+            // No `Next` is written with 2^32 disjuncts.
+            StepId::try_from(i).unwrap_or(StepId::MAX)
+        };
         let mut ev = Evaluator::new();
         // Pre-order, each node's role decided by its own mark and the name in
         // force: a stack of (node, name, environment), with nothing to
@@ -99,19 +149,30 @@ impl Actions {
         // down to a bound that reads it. A node is visited once per path
         // that reaches it through splits, and a second visit of a shared node
         // finds the role it was given.
-        let mut stack: Vec<(KeraRef, Option<Name>, Env)> =
-            vec![(Arc::clone(next), None, Env::default())];
-        while let Some((t, current, env)) = stack.pop() {
+        let mut stack: Vec<(KeraRef, Option<Name>, Option<Written>, Site, Env)> = vec![(
+            Arc::clone(next),
+            None,
+            None,
+            Site::default(),
+            Env::default(),
+        )];
+        while let Some((t, current, at, mut site, env)) = stack.pop() {
             let key = Arc::as_ptr(&t) as usize;
             if roles.contains_key(&key) {
                 continue;
             }
             let mark = marks.get(&Arc::as_ptr(&t));
+            let at = mark.and_then(|m| m.written.clone()).or(at);
+            site.leaf = mark.and_then(|m| m.site.clone()).or(site.leaf);
             // The definition whose body this is: entered under its name when
             // every argument is constant-level, else one action of its own.
-            let current = match mark.and_then(|m| m.inlined.as_ref()) {
+            let (current, at) = match mark.and_then(|m| m.inlined.as_ref()) {
                 Some(ActionInlined::Whole(name)) => {
-                    roles.insert(key, Role::Leaf(name.clone()));
+                    let site = Site {
+                        substituted: true,
+                        ..Site::default()
+                    };
+                    roles.insert(key, Role::Leaf(step(name, &None, true, site)));
                     continue;
                 }
                 Some(ActionInlined::Applied {
@@ -119,7 +180,10 @@ impl Actions {
                     args,
                     module,
                     bound,
+                    body,
+                    at: inner,
                 }) => {
+                    site.body = body.as_ref().map(|(_, w)| w.clone());
                     let constant = levels
                         .iter_mut()
                         .find(|(m, _)| m == &module.name.name)
@@ -127,22 +191,36 @@ impl Actions {
                             args.iter()
                                 .all(|a| l.level_in(a, bound).level == Level::Constant)
                         });
-                    if !constant {
-                        roles.insert(key, Role::Leaf(name.clone()));
+                    // TLC evaluates a definition that reads no state before
+                    // it splits anything, and finds a value where it is
+                    // applied: one action there, whatever it is written as.
+                    let valued = args.is_empty()
+                        && body.as_ref().is_some_and(|(e, w)| {
+                            levels
+                                .iter_mut()
+                                .find(|(m, _)| m == w.module.as_str())
+                                .is_some_and(|(_, l)| {
+                                    let l = l.level_in(e, &[]);
+                                    l.level == Level::Constant && !l.unresolved
+                                })
+                        });
+                    if !constant || valued {
+                        roles.insert(key, Role::Leaf(step(name, &None, true, site)));
                         continue;
                     }
-                    Some(name.clone())
+                    site.leaf = inner.clone();
+                    (Some(name.clone()), None)
                 }
-                None => current,
+                None => (current, at),
             };
             let here = current.clone().unwrap_or_else(|| root.clone());
             let role = match t.as_ref() {
                 Kera::Or(_) if mark.is_some_and(|m| m.disjunction) => {
-                    stack.extend(
-                        t.children()
-                            .map(|x| (Arc::clone(x), current.clone(), env.clone())),
-                    );
-                    Role::Split(current)
+                    stack.extend(t.children().map(|x| {
+                        let (name, at) = (current.clone(), at.clone());
+                        (Arc::clone(x), name, at, site.clone(), env.clone())
+                    }));
+                    Role::Split(current.map(|n| step(&n, &at, false, site)))
                 }
                 Kera::Exists { set, body, .. } => {
                     let binders: Vec<Name> = free_names(set)
@@ -155,31 +233,35 @@ impl Actions {
                         let mut bound = env.clone();
                         match ev.eval_in(set, &mut bound, None, vars) {
                             Ok(Value::Set(_)) => {
-                                stack.push((Arc::clone(body), current.clone(), env));
-                                Role::Split(current)
+                                let (name, at_body) = (current.clone(), at.clone());
+                                stack.push((Arc::clone(body), name, at_body, site.clone(), env));
+                                Role::Split(current.map(|n| step(&n, &at, false, site)))
                             }
-                            Ok(_) | Err(_) => Role::Leaf(here),
+                            Ok(_) | Err(_) => Role::Leaf(step(&here, &at, true, site)),
                         }
                     } else {
-                        stack.push((Arc::clone(body), current.clone(), env));
+                        let (name, at_body) = (current.clone(), at.clone());
+                        stack.push((Arc::clone(body), name, at_body, site.clone(), env));
                         Role::Binder {
                             binders: binders.into(),
-                            name: here,
+                            name: step(&here, &at, false, site),
                         }
                     }
                 }
                 Kera::Let { var, value, body } => {
                     let mut inner = env;
                     ev.bind_lazy(var, value, &mut inner, true);
-                    stack.push((Arc::clone(body), current.clone(), inner));
-                    Role::Split(current)
+                    let (name, at_body) = (current.clone(), at.clone());
+                    stack.push((Arc::clone(body), name, at_body, site.clone(), inner));
+                    Role::Split(current.map(|n| step(&n, &at, false, site)))
                 }
-                _ => Role::Leaf(here),
+                _ => Role::Leaf(step(&here, &at, true, site)),
             };
             roles.insert(key, role);
         }
         Self {
             roles: Arc::new(roles),
+            steps: Arc::new(steps),
             vars: Arc::clone(vars),
             enumerable: Mutex::default(),
         }
@@ -193,9 +275,15 @@ impl Actions {
     pub(crate) fn for_thread(&self, vars: &Arc<Set<Name>>) -> Self {
         Self {
             roles: Arc::clone(&self.roles),
+            steps: Arc::clone(&self.steps),
             vars: Arc::clone(vars),
             enumerable: Mutex::default(),
         }
+    }
+
+    /// The actions, each at its number.
+    pub(crate) fn steps(&self) -> &[Step] {
+        &self.steps
     }
 
     fn found(&self) -> std::sync::MutexGuard<'_, HashMap<(usize, Vec<Value>), bool>> {
@@ -239,6 +327,54 @@ impl Actions {
         self.found().insert(key, can);
         can
     }
+}
+
+/// What one action of `Next` gave the search ([`super::Options::coverage`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionCoverage {
+    /// The name TLC gives its steps.
+    pub name: String,
+    /// Where it is written, for a disjunct that is no definition of its own.
+    pub at: Option<Written>,
+    /// The states first reached by a step of it, in the one-threaded
+    /// search's order.
+    pub distinct: usize,
+    /// The successors it generated, duplicates and those outside a
+    /// `CONSTRAINT` included.
+    pub generated: usize,
+}
+
+/// What each action gave, by its number, as the search counts it: the states
+/// first reached and the successors generated.
+pub(crate) type Counts = Vec<(usize, usize)>;
+
+/// The coverage of the actions `steps`, `counts` of each; and, with nothing,
+/// every action of `declared` that is not among them: one the constants
+/// turned off is folded away before the search has a number for it, and is
+/// the one a reader of the coverage looks for.
+pub(crate) fn coverage(steps: &[Step], declared: &[Step], counts: &Counts) -> Vec<ActionCoverage> {
+    let mut out: Vec<ActionCoverage> = Vec::new();
+    let taken = steps.iter().zip(counts.iter().copied());
+    for (s, (distinct, generated)) in taken.chain(declared.iter().map(|s| (s, (0, 0)))) {
+        // The name in force at a split is an action only where it took a
+        // step: an `\E` the walk could not split under some binding.
+        if !s.leaf && generated == 0 {
+            continue;
+        }
+        let same = |c: &&mut ActionCoverage| c.name == s.name.as_str() && c.at == s.at;
+        if let Some(c) = out.iter_mut().find(same) {
+            c.distinct += distinct;
+            c.generated += generated;
+        } else {
+            out.push(ActionCoverage {
+                name: s.name.as_str().to_string(),
+                at: s.at.clone(),
+                distinct,
+                generated,
+            });
+        }
+    }
+    out
 }
 
 /// The free names of `t`: its variables, less every binder's own.
@@ -363,7 +499,8 @@ impl Dot {
 /// A state's label as TLC writes it (`TLCStateMut.toString`, then
 /// `DotStateWriter.states2dot`): each variable as `/\ x = v`, one per line
 /// with the line ends escaped into `\n`; one variable alone with no `/\`.
-/// A value is in TLC's syntax ([`Value`]'s display); a quote and a backslash
+/// A value is in TLC's syntax, a model value by its bare name
+/// ([`Value::as_tlc`]); a quote and a backslash
 /// are escaped, a line end of a value's own becomes `\n`.
 pub(crate) fn label(vars: &[Name], values: &State) -> String {
     let mut text = String::new();
@@ -376,7 +513,7 @@ pub(crate) fn label(vars: &[Name], values: &State) -> String {
         }
         text.push_str(v.as_str());
         text.push_str(" = ");
-        text.push_str(&value.to_string());
+        text.push_str(&value.as_tlc().to_string());
         text.push('\n');
     }
     text.replace('\\', "\\\\")
