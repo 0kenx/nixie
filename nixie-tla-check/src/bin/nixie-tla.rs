@@ -2470,7 +2470,7 @@ fn run_explicit(
     }
     if stats.invariant_memo_hits > 0 {
         println!(
-            "  the state invariants: {} evaluation(s) on fresh states, {} kept from an \
+            "  the state invariants: {} check(s) on fresh states, {} kept from an \
              earlier state with the same values of what an invariant reads",
             stats.invariant_evaluations, stats.invariant_memo_hits
         );

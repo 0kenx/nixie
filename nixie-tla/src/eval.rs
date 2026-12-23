@@ -138,7 +138,7 @@ pub struct Evaluator {
     /// asked for them to be kept ([`Self::set_call_memo`]): a call outside
     /// any `'`, of an operator whose body has none, is a function of its
     /// arguments and the current state.
-    call_memo: Option<HashMap<(String, Vec<Value>), Value>>,
+    call_memo: Option<crate::reads::Calls>,
     /// Per recursive operator: whether its body mentions `'`.
     body_primed: HashMap<String, bool>,
     /// The [`Kera::Let`] bindings in scope whose values are not yet in the
@@ -146,6 +146,14 @@ pub struct Evaluator {
     lets: HashMap<Name, LetEntry>,
     /// Per `LET` value: whether it mentions `'` (the node kept with it).
     let_primed: HashMap<*const Kera, (KeraRef, bool)>,
+    /// What is read of the state variables, while that is asked for
+    /// ([`Self::record`]).
+    pub(crate) reads: crate::reads::Recorder,
+    /// The terms evaluated so far ([`Self::work`]).
+    work: u64,
+    /// Per action asked for its enabledness while reads were recorded: the
+    /// state variables it names (the node kept with them).
+    named: HashMap<*const Kera, (KeraRef, std::sync::Arc<[Name]>)>,
 }
 
 /// A `LET` binding in scope, its value not yet forced.
@@ -165,8 +173,11 @@ struct LetEntry {
 }
 
 /// Whether an action has a successor from a state: `(action, state
-/// environment)` to the answer, or why it could not be decided.
-pub type EnabledOracle = std::rc::Rc<dyn Fn(&KeraRef, &Env) -> core::result::Result<bool, String>>;
+/// environment)` to the answer and how many terms were evaluated for it
+/// ([`Evaluator::work`]), or why it could not be decided. It reads of the
+/// environment nothing the action does not name.
+pub type EnabledOracle =
+    std::rc::Rc<dyn Fn(&KeraRef, &Env) -> core::result::Result<(bool, u64), String>>;
 
 std::thread_local! {
     /// The `ENABLED` oracle in force ([`EnabledScope`]).
@@ -659,6 +670,9 @@ impl Evaluator {
             body_primed: HashMap::default(),
             lets: HashMap::default(),
             let_primed: HashMap::default(),
+            reads: crate::reads::Recorder::default(),
+            work: 0,
+            named: HashMap::default(),
         }
     }
 
@@ -739,11 +753,18 @@ impl Evaluator {
         let Some(key) = crate::memo::Key::of(node, vars, env) else {
             return self.go(body, env);
         };
-        if let Some(v) = crate::memo::get(&key) {
+        let recording = self.reads.on();
+        if let Some((v, log)) = crate::memo::get(&key, recording) {
+            if recording {
+                self.reads.replay(&log);
+            }
             return Ok(v);
         }
-        let v = self.go(body, env)?;
-        crate::memo::put(&key, crate::memo::entry(vars, env, &v));
+        let outer = self.reads.enter();
+        let v = self.go(body, env);
+        let log = self.reads.leave(outer);
+        let v = v?;
+        crate::memo::put(&key, crate::memo::entry(vars, env, &v), log);
         Ok(v)
     }
 
@@ -881,8 +902,83 @@ impl Evaluator {
         out
     }
 
+    /// How many terms this evaluator has evaluated: what an evaluation cost,
+    /// as the difference across it.
+    #[must_use]
+    pub fn work(&self) -> u64 {
+        self.work
+    }
+
+    /// Variable `n` was read, primed or not, at `path`: recorded when it is
+    /// the state's. What another name is bound to is a function of what was
+    /// read before it.
+    fn saw(&mut self, n: &Name, primed: bool, path: &[Value]) {
+        if self.reads.on() && self.is_state(n) {
+            self.reads.whole(n, primed, path);
+        }
+    }
+
+    fn is_state(&self, n: &Name) -> bool {
+        self.strict_next.as_ref().is_some_and(|v| v.contains(n))
+    }
+
+    /// The state variables `t` names, those of the recursive operators it
+    /// calls included, in the order of their names: kept by the term.
+    fn state_names(&mut self, t: &KeraRef) -> std::sync::Arc<[Name]> {
+        let at = std::sync::Arc::as_ptr(t);
+        if let Some((_, names)) = self.named.get(&at) {
+            return std::sync::Arc::clone(names);
+        }
+        let mut names: Vec<Name> = Vec::new();
+        let mut called: Set<&str> = Set::default();
+        let mut seen: Set<*const Kera> = Set::default();
+        let mut stack = vec![t];
+        while let Some(t) = stack.pop() {
+            if !seen.insert(std::sync::Arc::as_ptr(t)) {
+                continue;
+            }
+            match t.as_ref() {
+                Kera::Var(n) if self.is_state(n) => names.push(n.clone()),
+                // One with no definition is an error whatever the state.
+                Kera::RecCall { name, .. } if called.insert(name.as_str()) => stack.extend(
+                    self.recursive
+                        .as_ref()
+                        .and_then(|defs| defs.get(name.as_str()))
+                        .map(|def| &def.body),
+                ),
+                _ => {}
+            }
+            stack.extend(t.children());
+        }
+        names.sort();
+        names.dedup();
+        let names: std::sync::Arc<[Name]> = names.into();
+        self.named.insert(
+            at,
+            (std::sync::Arc::clone(t), std::sync::Arc::clone(&names)),
+        );
+        names
+    }
+
+    /// `x' = x` of a state variable, the way `UNCHANGED x` is lowered: one
+    /// question of the step, whatever `x` is. `None` for any other two terms.
+    fn unchanged(&mut self, a: &KeraRef, b: &KeraRef, env: &Env) -> Option<bool> {
+        let (Kera::Prime(a), Kera::Var(n)) = (a.as_ref(), b.as_ref()) else {
+            return None;
+        };
+        if self.primed || !matches!(a.as_ref(), Kera::Var(m) if m == n) || !self.is_state(n) {
+            return None;
+        }
+        let same = self.next.as_ref()?.get(n)? == env.get(n)?;
+        if self.reads.on() {
+            self.reads.same(n);
+        }
+        Some(same)
+    }
+
     fn go(&mut self, term: &KeraRef, env: &mut Env) -> Result<Value> {
         self.depth += 1;
+        self.work += 1;
         if self.depth > self.max_depth {
             self.depth -= 1;
             return Err(EvalErrorKind::DepthLimit {
@@ -931,7 +1027,9 @@ impl Evaluator {
                     && let Some(next) = self.next.as_ref()
                 {
                     if let Some(v) = next.get(n) {
-                        return Ok(v.clone());
+                        let v = v.clone();
+                        self.saw(n, true, &[]);
+                        return Ok(v);
                     }
                     if self
                         .strict_next
@@ -952,6 +1050,7 @@ impl Evaluator {
                     return self.go(&entry.value, env);
                 }
                 if let Some(v) = env.get(n) {
+                    self.saw(n, false, &[]);
                     return Ok(v.clone());
                 }
                 self.force_let(n, env)?
@@ -1070,16 +1169,23 @@ impl Evaluator {
                     !primed
                 };
                 let key = memo.then(|| (name.as_str().to_string(), vals.clone()));
+                let recording = self.reads.on();
                 if let Some(k) = &key
-                    && let Some(v) = self.call_memo.as_ref().and_then(|m| m.get(k))
+                    && let Some((v, log)) = self.call_memo.as_ref().and_then(|m| m.get(k))
+                    && !(recording && matches!(log, crate::reads::Log::Unknown))
                 {
+                    if recording {
+                        self.reads.replay(log);
+                    }
                     return Ok(v.clone());
                 }
                 let mut saved = Vec::with_capacity(vals.len());
                 for (p, v) in def.params.iter().zip(vals) {
                     saved.push((p, env.insert(p.clone(), v)));
                 }
+                let outer = key.is_some().then(|| self.reads.enter());
                 let out = self.go(&def.body, env);
+                let log = outer.map(|o| self.reads.leave(o)).unwrap_or_default();
                 for (p, prev) in saved.into_iter().rev() {
                     match prev {
                         Some(v) => env.insert(p.clone(), v),
@@ -1089,7 +1195,7 @@ impl Evaluator {
                 if let (Some(k), Ok(v)) = (key, &out)
                     && let Some(m) = self.call_memo.as_mut()
                 {
-                    m.insert(k, v.clone());
+                    m.insert(k, (v.clone(), log));
                 }
                 out
             }
@@ -1135,9 +1241,16 @@ impl Evaluator {
                         "`ENABLED` with no successor enumeration to answer it".into(),
                     ));
                 };
-                oracle(a, env)
-                    .map(Value::Bool)
-                    .map_err(EvalErrorKind::Unsupported)
+                // The oracle evaluates with evaluators of its own: it may
+                // have read any variable the action names.
+                if self.reads.on() {
+                    for n in self.state_names(a).iter() {
+                        self.reads.whole(n, false, &[]);
+                    }
+                }
+                let (enabled, work) = oracle(a, env).map_err(EvalErrorKind::Unsupported)?;
+                self.work += work;
+                Ok(Value::Bool(enabled))
             }
             Kera::Opaque(n, args) => {
                 let mut vals = Vec::with_capacity(args.len());
@@ -1251,8 +1364,12 @@ impl Evaluator {
                 }
                 (_, Kera::Value(w)) => self.with_value(a, env, |v| *v == **w)?,
                 _ => {
-                    let x = self.go(a, env)?;
-                    self.with_value(b, env, |y| x == *y)?
+                    if let Some(same) = self.unchanged(a, b, env) {
+                        same
+                    } else {
+                        let x = self.go(a, env)?;
+                        self.with_value(b, env, |y| x == *y)?
+                    }
                 }
             })),
             // `x \in Nat` is decidable even though `Nat` is not a value this
@@ -1320,7 +1437,7 @@ impl Evaluator {
                     && standard_infinite_set(b).is_none() =>
             {
                 let x = self.go(a, env)?;
-                let found = self.path_with(b, env, &|at| match at {
+                let found = self.path_with(b, env, Some(&x), &|at| match at {
                     Value::Set(m) => Ok(m.contains(&x)),
                     other => Err(EvalErrorKind::Type {
                         expected: "a set".into(),
@@ -1682,7 +1799,7 @@ impl Evaluator {
                 // value, cloning only what the path reaches. Reading the
                 // whole function to take one entry of it made every
                 // `cap[c].rights` a copy of `cap`.
-                if let Some(out) = self.path_with(term, env, &Value::clone)? {
+                if let Some(out) = self.path_with(term, env, None, &Value::clone)? {
                     return Ok(out);
                 }
                 let func = self.go(f, env)?;
@@ -1690,6 +1807,12 @@ impl Evaluator {
                 apply(&func, &arg)
             }
             Kera::Domain(f) if self.root_of(f).is_some() => {
+                if self.reads.on()
+                    && let Some((n, primed)) = self.root_of(f)
+                    && self.is_state(n)
+                {
+                    self.reads.domain(n, primed);
+                }
                 let forced;
                 let v = if let Some(v) = self.var_ref(f, env)? {
                     v
@@ -1824,11 +1947,13 @@ impl Evaluator {
 
     /// `read` of the value `v[a]…[k]`, rooted at a variable term, by
     /// reference: `None` when the chain is not rooted at one. A variable
-    /// term alone is a chain of none.
+    /// term alone is a chain of none. `member`: what alone `read` asks of
+    /// the value, where that is whether it is a set with this member.
     fn path_with<T>(
         &mut self,
         term: &KeraRef,
         env: &mut Env,
+        member: Option<&Value>,
         read: &impl Fn(&Value) -> T,
     ) -> Result<Option<T>> {
         let mut indices: SmallVec<[&KeraRef; 4]> = SmallVec::new();
@@ -1866,10 +1991,35 @@ impl Evaluator {
         let Some(mut at) = head_value else {
             return Ok(None);
         };
+        let mut failed = None;
         for a in &args {
-            at = apply_ref(at, a)?;
+            match apply_ref(at, a) {
+                Ok(v) => at = v,
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
         }
-        Ok(Some(read(at)))
+        let out = match failed {
+            // Nothing there: which a `CHOOSE` takes for an answer, and the
+            // variable's value is what gave it.
+            Some(e) => {
+                args.clear();
+                Err(e)
+            }
+            None => Ok((read(at), matches!(at, Value::Set(_)))),
+        };
+        if self.reads.on()
+            && let Some((n, primed)) = self.root_of(head)
+            && self.is_state(n)
+        {
+            match (member, &out) {
+                (Some(x), Ok((_, true))) => self.reads.has(n, primed, &args, x),
+                _ => self.reads.whole(n, primed, &args),
+            }
+        }
+        out.map(|(v, _)| Some(v))
     }
 
     /// `read` of `term`'s value: by reference where the term is a path into
@@ -1885,7 +2035,7 @@ impl Evaluator {
         match term.as_ref() {
             Kera::Value(v) => return Ok(read(v)),
             Kera::FunApp(..) | Kera::Var(_) => {
-                if let Some(out) = self.path_with(term, env, &read)? {
+                if let Some(out) = self.path_with(term, env, None, &read)? {
                     return Ok(out);
                 }
             }
@@ -2441,7 +2591,7 @@ fn truth(v: &Value) -> Result<bool> {
     }
 }
 
-fn apply_ref<'v>(func: &'v Value, arg: &Value) -> Result<&'v Value> {
+pub(crate) fn apply_ref<'v>(func: &'v Value, arg: &Value) -> Result<&'v Value> {
     match func {
         Value::Fun(m) => m
             .get(arg)

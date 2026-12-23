@@ -39,6 +39,7 @@ pub mod eval;
 pub mod kera;
 pub mod lower;
 pub mod memo;
+pub mod reads;
 pub mod slice;
 pub mod types;
 pub mod value;

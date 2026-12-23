@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::eval::Map;
 use crate::kera::{Kera, KeraRef, Name};
+use crate::reads::Log;
 use crate::value::Value;
 
 /// The most free names a memoised subterm may read: the key is an array of
@@ -137,6 +138,8 @@ struct Kept {
     node: u64,
     hash: u64,
     entry: Option<Entry>,
+    /// What the evaluation read.
+    log: Log,
 }
 
 /// The entries one hash may be among, the last asked for first.
@@ -144,9 +147,12 @@ struct Kept {
 struct Ways([Kept; WAYS]);
 
 impl Ways {
-    fn get(&mut self, key: &Key) -> Option<Entry> {
+    /// The entry of `key`, and with `logged` what its evaluation read: only
+    /// one of which that is known.
+    fn get(&mut self, key: &Key, logged: bool) -> Option<(Entry, Log)> {
         let at = self.0.iter().position(|k| {
             k.hash == key.hash
+                && !(logged && matches!(k.log, Log::Unknown))
                 && k.node == key.node
                 && k.entry.as_ref().is_some_and(|e| {
                     e.len() == key.n + 1
@@ -156,17 +162,26 @@ impl Ways {
                 })
         })?;
         self.0[..=at].rotate_right(1);
-        self.0[0].entry.clone()
+        let first = &self.0[0];
+        let log = if logged {
+            first.log.clone()
+        } else {
+            Log::Unknown
+        };
+        Some((first.entry.clone()?, log))
     }
 
     /// Keep `entry` in the place of the one asked for longest ago, which is
     /// handed back: a value can be large to drop, and a lock may be held.
-    fn put(&mut self, key: &Key, entry: Entry) -> Option<Entry> {
+    fn put(&mut self, key: &Key, entry: Entry, log: Log) -> (Option<Entry>, Log) {
         self.0.rotate_right(1);
         let first = &mut self.0[0];
         first.node = key.node;
         first.hash = key.hash;
-        first.entry.replace(entry)
+        (
+            first.entry.replace(entry),
+            std::mem::replace(&mut first.log, log),
+        )
     }
 }
 
@@ -251,44 +266,45 @@ impl Drop for MemoScope {
 
 impl Mine {
     #[allow(clippy::cast_possible_truncation)]
-    fn keep(&mut self, key: &Key, entry: Entry) {
+    fn keep(&mut self, key: &Key, entry: Entry, log: Log) {
         if self.own.is_empty() {
             self.own.resize_with(OWN_SETS, Ways::default);
         }
         let at = key.hash as usize & (self.own.len() - 1);
-        self.own[at].put(key, entry);
+        self.own[at].put(key, entry, log);
     }
 }
 
-/// The value kept for `key`.
+/// The value kept for `key`; with `logged`, one whose reads are known, and
+/// they with it.
 #[allow(clippy::cast_possible_truncation)]
-pub(crate) fn get(key: &Key) -> Option<Value> {
+pub(crate) fn get(key: &Key, logged: bool) -> Option<(Value, Log)> {
     MINE.with(|m| {
         let m = &mut *m.borrow_mut();
         if !m.own.is_empty() {
             let at = key.hash as usize & (m.own.len() - 1);
-            if let Some(e) = m.own[at].get(key) {
-                return e.last().cloned();
+            if let Some((e, log)) = m.own[at].get(key, logged) {
+                return Some((e.last().cloned()?, log));
             }
         }
-        let e = m.shared.as_ref()?.ways(key).get(key)?;
-        let value = e.last().cloned();
-        m.keep(key, e);
-        value
+        let (e, log) = m.shared.as_ref()?.ways(key).get(key, logged)?;
+        let value = e.last().cloned()?;
+        m.keep(key, e, log.clone());
+        Some((value, log))
     })
 }
 
-/// Keep `entry`, which was not kept when it was asked for. Another thread
+/// Keep `entry`, whose evaluation read `log`, which was not kept when it was asked for. Another thread
 /// may have kept its own since: the first one found answers, and the two
 /// are equal.
-pub(crate) fn put(key: &Key, entry: Entry) {
+pub(crate) fn put(key: &Key, entry: Entry, log: Log) {
     MINE.with(|m| {
         let m = &mut *m.borrow_mut();
         if let Some(s) = &m.shared {
-            let gone = s.ways(key).put(key, Arc::clone(&entry));
+            let gone = s.ways(key).put(key, Arc::clone(&entry), log.clone());
             drop(gone);
         }
-        m.keep(key, entry);
+        m.keep(key, entry, log);
     });
 }
 
@@ -743,6 +759,7 @@ mod tests {
     use super::{plan, plan_state};
     use crate::eval::{Env, Evaluator, Map, RecursiveScope};
     use crate::kera::{ArithOp, Kera, KeraRef, Name, RecDef};
+    use crate::reads::Log;
     use crate::value::Value;
     use std::sync::Arc;
 
@@ -764,37 +781,47 @@ mod tests {
         let key = Key::of(node, &vars, &env).expect("both have an identity");
         {
             let _search = MemoScope::enter(Arc::clone(&shared));
-            assert!(get(&key).is_none());
-            put(&key, entry(&vars, &env, &Value::Int(14)));
-            assert_eq!(get(&key), Some(Value::Int(14)));
+            assert!(get(&key, false).is_none());
+            put(&key, entry(&vars, &env, &Value::Int(14)), Log::Unknown);
+            assert_eq!(get(&key, false).map(|(v, _)| v), Some(Value::Int(14)));
         }
         std::thread::scope(|s| {
             s.spawn(|| {
-                assert!(get(&key).is_none(), "outside the search");
+                assert!(get(&key, false).is_none(), "outside the search");
                 let search = MemoScope::enter(Arc::clone(&shared));
-                assert_eq!(get(&key), Some(Value::Int(14)));
+                assert_eq!(get(&key, false).map(|(v, _)| v), Some(Value::Int(14)));
                 drop(search);
-                assert_eq!(get(&key), Some(Value::Int(14)), "and is its own now");
+                assert_eq!(
+                    get(&key, false).map(|(v, _)| v),
+                    Some(Value::Int(14)),
+                    "and is its own now"
+                );
             });
         });
         // Another node's, or another input's, is another key, though the
         // hashes be alike.
         let other = Key::of(MemoId::fresh(), &vars, &env).expect("an identity");
         assert!(
-            get(&Key {
-                hash: key.hash,
-                ..other
-            })
+            get(
+                &Key {
+                    hash: key.hash,
+                    ..other
+                },
+                false
+            )
             .is_none()
         );
         let mut env = env.clone();
         env.insert(vars[0].clone(), Value::Int(8));
         let other = Key::of(node, &vars, &env).expect("an identity");
         assert!(
-            get(&Key {
-                hash: key.hash,
-                ..other
-            })
+            get(
+                &Key {
+                    hash: key.hash,
+                    ..other
+                },
+                false
+            )
             .is_none()
         );
         // And a name the environment does not hold keys nothing.
@@ -815,11 +842,20 @@ mod tests {
                 .collect();
             (Key::of(node, &vars, &env).expect("an identity"), env)
         };
-        let answer = |ways: &mut Ways, i: usize| ways.get(&at(i).0).and_then(|e| e.last().cloned());
+        let answer = |ways: &mut Ways, i: usize| {
+            ways.get(&at(i).0, false)
+                .and_then(|(e, _)| e.last().cloned())
+        };
         let mut ways = Ways::default();
         for i in 0..3 * WAYS {
             let (key, env) = at(i);
-            let gone = ways.put(&key, entry(&vars, &env, &Value::Int(i as i128 + 1)));
+            let gone = ways
+                .put(
+                    &key,
+                    entry(&vars, &env, &Value::Int(i as i128 + 1)),
+                    Log::Unknown,
+                )
+                .0;
             assert_eq!(gone.is_some(), i >= WAYS);
             assert_eq!(answer(&mut ways, 0), Some(Value::Int(1)), "after {i}");
         }

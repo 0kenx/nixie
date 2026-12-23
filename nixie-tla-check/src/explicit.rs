@@ -104,6 +104,7 @@ pub(crate) mod disk;
 pub use memory::describe_bytes;
 pub(crate) mod memory;
 pub(crate) mod names;
+mod reads;
 pub(crate) mod search;
 pub(crate) mod successors;
 
@@ -350,7 +351,10 @@ pub struct Stats {
     /// The passes of the reduced search: one more each time the cycle
     /// condition forced states whole.
     pub replays: usize,
-    /// How many times a state invariant was evaluated on a fresh state.
+    /// How many times a state invariant was asked of a fresh state whose
+    /// values of the variables it reads no state before had: evaluated, or
+    /// known by what an earlier evaluation read ([`nixie_tla::reads`]), which
+    /// differs from run to run and is not reported.
     pub invariant_evaluations: usize,
     /// How many fresh states a state invariant was not evaluated on, its
     /// truth being kept from a state with the same values of the variables
@@ -2016,7 +2020,8 @@ fn memo_bytes(memo: &[Projections]) -> usize {
 /// ending – the disk that is not there is the search that ends here. Then
 /// `--disk-after-states` moves what it counts, whatever the memory.
 /// `keep_from` is the frontier's first state: its row is read by the next
-/// layer, and it stays in memory.
+/// layer, and it stays in memory. `checks`: the bytes of what is kept of the
+/// checks by what they read, which does not move.
 fn between_layers(
     spec: &Spec,
     opts: &Options,
@@ -2024,6 +2029,7 @@ fn between_layers(
     ex: &RwLock<Explored>,
     memo: &RwLock<Vec<Projections>>,
     memory: Option<&Memory>,
+    checks: usize,
     keep_from: Option<u32>,
     depth: usize,
 ) -> Result<(), String> {
@@ -2034,7 +2040,7 @@ fn between_layers(
     let mut memo = memo.write().unwrap_or_else(|e| e.into_inner());
     let keep_from = keep_from.map_or(usize::MAX, |i| i as usize);
     if let Some(m) = memory {
-        let held = ex.held() + memo_bytes(&memo);
+        let held = ex.held() + memo_bytes(&memo) + checks;
         if m.over(held) {
             // Over by either reading: the disk takes the earliest states
             // until the search's share is under half the limit, less what
@@ -2044,11 +2050,11 @@ fn between_layers(
                 .used(held)
                 .max(m.resident().unwrap_or(0))
                 .saturating_sub(m.limit);
-            let goal = m.goal().saturating_sub(excess);
+            let goal = m.goal().saturating_sub(excess + checks as u64);
             let chunks = ex.chunks_to_fit(keep_from, usize::try_from(goal).unwrap_or(usize::MAX));
             let moved = ex.spill(chunks, &mut memo, spec)?;
             stats.spilled += moved;
-            let held = ex.held() + memo_bytes(&memo);
+            let held = ex.held() + memo_bytes(&memo) + checks;
             if m.used(held) > m.limit {
                 stats.states = ex.rows.len();
                 let why = if moved > 0 {
