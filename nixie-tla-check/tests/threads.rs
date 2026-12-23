@@ -464,6 +464,99 @@ fn a_liveness_property_is_decided_as_the_one_thread_decides_it() {
     );
 }
 
+/// Two initial states, and properties that say something of the start: what
+/// they say is read of the initial states, and left to the graph only where
+/// it fails of one.
+const START: &str = r#"
+---- MODULE Start ----
+EXTENDS Naturals
+VARIABLE n
+Init == n = 0 \/ n = 1
+Next == n' = (n + 1) % 4
+Spec == Init /\ [][Next]_n
+Step == [][n' = (n + 1) % 4]_n
+Within == n \in 0..1 /\ Step
+AtZero == n = 0 /\ Step
+====
+"#;
+
+#[test]
+fn what_a_property_says_of_the_start_is_read_of_every_initial_state() {
+    // TLC: `Model checking completed. No error has been found.`, 4 distinct
+    // states.
+    let runs = everywhere(
+        START,
+        "SPECIFICATION Spec\nPROPERTIES Within\nCHECK_DEADLOCK FALSE\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("NoError"), "{}", reports[0]);
+    assert!(reports[0].contains("; states 4 "), "{}", reports[0]);
+
+    // It holds of the first initial state and not of the second. TLC:
+    // `Property … is violated by the initial state: n = 1`.
+    let runs = everywhere(
+        START,
+        "SPECIFICATION Spec\nPROPERTIES AtZero\nCHECK_DEADLOCK FALSE\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(!reports[0].starts_with("NoError"), "{}", reports[0]);
+    assert!(reports[0].contains("AtZero"), "{}", reports[0]);
+    assert!(reports[0].contains("n = 1"), "{}", reports[0]);
+    assert!(!reports[0].contains("n = 0"), "{}", reports[0]);
+}
+
+/// One module through three instances, whose definitions without parameters
+/// are each read more than once: what one means is its instance's.
+const PARTS: &str = r#"
+---- MODULE Parts ----
+EXTENDS Naturals
+VARIABLES a, b
+---- MODULE Part ----
+EXTENDS Naturals
+CONSTANTS Top
+VARIABLE v
+Room == v < Top
+Twice == Room /\ (Room \/ v = Top)
+Begin == v = 0 /\ Room
+Move == \/ Twice /\ v' = v + 1
+        \/ ~Room /\ v' = 0
+Runs == Begin /\ [][Move]_v
+====
+Init == a = 0 /\ b = 0
+A == INSTANCE Part WITH Top <- 2, v <- a
+B == INSTANCE Part WITH Top <- 3, v <- b
+D == INSTANCE Part WITH Top <- 3, v <- a
+Next == \/ A!Move /\ UNCHANGED b
+        \/ B!Move /\ UNCHANGED a
+Spec == Init /\ [][Next]_<<a, b>>
+Both == A!Runs /\ B!Runs
+Swapped == A!Runs /\ D!Runs
+====
+"#;
+
+#[test]
+fn a_definition_read_twice_through_an_instance_is_that_instance_s() {
+    // TLC: no error, 12 distinct states.
+    let runs = everywhere(PARTS, "SPECIFICATION Spec\nPROPERTIES Both\n");
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("NoError"), "{}", reports[0]);
+    assert!(reports[0].contains("; states 12 "), "{}", reports[0]);
+
+    // `a` turns at two, and `D` turns at three. TLC: `Action property … of
+    // module Part is violated`, on the step from `a = 2` to `a = 0`.
+    let runs = everywhere(PARTS, "SPECIFICATION Spec\nPROPERTIES Swapped\n");
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(
+        reports[0].starts_with("Safety Swapped on a step true\n"),
+        "{}",
+        reports[0]
+    );
+}
+
 #[test]
 fn the_budget_ends_the_search_on_every_thread_count() {
     let mut reports = Vec::new();

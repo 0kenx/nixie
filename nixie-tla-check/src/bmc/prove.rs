@@ -1522,6 +1522,9 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
     let mut ev = nixie_tla::Evaluator::new();
     // The current edge's leaves: an edge asks for its own alone.
     let mut leaf_memo: nixie_tla::Map<*const Kera, bool> = Default::default();
+    // Whether a leaf is read of a step: a question of its term, not of the
+    // edge.
+    let mut leaf_steps: nixie_tla::Map<*const Kera, bool> = Default::default();
     let mut trie = ObsNode::root();
     let mut rows: Vec<Step> = Vec::new();
     let mut row_of: Vec<u32> = Vec::with_capacity(graph.edges.len());
@@ -1537,7 +1540,10 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
                 v
             } else {
                 leaf_evals.set(leaf_evals.get() + 1);
-                let r = if super::mentions_prime(k) {
+                let step = *leaf_steps
+                    .entry(key)
+                    .or_insert_with(|| super::mentions_prime(k));
+                let r = if step {
                     ev.eval_action(k, &envs.get(s), &envs.get(t))
                 } else {
                     ev.eval_state(k, &envs.get(s))

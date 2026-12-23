@@ -213,6 +213,10 @@ pub(crate) struct InstanceCtx<'a> {
     /// once under the module's own context, means at this use what it means
     /// there, which is not so under a substitution.
     identity: bool,
+    /// What the nullary definitions of the module, and of those it extends,
+    /// lower to under this context, by their bodies' addresses: what the root's cache
+    /// ([`Lowerer::cache`]) is outside of every instance.
+    lowered: std::sync::Mutex<HashMap<usize, KeraRef>>,
 }
 
 /// The key that marks a scope as the first of an instanced module: a name
@@ -1660,6 +1664,9 @@ pub struct Lowerer<'a> {
     cache: HashMap<String, KeraRef>,
     /// Every loaded module by name, for resolving `INSTANCE`.
     modules: HashMap<String, &'a Module>,
+    /// Per module, by its address: what it extends ([`Self::reach`]), until
+    /// another module is added.
+    reaches: std::cell::RefCell<HashMap<*const Module, Arc<modules::Reach<'a>>>>,
     /// Higher-order arguments resolved by `expand`, keyed by the application's
     /// start offset, waiting for the matching `Inline` frame.
     pending_ops: HashMap<u32, Vec<(String, Binding<'a>)>>,
@@ -1989,6 +1996,9 @@ pub(crate) enum Frame<'a> {
     LeaveCtx,
     /// Remember the lowered form of a nullary module-level definition.
     CacheStore(String),
+    /// Remember it for the instance context it was lowered under, by its
+    /// body ([`InstanceCtx::lowered`]).
+    KeepInCtx(Arc<InstanceCtx<'a>>, usize),
 }
 
 impl<'a> Lowerer<'a> {
@@ -2026,6 +2036,7 @@ impl<'a> Lowerer<'a> {
             bound_names: hashbrown::HashTable::new(),
             cache: HashMap::default(),
             modules: HashMap::default(),
+            reaches: std::cell::RefCell::default(),
             pending_ops: HashMap::default(),
             body_reads: HashMap::default(),
             primes: HashMap::default(),

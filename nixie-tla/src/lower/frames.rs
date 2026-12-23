@@ -182,6 +182,13 @@ impl<'a> Lowerer<'a> {
                     let built = build_except_lets(updates, &kids, &accs, span)?;
                     values.push(built);
                 }
+                Frame::KeepInCtx(ctx, body) => {
+                    if let Some(v) = values.last()
+                        && let Ok(mut lowered) = ctx.lowered.lock()
+                    {
+                        lowered.insert(body, Arc::clone(v));
+                    }
+                }
                 Frame::CacheStore(name) => {
                     if let Some(v) = values.last() {
                         self.cache.insert(name, Arc::clone(v));
@@ -428,6 +435,7 @@ impl<'a> Lowerer<'a> {
                         subst,
                         ops,
                         identity,
+                        lowered: std::sync::Mutex::default(),
                     }));
                     self.scopes.push(scope);
                     self.instance_action.push(action);
@@ -1616,6 +1624,19 @@ impl<'a> Lowerer<'a> {
                     });
                 }
                 CtxResolution::Def(def) if def.params.is_empty() => {
+                    // A definition of the module means one thing under one
+                    // context, whatever is bound where it is used.
+                    let at = std::ptr::from_ref(def.body).addr();
+                    if let Some(ctx) = self.ctx.last().filter(|_| def.cacheable) {
+                        let known = ctx.lowered.lock().ok();
+                        if let Some(v) = known.and_then(|m| m.get(&at).cloned()) {
+                            values.push(v);
+                            return Ok(());
+                        }
+                        if !crate::lower::polymorphic_body(def.body) {
+                            stack.push(Frame::KeepInCtx(Arc::clone(ctx), at));
+                        }
+                    }
                     stack.push(Frame::Inline {
                         name: id.name.clone(),
                         params: Arc::from([]),
