@@ -55,6 +55,7 @@
 use super::disk::{self, Disk};
 use super::memory::Memory;
 use super::names::StepId;
+use super::reads::{Gauge, holds_kept};
 use super::successors::{Gen, Mode};
 use super::{Explored, Options, Proved, Spec, Stats, Table, Verdict, holds, memo_bytes};
 use crate::bmc::prove::Facts;
@@ -62,6 +63,7 @@ use crate::compact::{Bits, Candidates, Projections, Steps, Values, hash_value};
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
 use nixie_tla::memo::{Ident, SharedMemo};
+use nixie_tla::reads::Checks;
 use nixie_tla::{Evaluator, KeraRef, Name, Value};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
@@ -450,10 +452,40 @@ struct Thread<'s> {
     /// over the graph they replace read them with a fresh evaluator each
     /// time, and a term too deep for one is too deep for the other.
     ev_fair: Evaluator,
+    /// The search's checks, kept by what each evaluation read, and for each
+    /// whether this thread finds that worth its while.
+    checks: Arc<Checks>,
+    gauges: Vec<Gauge>,
+    numbers: Numbers,
+}
+
+/// The numbers of the checks in [`Thread::checks`]: the state invariants, the
+/// action invariants, the properties' step conjuncts by their slots, and
+/// their state conjuncts.
+struct Numbers {
+    actions: usize,
+    steps: usize,
+    states: usize,
+    len: usize,
+}
+
+impl Numbers {
+    fn of(spec: &Spec) -> Self {
+        let actions = spec.invariants.len();
+        let steps = actions + spec.action_invariants.len();
+        let states = steps + spec.step_reads.len();
+        let len = states + spec.split.iter().map(|s| s.states.len()).sum::<usize>();
+        Self {
+            actions,
+            steps,
+            states,
+            len,
+        }
+    }
 }
 
 impl<'s> Thread<'s> {
-    fn new(spec: &'s Spec, w: u32, counting: bool) -> Self {
+    fn new(spec: &'s Spec, w: u32, counting: bool, checks: Arc<Checks>) -> Self {
         // Two evaluators, each keeping recursive calls' values for one
         // state: `ev` for a new state's invariants, `ev_step` for the steps
         // out of the state being expanded. One would mix the two states'
@@ -462,6 +494,7 @@ impl<'s> Thread<'s> {
         ev.set_call_memo(true);
         let mut ev_step = Evaluator::new().with_max_depth(100_000);
         ev_step.set_call_memo(true);
+        let numbers = Numbers::of(spec);
         Self {
             w,
             spec,
@@ -477,6 +510,9 @@ impl<'s> Thread<'s> {
             ev,
             ev_step,
             ev_fair: Evaluator::new(),
+            checks,
+            gauges: vec![Gauge::default(); numbers.len],
+            numbers,
         }
     }
 
@@ -674,9 +710,11 @@ impl<'s> Thread<'s> {
             if !keep {
                 continue;
             }
-            for (name, inv) in &spec.action_invariants {
-                match holds(
+            for (i, (name, inv)) in spec.action_invariants.iter().enumerate() {
+                let i = self.numbers.actions + i;
+                match holds_kept(
                     &mut self.ev_step,
+                    (&self.checks, &mut self.gauges, i),
                     inv,
                     &mut env,
                     Some(a),
@@ -854,8 +892,10 @@ impl<'s> Thread<'s> {
         {
             return Ok(true);
         }
-        let b = holds(
+        let i = self.numbers.steps + slot;
+        let b = holds_kept(
             &mut self.ev_step,
+            (&self.checks, &mut self.gauges, i),
             p,
             env,
             Some(next),
@@ -1420,8 +1460,9 @@ impl<'s> Thread<'s> {
                         && read.memo[kk].holds(&row, pos, |i| read.ex.rows.row(i as usize))
             });
             let truth = kept
-                || holds(
+                || holds_kept(
                     &mut self.ev,
+                    (&self.checks, &mut self.gauges, kk),
                     inv,
                     &mut env,
                     None,
@@ -1444,9 +1485,20 @@ impl<'s> Thread<'s> {
                 return Ok(Admission::Stopped);
             }
         }
+        let mut i = self.numbers.states;
         for (kk, sp) in spec.split.iter().enumerate() {
             for p in &sp.states {
-                if !holds(&mut self.ev, p, &mut env, None, &spec.var_set, &sp.name)? {
+                let kept = (&*self.checks, &mut self.gauges[..], i);
+                i += 1;
+                if !holds_kept(
+                    &mut self.ev,
+                    kept,
+                    p,
+                    &mut env,
+                    None,
+                    &spec.var_set,
+                    &sp.name,
+                )? {
                     hb.events.push(Event::Stutter {
                         f,
                         k,
@@ -2052,14 +2104,16 @@ pub(super) fn enabled_oracle(spec: &Spec) -> nixie_tla::eval::EnabledOracle {
             .unwrap_or_else(|| Gen::for_enabled(Arc::clone(&vars), Arc::clone(&primes)));
         let mut env = env.clone();
         let mut found = false;
+        let before = succ.work();
         succ.enumerate(Mode::Action, a, &mut env, &mut |_, _| {
             found = true;
             false
         })
         .map_err(|s| format!("`ENABLED`: {}", s.0))?;
+        let work = succ.work() - before;
         // One a refusal stopped part way is not kept.
         kept.set(Some(succ));
-        Ok(found)
+        Ok((found, work))
     })
 }
 
@@ -2074,6 +2128,7 @@ fn pool_thread<'a>(
     kept: Arc<SharedMemo>,
     memory: Option<&Memory>,
     counting: bool,
+    checks: Arc<Checks>,
 ) {
     let _memo = nixie_tla::memo::MemoScope::enter(kept);
     let spec = whole.for_thread();
@@ -2081,7 +2136,8 @@ fn pool_thread<'a>(
     // own, a thread-local being what an evaluator reads.
     let _recursive = nixie_tla::RecursiveScope::enter(Arc::clone(&spec.recursive));
     let _enabled = nixie_tla::EnabledScope::enter(enabled_oracle(&spec));
-    let mut thread = Thread::new(&spec, u32::try_from(w).unwrap_or(u32::MAX) + 1, counting);
+    let number = u32::try_from(w).unwrap_or(u32::MAX) + 1;
+    let mut thread = Thread::new(&spec, number, counting, checks);
     // The last layer this thread took. A layer it has already taken is
     // still published until the calling thread has collected it: left alone.
     let mut taken = 0u64;
@@ -2297,7 +2353,9 @@ pub(super) fn run(
     let kept = Arc::new(SharedMemo::default());
     let _memo = nixie_tla::memo::MemoScope::enter(Arc::clone(&kept));
     let counting = !stats.counts.is_empty();
-    let mut main = Thread::new(spec, 0, counting);
+    // The checks that held, by what each evaluation read, likewise.
+    let checks = Arc::new(Checks::new(Numbers::of(spec).len));
+    let mut main = Thread::new(spec, 0, counting, Arc::clone(&checks));
     // The threads, woken per layer. Their state outlives the scope they run
     // in, as what they borrow must.
     let pool = Pool {
@@ -2325,8 +2383,10 @@ pub(super) fn run(
         if let Some(p) = threads {
             let (ex, memo) = (&ex, &memo);
             for w in 0..opts.workers - 1 {
-                let kept = Arc::clone(&kept);
-                scope.spawn(move || pool_thread(w, p, ex, memo, spec, kept, memory, counting));
+                let (kept, checks) = (Arc::clone(&kept), Arc::clone(&checks));
+                scope.spawn(move || {
+                    pool_thread(w, p, ex, memo, spec, kept, memory, counting, checks)
+                });
             }
         }
         let mut frontier: Arc<[u32]> = Arc::from(Vec::new());
@@ -2486,7 +2546,7 @@ fn layers<'a>(
         let held_at_start = memory.map_or(0, |_| {
             let ex = ex.read().unwrap_or_else(|e| e.into_inner());
             let memo = memo.read().unwrap_or_else(|e| e.into_inner());
-            ex.held() + memo_bytes(&memo)
+            ex.held() + memo_bytes(&memo) + main.checks.memory()
         });
         if let Some((at, ask)) = gate.as_mut()
             && !asked
@@ -2553,6 +2613,7 @@ fn layers<'a>(
                     ex,
                     memo,
                     memory,
+                    main.checks.memory(),
                     deeper.first().copied(),
                     stats.depth,
                 )?;
@@ -2713,8 +2774,10 @@ Live == <>(x = 2)
                 since: None,
                 base: 0,
             };
-            let mut threads: Vec<Thread<'_>> =
-                (0..3).map(|w| Thread::new(&spec, w, false)).collect();
+            let checks = Arc::new(Checks::new(Numbers::of(&spec).len));
+            let mut threads: Vec<Thread<'_>> = (0..3)
+                .map(|w| Thread::new(&spec, w, false, Arc::clone(&checks)))
+                .collect();
             let mut hands: Vec<Handback> = (0..3).map(|_| Handback::new(1, 0, 0)).collect();
             {
                 let read = Read {

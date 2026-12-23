@@ -217,6 +217,11 @@ impl Gen {
         }
     }
 
+    /// The terms the walks so far evaluated ([`Evaluator::work`]).
+    pub(crate) fn work(&self) -> u64 {
+        self.ev.work()
+    }
+
     /// Count the actions walked into in `taken`.
     pub(crate) fn counting_actions(mut self, taken: Arc<AtomicU32>) -> Self {
         self.taken = Some(taken);

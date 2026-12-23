@@ -337,6 +337,78 @@ fn a_violated_step_property_is_reported_as_the_one_thread_reports_it() {
     );
 }
 
+/// A ring of `N` positions for each of two walkers beside a switch and a
+/// lamp, and checks that read a cell or two of a state each: most of their
+/// verdicts are known from a state that differs in what they do not read.
+/// `Late` and `LateStep` fail in one corner alone, long after they have held
+/// of everything like it but for the one cell that says so.
+const RELEVANT: &str = r#"
+---- MODULE Relevant ----
+EXTENDS Naturals
+CONSTANTS N
+VARIABLES at, on, lamp
+vars == <<at, on, lamp>>
+Init == at = [w \in {"p", "q"} |-> 0] /\ on = {} /\ lamp = [k \in {"r", "g"} |-> 0]
+Walk(w) == at[w] < N /\ at' = [at EXCEPT ![w] = @ + 1] /\ UNCHANGED <<on, lamp>>
+Switch(w) == w \notin on /\ on' = on \cup {w} /\ UNCHANGED <<at, lamp>>
+Light(k) == lamp[k] = 0 /\ on # {} /\ lamp' = [lamp EXCEPT ![k] = 1] /\ UNCHANGED <<at, on>>
+Next == (\E w \in {"p", "q"} : Walk(w) \/ Switch(w)) \/ \E k \in {"r", "g"} : Light(k)
+Spec == Init /\ [][Next]_vars
+TypeOK == at \in [{"p", "q"} -> 0..N] /\ on \subseteq {"p", "q"} /\ lamp \in [{"r", "g"} -> 0..1]
+Lit == \A k \in {"r", "g"} : lamp[k] = 0 \/ on # {}
+Shape == DOMAIN at = {"p", "q"} /\ (CHOOSE k \in {"g", "r"} : lamp[k] = 1 \/ k = "r") \in {"r", "g"}
+Late == lamp["r"] = 0 \/ "q" \notin on \/ at["p"] < N \/ at["q"] < N
+Grows == [][\A w \in {"p", "q"} : at'[w] >= at[w]]_vars
+Stays == [][on' = on \/ lamp' = lamp]_vars
+LateStep == [][lamp'["g"] = lamp["g"] \/ at["p"] < N \/ at["q"] < N \/ "q" \notin on]_vars
+====
+"#;
+
+#[test]
+fn a_check_known_by_what_it_read_is_reported_as_if_evaluated() {
+    // TLC: `Model checking completed. No error has been found.`, 13 distinct
+    // sets of switch and lamps by 21 * 21 positions.
+    const HOLDS: &str = "CONSTANTS N = 20\nSPECIFICATION Spec\nINVARIANTS TypeOK Lit Shape\n\
+                         PROPERTIES Grows Stays\nCHECK_DEADLOCK FALSE\n";
+    let runs = everywhere(RELEVANT, HOLDS);
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("NoError"), "{}", reports[0]);
+    assert!(
+        reports[0].contains("; states 5733 generated "),
+        "{}",
+        reports[0]
+    );
+
+    // The corner is forty steps of the walkers, one of the switch and one of
+    // the lamp away.
+    let runs = everywhere(
+        RELEVANT,
+        "CONSTANTS N = 20\nSPECIFICATION Spec\nINVARIANTS TypeOK Lit Shape Late\n\
+         PROPERTIES Grows Stays\nCHECK_DEADLOCK FALSE\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("Invariant Late\n"), "{}", reports[0]);
+    assert!(reports[0].contains("State 42:\n"), "{}", reports[0]);
+    assert!(!reports[0].contains("State 43:\n"), "{}", reports[0]);
+
+    let runs = everywhere(
+        RELEVANT,
+        "CONSTANTS N = 20\nSPECIFICATION Spec\nINVARIANTS TypeOK Lit Shape\n\
+         PROPERTIES Grows Stays LateStep\nCHECK_DEADLOCK FALSE\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(
+        reports[0].starts_with("Safety LateStep on a step true\n"),
+        "{}",
+        reports[0]
+    );
+    assert!(reports[0].contains("State 42:\n"), "{}", reports[0]);
+    assert!(!reports[0].contains("State 43:\n"), "{}", reports[0]);
+}
+
 #[test]
 fn a_liveness_property_is_decided_as_the_one_thread_decides_it() {
     // Without fairness a behaviour may stutter in `n = 0`: the property is

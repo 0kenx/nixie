@@ -524,8 +524,9 @@ rather than slipping through a catch-all.
     depends on the variables it reads alone, and it SHALL be evaluated once
     per distinct projection of a fresh state onto them and kept from that
     evaluation otherwise. An invariant whose read set the analysis cannot
-    name is evaluated on every fresh state. The run says how many
-    evaluations were made and how many kept.
+    name is asked of every fresh state. The run says how many were asked and
+    how many kept; one asked may still be known by what an earlier
+    evaluation read (21).
 
 17. **The solver's 1-induction, asked once the search shows itself long**
     (`--induct`, with `--engine=explicit`; not implied by `--reduce`, since
@@ -660,7 +661,32 @@ rather than slipping through a catch-all.
     run's files are under `DIR`, in a directory of its own, and are removed
     when the run ends; a write that fails ends the search as `Unknown`
     naming the disk full when it is.
-21. **A run as TLC's** (`--compat=tlc`; `--compat=apalache`, the default,
+21. **The checks kept by what they read** (`nixie_tla::reads`): the names a
+    predicate mentions (16, 19) overstate what its truth rests on – an
+    invariant reads the few cells its guards lead it to, and the `v` of
+    `[A]_v` names every variable. An evaluation of a state invariant, an
+    action invariant, or a property's `P` or `[A]_v` (14) is therefore
+    recorded as it is made: each read of a state variable, as the variable,
+    the indices applied to it, and what of the value there was used – the
+    value, whether a set has a member, a function's domain, or, for
+    `x' = x`, whether the step leaves `x` as it was. One that held SHALL
+    be kept by those reads and their answers, and a state or a step that
+    answers them alike is not evaluated. An evaluation being
+    deterministic, a check's evaluations are the paths of one decision
+    tree, which the threads share and only grow; a memoised value and a
+    recursive call's kept value carry the reads of the evaluation that made
+    them, `ENABLED A` reads every variable `A` names, and an index that is not there is
+    a read of the variable. A path is sound whatever the order of its
+    reads. The trees are bounded (32 MB, 256 reads a check), are
+    counted in the search's share of the memory (20), and what they do not
+    hold is evaluated. Whether a check is looked up at all is judged on
+    each thread by a trial of it – the evaluations saved against the
+    lookups and the recording – and tried again after a rest where it did
+    not pay. No verdict, trace or count rests on what is kept: the counts
+    of (16) are of the distinct projections. `NIXIE_TLA_DEBUG_READS=1`
+    evaluates what is kept as well, and refuses (`Unknown`) where it does
+    not hold.
+22. **A run as TLC's** (`--compat=tlc`; `--compat=apalache`, the default,
     is the command line of the rest of this section): `check` SHALL read
     its input as TLC 2.19 does – the configuration is `SPEC.cfg` unless
     `--config` names another, and says all there is to check – search with
