@@ -316,6 +316,77 @@ AlwaysUp == ENABLED Up
     );
 }
 
+/// `p'` in the action of an `ENABLED` is what the `LET` around it defines `p`
+/// as, read in the successor asked for: not the value `p` has, nor a name
+/// that has none where nothing read `p` before. The verdicts and the counts
+/// of states are TLC's.
+#[test]
+fn enabled_reads_the_lets_around_it_as_they_are_defined() {
+    let src = r"
+---- MODULE LetEnabled ----
+EXTENDS Naturals
+VARIABLES x, y
+vars == <<x, y>>
+Init == x = 0 /\ y = 0
+Up == x < 3 /\ x' = x + 1 /\ y' = y
+Side == y < 2 /\ y' = y + 1 /\ x' = x
+Next == Up \/ Side
+Spec == Init /\ [][Next]_vars
+Used == LET p == x IN p = 3 \/ ENABLED (Up /\ p' = p + 1)
+Unused == LET p == x IN x = 3 \/ ENABLED (Up /\ p' = x + 1)
+Inner == LET p == x
+             q == p + y
+         IN q = 5 \/ x = 3 \/ ENABLED (Up /\ q' = q + 1)
+Over == LET p == x + y IN p = 5 \/ x = 3 \/ ENABLED (Up /\ (p + x)' = p + x + 2)
+Each == \A k \in 0..2 : LET p == x + k IN p >= 3 \/ ENABLED (Up /\ p' = p + 1)
+Op(a) == ENABLED (Next /\ a' > a)
+ByOp == x = 3 \/ Op(x)
+Value == LET p == x + 1 IN x = 3 \/ ENABLED (Up /\ x' = p)
+Nested == LET p == x IN x = 3 \/ ENABLED (Up /\ (p = 0 => ENABLED (Up /\ p' = 1)))
+BadUsed == LET p == x IN p = 0 \/ ~ENABLED (Up /\ p' = p + 1)
+BadUnused == LET p == x IN y = 0 \/ ~ENABLED (Up /\ p' = x + 1)
+BadInner == LET p == x
+                q == p + y
+            IN q < 3 \/ ~ENABLED (Up /\ q' = q + 1)
+Step == [][LET p == x IN ENABLED (Up /\ p' = p + 1) \/ p = 3]_vars
+BadStep == [][LET p == x IN p' = p \/ p = 0 \/ ~ENABLED (Up /\ p' = p + 1)]_vars
+====
+";
+    for holds in [
+        "Used", "Unused", "Inner", "Over", "Each", "ByOp", "Value", "Nested",
+    ] {
+        let cfg = format!("SPECIFICATION Spec\nINVARIANT {holds}\nCHECK_DEADLOCK FALSE\n");
+        let (v, st) = run(src, &cfg);
+        assert!(matches!(v, Verdict::NoError { .. }), "{holds}: {v:?}");
+        assert_eq!(st.states, 12, "{holds}");
+    }
+    for (fails, states) in [("BadUsed", 2), ("BadUnused", 3), ("BadInner", 8)] {
+        let cfg = format!("SPECIFICATION Spec\nINVARIANT {fails}\nCHECK_DEADLOCK FALSE\n");
+        let (v, st) = run(src, &cfg);
+        let Verdict::Invariant { name, .. } = v else {
+            panic!("expected `{fails}` violated, got {v:?}");
+        };
+        assert_eq!((name.as_str(), st.states), (fails, states));
+    }
+    let (v, st) = run(
+        src,
+        "SPECIFICATION Spec\nPROPERTY Step\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        matches!(&v, Verdict::NoError { proved } if proved.len() == 1),
+        "{v:?}"
+    );
+    assert_eq!(st.states, 12);
+    let (v, _) = run(
+        src,
+        "SPECIFICATION Spec\nPROPERTY BadStep\nCHECK_DEADLOCK FALSE\n",
+    );
+    assert!(
+        !matches!(v, Verdict::NoError { .. } | Verdict::Unknown(_)),
+        "{v:?}"
+    );
+}
+
 #[test]
 fn per_process_fairness_under_a_condition_is_decided_per_instance() {
     let src = r"

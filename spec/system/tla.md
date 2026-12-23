@@ -66,7 +66,9 @@ rather than slipping through a catch-all.
    `Lowerer::with_let_bindings`), each value forced on its first use, as
    TLC's are, rather than inlined at every use. `ENABLED A` is likewise a kernel node,
    `Kera::Enabled`, for a consumer that answers it by enumerating `A`'s
-   successors (`Lowerer::with_enabled`). The SMT encoder declines both by
+   successors (`Lowerer::with_enabled`); a `LET` around it that `A` names
+   SHALL be read there as it is defined, so that `p'` is `p`'s definition in
+   `A`'s successor and not the value `p` has. The SMT encoder declines both by
    name. The call is kept through a module that extends the operator's own
    as well: a definition of an extended module is lowered in that module's
    scope (`Lowerer::lower_extended`), an instance with no substitution,
