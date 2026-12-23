@@ -102,22 +102,39 @@
 //! which is TLC's `Value.compareTo`, as TLC 2.19 normalizes a set before it
 //! enumerates it.
 
-pub(crate) mod actions;
-pub(crate) mod disk;
-pub use memory::describe_bytes;
+#![deny(unsafe_code)]
+#![warn(missing_docs)]
+
+mod actions;
+#[doc(hidden)]
+pub mod compact;
+mod disk;
+pub mod fairness;
+pub mod frames;
 pub mod graph;
-pub(crate) mod memory;
-pub(crate) mod names;
+#[doc(hidden)]
+pub mod lasso;
+pub mod library;
+#[doc(hidden)]
+pub mod memory;
+#[doc(hidden)]
+pub mod names;
 mod reads;
+#[doc(hidden)]
+pub mod roles;
 pub(crate) mod search;
 mod steps;
 pub(crate) mod successors;
+pub mod trace;
 mod values;
 
-use crate::bmc::prove::{Collapsed, Constants, Envs, Facts, Graph, Out, States, Stop};
-use crate::bmc::{InvariantKind, SetupError, SpecRoles};
-use crate::compact::{self, Bits, Echo, Idents, Lists, Projections, Rows, StateIndex, Values};
+pub use memory::describe_bytes;
+pub use roles::{Roles, Scope, SetupError, SpecRoles};
+
+use crate::compact::{Bits, Echo, Idents, Lists, Projections, Rows, StateIndex, Values};
 use crate::fairness::Instance;
+use crate::lasso::{Collapsed, Constants, Envs, Facts, Graph, Out, States, Stop};
+use crate::roles::InvariantKind;
 use crate::trace::{State, Trace};
 use actions::{Action, Actions};
 use disk::Disk;
@@ -183,7 +200,7 @@ pub struct Spec {
     action_constraints: Vec<KeraRef>,
     recursive: Arc<nixie_tla::Map<String, nixie_tla::kera::RecDef>>,
     /// TLC's split of `next` into named actions, by node: what names a step
-    /// ([`crate::explicit::names`]).
+    /// ([`crate::names`]).
     actions: Arc<names::Actions>,
     /// The actions of `Next` as written, before a constant folds one away.
     declared: Arc<[names::Step]>,
@@ -210,7 +227,7 @@ struct Split {
 
 /// A temporal formula with its state formulas' ground subterms folded.
 fn fold_temporal(t: &Temporal, f: &mut dyn FnMut(&KeraRef) -> KeraRef) -> Temporal {
-    nixie_core::stack_guard!(t.clone());
+    nixie_base::stack_guard!(t.clone());
     let b = |x: &Temporal, f: &mut dyn FnMut(&KeraRef) -> KeraRef| Box::new(fold_temporal(x, f));
     match t {
         Temporal::Node(k) => Temporal::Node(f(k)),
@@ -242,7 +259,9 @@ fn split_property(name: &str, prop: &Temporal) -> Split {
                 stack.push(a);
             }
             Temporal::Always(x) => match x.as_ref() {
-                Temporal::Node(k) if crate::bmc::mentions_prime(k) => out.steps.push(Arc::clone(k)),
+                Temporal::Node(k) if crate::roles::mentions_prime(k) => {
+                    out.steps.push(Arc::clone(k))
+                }
                 Temporal::Node(k) => out.states.push(Arc::clone(k)),
                 _ => rest.push(t.clone()),
             },
@@ -287,7 +306,7 @@ pub struct Options {
     #[cfg(test)]
     pub(crate) pretend_spilled: bool,
     /// Write the state graph to this file as TLC's `-dump dot,actionlabels`
-    /// does (`explicit::names`): every state reached with its
+    /// does (`names`): every state reached with its
     /// variables, every step generated with the name of the action that took
     /// it, in TLC's format. The whole graph, so not with `reduce`.
     pub dump: Option<std::path::PathBuf>,
@@ -404,7 +423,8 @@ pub struct Stats {
     /// asked for. Of a search a violation ended, what it gave up to there.
     pub coverage: Vec<ActionCoverage>,
     /// The same as the search counts it, by the actions' numbers.
-    pub(crate) counts: names::Counts,
+    #[doc(hidden)]
+    pub counts: names::Counts,
     /// The initial states generated, those found twice counted twice, and
     /// those outside a `CONSTRAINT` too.
     pub initial: usize,
@@ -483,7 +503,7 @@ fn shape(ex: &Explored, stopped: Option<(u32, bool)>) -> Result<Shape, String> {
 
 /// A trace taken again, step by step, as TLC takes it to print it.
 #[derive(Debug, Default)]
-pub(crate) struct Replay {
+pub struct Replay {
     /// The states, their values as the enumeration made them this time.
     pub states: Vec<State>,
     /// The action of each step: the first of the split that takes it.
@@ -496,7 +516,7 @@ pub(crate) struct Replay {
 /// Take the steps of `trace` again. TLC keeps a trace as fingerprints and
 /// finds its states again by enumerating: which is where the names it prints
 /// come from, and part of what its coverage counts.
-pub(crate) fn replay(spec: &Spec, trace: &[State]) -> Result<Replay, String> {
+pub fn replay(spec: &Spec, trace: &[State]) -> Result<Replay, String> {
     scoped(spec, || {
         let taken = Arc::new(AtomicU32::new(0));
         let mut succ = Gen::with_actions(
@@ -555,7 +575,7 @@ const MAX_REPLAYS: usize = 32;
 /// That one is set to fail *fast* on inlining that doubles at every level,
 /// which the SMT encoder meets on a whole term it then encodes once. This
 /// engine lowers `Next` whole where TLC's laziness never would, and a model
-/// of thirty actions over shared helpers – mitos's Syscall, with its
+/// of thirty actions over shared helpers – a kernel's system-call model, with its
 /// fairness lowered per task – is ordinary at 3 million steps (1.2 s). A
 /// blow-up still ends in the same diagnostic, in seconds rather than a tenth
 /// of one.
@@ -782,7 +802,7 @@ impl<'a> Spec {
             }
         }
         for (name, value) in &config.assignments {
-            match crate::bmc::config_value_to_kera(value) {
+            match crate::roles::config_value_to_kera(value) {
                 Some(v) => low.bind_constant(name, v),
                 None => {
                     return Err(SetupError::Lower {
@@ -817,7 +837,7 @@ impl<'a> Spec {
         // `Init`: every conjunct, a prime in it read in the initial state.
         let mut init_parts = Vec::with_capacity(roles.init.len());
         for role in &roles.init {
-            let t = crate::bmc::lower_role(&mut low, spec, root, role)?;
+            let t = crate::roles::lower_role(&mut low, spec, root, role)?;
             init_parts.push(nixie_tla::lower::strip_primes(&t));
         }
         let init = match init_parts.len() {
@@ -825,16 +845,16 @@ impl<'a> Spec {
             _ => Kera::And(init_parts).rc(),
         };
         low.name_binders_by_height(true);
-        let next = crate::bmc::lower_role(&mut low, spec, root, &roles.next)?;
+        let next = crate::roles::lower_role(&mut low, spec, root, &roles.next)?;
         // What names the steps of `next` ([`names`]), and nothing else's.
         let recorded = low.take_action_marks(&next);
 
         let mut invs = Vec::new();
         let mut action_invs = Vec::new();
         for name in invariants {
-            let level = crate::bmc::role_level(spec, root, &reports, name);
-            let body = crate::bmc::lower_one(&mut low, spec, root, root, name)?;
-            match crate::bmc::invariant_kind(level) {
+            let level = crate::roles::role_level(spec, root, &reports, name);
+            let body = crate::roles::lower_one(&mut low, spec, root, root, name)?;
+            match crate::roles::invariant_kind(level) {
                 InvariantKind::State if !primed_outside_enabled(&body) => {
                     invs.push((name.clone(), body));
                 }
@@ -856,7 +876,7 @@ impl<'a> Spec {
         let mut props = Vec::new();
         let mut parts: Vec<Vec<(Temporal, Vec<FairnessClause<'a>>)>> = Vec::new();
         for name in properties {
-            let def = crate::bmc::visible_zero_arg(spec, root, name).map_err(|why| {
+            let def = crate::roles::visible_zero_arg(spec, root, name).map_err(|why| {
                 SetupError::Lower {
                     name: name.clone(),
                     why: why.message(),
@@ -911,11 +931,11 @@ impl<'a> Spec {
         }
         let mut state_constraints = Vec::new();
         for name in &config.state_constraints {
-            state_constraints.push(crate::bmc::lower_one(&mut low, spec, root, root, name)?);
+            state_constraints.push(crate::roles::lower_one(&mut low, spec, root, root, name)?);
         }
         let mut action_constraints = Vec::new();
         for name in &config.action_constraints {
-            action_constraints.push(crate::bmc::lower_one(&mut low, spec, root, root, name)?);
+            action_constraints.push(crate::roles::lower_one(&mut low, spec, root, root, name)?);
         }
         // `ASSUME`: a false one is the specification's own refusal; one
         // that does not evaluate is said, not silently trusted.
@@ -951,7 +971,7 @@ impl<'a> Spec {
                 }
             }
         }
-        let mut vars: Vec<Name> = crate::bmc::all_state_variables(spec)
+        let mut vars: Vec<Name> = crate::roles::all_state_variables(spec)
             .iter()
             .map(Name::from)
             .collect();
@@ -1237,17 +1257,17 @@ impl<'a> Spec {
     }
 
     /// The actions of the split, each at its number.
-    pub(crate) fn steps(&self) -> &[names::Step] {
+    pub fn steps(&self) -> &[names::Step] {
         self.actions.steps()
     }
 
     /// The actions as written, those a constant turned off among them.
-    pub(crate) fn declared_steps(&self) -> &[names::Step] {
+    pub fn declared_steps(&self) -> &[names::Step] {
         &self.declared
     }
 
     /// What of each property is left to the graph, where anything is.
-    pub(crate) fn live_parts(&self) -> impl Iterator<Item = &Temporal> {
+    pub fn live_parts(&self) -> impl Iterator<Item = &Temporal> {
         self.split.iter().filter_map(|sp| sp.rest.as_ref())
     }
 
@@ -1287,7 +1307,7 @@ impl<'a> Spec {
     }
 }
 
-/// An invariant the solver proved 1-inductive ([`inductive`]).
+/// An invariant the solver proved 1-inductive (`inductive` of the checker).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proved {
     /// The invariant.
@@ -1295,279 +1315,6 @@ pub struct Proved {
     /// The other invariants it was proved with: it is 1-inductive only
     /// under them, and each of them is proved with it.
     pub with: Vec<String>,
-}
-
-/// Which state invariants the solver proved 1-inductive, and which are left
-/// to the search.
-#[derive(Debug, Default)]
-pub struct Inductive {
-    /// Each invariant proved.
-    pub proved: Vec<Proved>,
-    /// The invariants left to the search, in their order.
-    pub remaining: Vec<String>,
-    /// What the solver said of each invariant left, and why nothing was
-    /// asked when nothing was.
-    pub notes: Vec<String>,
-}
-
-/// Ask the solver's 1-induction of the state invariants of `prepared`, the
-/// specification as the search lowers it ([`crate::bmc::Bmc::induction_step_of`]):
-/// no transition out of a state that satisfies the invariant and the
-/// constraints ends in one that violates it.
-///
-/// The base case is not asked of the solver. `Init`'s states are a
-/// handful, and the search enumerates and checks them; so they are
-/// enumerated and evaluated here, as the search will, and an invariant
-/// that fails in one is not asked. The solver's base query was the dearer
-/// of the two on the corpus: the one that ran out of its budget on
-/// ChangRoberts.
-///
-/// Each invariant left is asked alone first; then all of them together,
-/// since one may be inductive only under another. An `Unsat` is a proof
-/// that the invariant holds of every reachable state – the search walks
-/// states reachable under the same `Init`, `Next` and constraints, and has
-/// found the initial ones sound – and it leaves the search. A refutation,
-/// an encoding the solver declines or cannot take or a budget that ends
-/// leave it there. After a query the budget ends, no other is asked: the
-/// step is the same `Next` for every invariant, and what the solver could
-/// not decide in one it will not decide in the next. The proof rests on
-/// the bounded checker's encoder, as its own unbounded results do.
-///
-/// # Errors
-///
-/// Not returned: everything that goes wrong is a note, and the invariant
-/// stays with the search.
-pub fn inductive(
-    prepared: &Spec,
-    spec: &LoadedSpec,
-    root: &Module,
-    roles: &SpecRoles<'_>,
-    config: &TlcConfig,
-) -> Inductive {
-    let names = prepared.state_invariant_names();
-    let mut out = Inductive {
-        remaining: names.clone(),
-        ..Inductive::default()
-    };
-    if names.is_empty() {
-        out.notes
-            .push("there is no state invariant to ask of".to_string());
-        return out;
-    }
-    // ======== the base case, by evaluation ========
-    let base = scoped(prepared, || {
-        let mut succ = Gen::new(Arc::clone(&prepared.var_set), Arc::clone(&prepared.primes));
-        let inits = initial_states(prepared, &mut succ)?;
-        let mut ev = Evaluator::new().with_max_depth(100_000);
-        ev.set_call_memo(true);
-        let mut left: Vec<(String, KeraRef)> = Vec::new();
-        for (name, term) in &prepared.invariants {
-            let mut sound = true;
-            let mut failure = Ok(());
-            'state: for a in &inits {
-                let mut env: nixie_tla::Env = a.clone();
-                ev.forget_calls();
-                for c in &prepared.state_constraints {
-                    match holds(
-                        &mut ev,
-                        c,
-                        &mut env,
-                        None,
-                        &prepared.var_set,
-                        "a CONSTRAINT",
-                    ) {
-                        Ok(true) => {}
-                        Ok(false) => continue 'state,
-                        Err(e) => {
-                            failure = Err(e);
-                            break 'state;
-                        }
-                    }
-                }
-                match holds(&mut ev, term, &mut env, None, &prepared.var_set, name) {
-                    Ok(true) => {}
-                    Ok(false) => sound = false,
-                    Err(e) => {
-                        failure = Err(e);
-                        break;
-                    }
-                }
-            }
-            if !sound {
-                out.notes.push(format!(
-                    "`{name}` fails in an initial state, which the search finds: not asked"
-                ));
-            } else if let Err(e) = failure {
-                out.notes.push(format!(
-                    "`{name}` could not be evaluated on an initial state ({e}): the search \
-                     checks it"
-                ));
-            } else {
-                left.push((name.clone(), Arc::clone(term)));
-            }
-        }
-        Ok::<_, String>(left)
-    });
-    let candidates = match base {
-        Ok(c) => c,
-        Err(e) => {
-            out.notes.push(format!(
-                "the initial states could not be enumerated ({e}): nothing is asked"
-            ));
-            return out;
-        }
-    };
-    if candidates.is_empty() {
-        out.remaining.retain(|n| {
-            !prepared.invariants.iter().any(|(m, _)| {
-                m == n
-                    && !out
-                        .notes
-                        .iter()
-                        .any(|note| note.starts_with(&format!("`{m}` fails")))
-            })
-        });
-        return out;
-    }
-    // ======== the inductive step, by the solver ========
-    let owned: Vec<&str> = candidates.iter().map(|(n, _)| n.as_str()).collect();
-    let roles = SpecRoles {
-        init: roles.init.clone(),
-        next: roles.next.clone(),
-        inv: &owned,
-        constraints: roles.constraints,
-        subscript: roles.subscript.clone(),
-    };
-    let mut tm = nixie_core::TermManager::new();
-    let mut bmc = match crate::bmc::Bmc::prepare_spec(spec, root, roles, config, &mut tm) {
-        Ok(b) => b,
-        Err(e) => {
-            out.notes
-                .push(format!("the solver could not take the specification: {e}"));
-            out.remaining = names
-                .iter()
-                .filter(|n| {
-                    !out.notes
-                        .iter()
-                        .any(|note| note.starts_with(&format!("`{n}` fails")))
-                })
-                .cloned()
-                .collect();
-            return out;
-        }
-    };
-    let invs: Vec<(String, KeraRef)> = bmc.invariants().to_vec();
-    if invs.len() != candidates.len() {
-        out.notes.push(format!(
-            "the solver took {} of the {} state invariants left",
-            invs.len(),
-            candidates.len()
-        ));
-    }
-    let mut rest: Vec<(String, KeraRef)> = Vec::new();
-    let mut over = false;
-    let mut unencodable = false;
-    for (name, term) in invs.iter().cloned() {
-        let asked = (name.clone(), term.clone());
-        let raw = bmc.induction_step_of(&[asked], &mut tm);
-        match raw.map(|a| a.answer) {
-            Ok(crate::bmc::Induction::Holds) => out.proved.push(Proved {
-                name,
-                with: Vec::new(),
-            }),
-            Ok(crate::bmc::Induction::Refuted) => {
-                out.notes.push(format!(
-                    "`{name}` is not 1-inductive: a state satisfies it from which a step \
-                     leaves it – the search checks it"
-                ));
-                rest.push((name, term));
-            }
-            Ok(crate::bmc::Induction::Undecided) => {
-                out.notes.push(format!(
-                    "`{name}`: the solver could not decide its 1-induction within the \
-                     budget – the search checks it, and no other invariant is asked"
-                ));
-                rest.push((name, term));
-                over = true;
-                break;
-            }
-            Ok(crate::bmc::Induction::Declined(why)) => {
-                out.notes.push(format!(
-                    "`{name}`: {why} – the search checks it, and no other is asked"
-                ));
-                rest.push((name, term));
-                over = true;
-                break;
-            }
-            Err(e) => {
-                out.notes.push(format!(
-                    "`{name}` could not be encoded ({e}) – the search checks it"
-                ));
-                rest.push((name, term));
-                unencodable = true;
-            }
-        }
-    }
-    let failed_base: Vec<String> = names
-        .iter()
-        .filter(|n| {
-            out.notes
-                .iter()
-                .any(|note| note.starts_with(&format!("`{n}` fails")))
-        })
-        .cloned()
-        .collect();
-    let left_names = |rest: &[(String, KeraRef)]| -> Vec<String> {
-        let mut left: Vec<String> = rest.iter().map(|(n, _)| n.clone()).collect();
-        left.extend(failed_base.iter().cloned());
-        left.sort_by(|a, b| {
-            names
-                .iter()
-                .position(|n| n == a)
-                .cmp(&names.iter().position(|n| n == b))
-        });
-        left
-    };
-    if over || unencodable {
-        out.remaining = left_names(&rest);
-        return out;
-    }
-    // Together, all of them: an invariant may be inductive only under
-    // another, and one proved alone is still a hypothesis worth having.
-    // With one invariant there is nothing new to ask.
-    if invs.len() >= 2 {
-        let all: Vec<String> = invs.iter().map(|(n, _)| n.clone()).collect();
-        match bmc.induction_step_of(&invs, &mut tm).map(|a| a.answer) {
-            Ok(crate::bmc::Induction::Holds) => {
-                for (name, _) in rest.drain(..) {
-                    let with: Vec<String> = all.iter().filter(|n| **n != name).cloned().collect();
-                    out.proved.push(Proved { name, with });
-                }
-            }
-            Ok(crate::bmc::Induction::Refuted) => {
-                if rest.len() != invs.len() {
-                    out.notes.push(format!(
-                        "and the {} left are not 1-inductive together either",
-                        rest.len()
-                    ));
-                }
-            }
-            Ok(crate::bmc::Induction::Undecided) => out.notes.push(format!(
-                "the {} left: the solver could not decide their 1-induction together \
-                 within the budget",
-                rest.len()
-            )),
-            Ok(crate::bmc::Induction::Declined(why)) => {
-                out.notes.push(format!("the {} left: {why}", rest.len()))
-            }
-            Err(e) => out.notes.push(format!(
-                "the {} left could not be encoded together ({e})",
-                rest.len()
-            )),
-        }
-    }
-    out.remaining = left_names(&rest);
-    out
 }
 
 /// Whether a term mentions `'` other than inside `ENABLED`: `ENABLED A` is
@@ -1985,7 +1732,7 @@ pub fn check_with_graph(
 
 /// Run the check, and once the search has [`INDUCT_GATE`] states and still
 /// goes on, ask the solver – through `ask`, once – whether a state
-/// invariant is 1-inductive ([`inductive`]). One it proves holds of every
+/// invariant is 1-inductive (`inductive` of the checker). One it proves holds of every
 /// reachable state: the search stops checking it from there, and what it
 /// read stops keeping an action visible to a reduction. A search that ends
 /// before the gate never asks, and pays nothing.
@@ -2004,6 +1751,66 @@ pub fn check_inductively(
         check_inner(spec, opts, stats, Some((INDUCT_GATE, ask)), None)
     })
     .unwrap_or_else(Verdict::Unknown)
+}
+
+/// The state invariants of `spec` that hold of every initial state, which is
+/// the base case of an induction: `Init`'s states are a handful, so they are
+/// enumerated and evaluated, as the search will. An invariant that fails in
+/// one, or cannot be evaluated, is left out, and `notes` says why.
+///
+/// # Errors
+///
+/// `Init` could not be enumerated.
+pub fn sound_at_start(
+    spec: &Spec,
+    notes: &mut Vec<String>,
+) -> Result<Vec<(String, KeraRef)>, String> {
+    scoped(spec, || {
+        let mut succ = Gen::new(Arc::clone(&spec.var_set), Arc::clone(&spec.primes));
+        let inits = initial_states(spec, &mut succ)?;
+        let mut ev = Evaluator::new().with_max_depth(100_000);
+        ev.set_call_memo(true);
+        let mut left: Vec<(String, KeraRef)> = Vec::new();
+        for (name, term) in &spec.invariants {
+            let mut sound = true;
+            let mut failure = Ok(());
+            'state: for a in &inits {
+                let mut env: nixie_tla::Env = a.clone();
+                ev.forget_calls();
+                for c in &spec.state_constraints {
+                    match holds(&mut ev, c, &mut env, None, &spec.var_set, "a CONSTRAINT") {
+                        Ok(true) => {}
+                        Ok(false) => continue 'state,
+                        Err(e) => {
+                            failure = Err(e);
+                            break 'state;
+                        }
+                    }
+                }
+                match holds(&mut ev, term, &mut env, None, &spec.var_set, name) {
+                    Ok(true) => {}
+                    Ok(false) => sound = false,
+                    Err(e) => {
+                        failure = Err(e);
+                        break;
+                    }
+                }
+            }
+            if !sound {
+                notes.push(format!(
+                    "`{name}` fails in an initial state, which the search finds: not asked"
+                ));
+            } else if let Err(e) = failure {
+                notes.push(format!(
+                    "`{name}` could not be evaluated on an initial state ({e}): the search \
+                     checks it"
+                ));
+            } else {
+                left.push((name.clone(), Arc::clone(term)));
+            }
+        }
+        Ok::<_, String>(left)
+    })
 }
 
 /// The initial states, as the search enumerates them.
@@ -2027,7 +1834,7 @@ fn holds_at_start(spec: &Spec, part: &Temporal, inits: &[Assignment]) -> bool {
     let Temporal::Node(p) = part else {
         return false;
     };
-    if crate::bmc::mentions_prime(p) {
+    if crate::roles::mentions_prime(p) {
         return false;
     }
     let mut ev = Evaluator::new().with_max_depth(100_000);
@@ -2226,7 +2033,7 @@ fn search_inner(
     // fairness the specification states. Deferred to the graph search under
     // fairness – exact, since the path may lie on no fair behaviour – it
     // never ended on a graph without end, where TLC's report is at once
-    // (mitos's `Boxes.SteerIntoAny`: `Unknown` after fifty million states
+    // (a kernel model's `Boxes.SteerIntoAny`: `Unknown` after fifty million states
     // against a violation at depth 4). One that never fails is proved
     // outright: every step of every behaviour is an edge of the graph or a
     // stutter.
@@ -2449,7 +2256,7 @@ fn search_inner(
     // – an invariant it proves may leave room for the reduction, and the
     // search is then replayed with it, which the loop below does; and so
     // does a table that is reducing from the start.
-    let mut times = crate::bmc::Times::start();
+    let mut times = crate::roles::Times::start();
     // Nor with `--dump`: the graph is written with the name of the action
     // that took each step, which the loop reads as it generates the step
     // and the threads keep no record of; the whole graph, on one thread.
@@ -2463,7 +2270,7 @@ fn search_inner(
             spec, &mut succ, ex, &inits, want_graph, &mut times, facts, memory,
         );
     }
-    let mut times = crate::bmc::Times::start();
+    let mut times = crate::roles::Times::start();
     // ======== the reduced search, replayed until the cycle condition holds ========
     // A state is expanded through an ample set on independence alone. When
     // the breadth-first search is done, the reduced graph is read: a cycle
@@ -2803,7 +2610,7 @@ fn graph_phase(
     ex: Explored,
     inits: &[Assignment],
     want_graph: bool,
-    times: &mut crate::bmc::Times,
+    times: &mut crate::roles::Times,
     facts: Option<Vec<Facts>>,
     memory: Option<&Memory>,
 ) -> Result<Verdict, String> {
@@ -2877,7 +2684,7 @@ fn graph_phase(
                     }
                     let mut pstats = None;
                     let mut sstats = None;
-                    let walked = crate::bmc::prove::search(
+                    let walked = crate::lasso::search(
                         &graph,
                         facts,
                         part,
@@ -2897,7 +2704,7 @@ fn graph_phase(
                     let Some(walk) = walked else {
                         continue;
                     };
-                    let trace = crate::bmc::prove::explicit_trace(&graph, &walk, &consts);
+                    let trace = crate::lasso::explicit_trace(&graph, &walk, &consts);
                     verify_lasso(spec, part, &trace, walk.cycle_at, succ, own).map_err(|why| {
                         format!("`{name}`: a candidate lasso does not verify: {why}")
                     })?;
@@ -3543,7 +3350,7 @@ fn audit_reduction(
 /// specification states. The path is checked on its own as a loop closed at
 /// its last state is ([`verify_path`]), the property false at the first
 /// position; the fairness of that loop is not what is claimed.
-pub(super) fn implied(
+pub(crate) fn implied(
     spec: &Spec,
     name: &str,
     prop: &Temporal,
@@ -3720,7 +3527,7 @@ fn verify_path(
             return Err(format!("step {i} is not a step of `Next`"));
         }
     }
-    if crate::bmc::prove::lasso_value(prop, &states, cycle_at, 0).map_err(|e| match e {
+    if crate::lasso::lasso_value(prop, &states, cycle_at, 0).map_err(|e| match e {
         Stop::Unknown(w) => w,
         Stop::Setup(s) => s.to_string(),
     })? {

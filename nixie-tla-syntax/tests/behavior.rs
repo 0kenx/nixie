@@ -475,7 +475,7 @@ fn an_abbreviation_of_an_extended_temporal_definition_is_seen_through() {
     assert_eq!(f.fairness[0].rendered, "WF_x(Next)");
 }
 
-/// Fairness reached through a named instance (mitos's `Ancestors`: `K ==
+/// Fairness reached through a named instance (a kernel model's `Ancestors`: `K ==
 /// INSTANCE Kernel WITH th <- k_th, …`, `Fairness == K!Fairness /\
 /// WF_vars(Finish)`). The member is temporal-level where it is defined and
 /// nothing but fairness, so it is a fairness conjunct of the formula: reported
@@ -1007,7 +1007,7 @@ fn a_guard_the_configuration_replaces_is_read_as_replaced() {
 }
 
 /// A fairness definition the configuration **replaces** is read as replaced
-/// too (mitos's mutants write `Fairness <- Mut_Fairness` to drop a conjunct):
+/// too (a kernel model's mutants write `Fairness <- Mut_Fairness` to drop a conjunct):
 /// `Fairness` abbreviating `WF_x(Next) /\ SF_x(Step)`, replaced by a
 /// definition of `WF_x(Next)` alone, reports the one clause. Read as
 /// parsed, the walk assumed both, and a property the mutant breaks was

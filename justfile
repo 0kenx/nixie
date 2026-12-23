@@ -190,7 +190,7 @@ clock-gate:
     #!/usr/bin/env bash
     set -uo pipefail
     pattern='std::time::(Instant|SystemTime|UNIX_EPOCH)\b|use std::time::\{[^}]*\b(Instant|SystemTime|UNIX_EPOCH)\b'
-    crates="nixie-base nixie-core nixie-math nixie-sat nixie-nlsat nixie-theories nixie-solver nixie-proof nixie-spacer nixie-opt nixie-tla-check nixie-smtcomp"
+    crates="nixie-base nixie-core nixie-math nixie-sat nixie-nlsat nixie-theories nixie-solver nixie-proof nixie-spacer nixie-opt nixie-tla-explicit nixie-tla-check nixie-smtcomp"
     if rg -n "$pattern" $crates --glob '*.rs'; then
         echo "error: a clock read bypasses nixie-time: \`std::time::Instant\`/\`SystemTime\` abort on wasm32-unknown-unknown – use \`nixie_time::Instant\`/\`SystemTime\` (issue #54)" >&2
         exit 1

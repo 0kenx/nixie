@@ -36,7 +36,7 @@
 //! that misses a member would skip it. The fixpoint guarantees it by
 //! induction: `v@0`'s elements are `Init`'s assignment's elements, and every
 //! `rhs`'s elements are in `U_v` by construction, so `v@k \subseteq U_v`
-//! along every behaviour the transition allows. [`crate::bmc`] carries the
+//! along every behaviour the transition allows. The bounded checker carries the
 //! belt-and-suspenders form of that argument behind a paranoid flag: ask the
 //! solver directly whether `Init /\ Trans_{<k} /\ ~(v@k \subseteq U_v)` is
 //! satisfiable, and fail closed if it is.
@@ -49,6 +49,10 @@ use std::sync::Arc;
 
 use nixie_tla::kera::{Kera, KeraRef};
 use nixie_tla::lower::subst_term;
+
+/// The most members a set may have for a formula to be instantiated over them,
+/// in the solver's encoding and in a quantified fairness clause.
+pub const MAX_CANDIDATES: usize = 4_096;
 
 /// The binders in scope at a node of the walk, for a binder that is **not**
 /// instantiated per candidate because its values are sets or functions: the
@@ -349,7 +353,7 @@ fn collect_assignments(
     max_candidates: usize,
     unreadable: &mut std::collections::HashSet<String>,
 ) {
-    nixie_core::stack_guard!();
+    nixie_base::stack_guard!();
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {
         match cur.as_ref() {
@@ -675,7 +679,7 @@ fn range_members(
     scope: &Scope,
     max_candidates: usize,
 ) -> Option<Vec<KeraRef>> {
-    nixie_core::stack_guard!(None);
+    nixie_base::stack_guard!(None);
     let mut out: Vec<KeraRef> = Vec::new();
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {
@@ -739,7 +743,7 @@ fn members_of_sets(
     scope: &Scope,
     max_candidates: usize,
 ) -> Option<Members> {
-    nixie_core::stack_guard!(None);
+    nixie_base::stack_guard!(None);
     let mut out = Members::default();
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {
@@ -884,7 +888,7 @@ fn elements(
     scope: &Scope,
     max_candidates: usize,
 ) -> Option<Vec<KeraRef>> {
-    nixie_core::stack_guard!(None);
+    nixie_base::stack_guard!(None);
     let mut out: Vec<KeraRef> = Vec::new();
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {
@@ -1221,7 +1225,7 @@ fn dom_keys(
     scope: &Scope,
     max_candidates: usize,
 ) -> Option<Vec<KeraRef>> {
-    nixie_core::stack_guard!(None);
+    nixie_base::stack_guard!(None);
     let mut out: Vec<KeraRef> = Vec::new();
     let mut work: Vec<&KeraRef> = vec![t];
     while let Some(cur) = work.pop() {

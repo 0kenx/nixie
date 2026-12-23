@@ -310,7 +310,7 @@ impl Actions {
             };
             // A leaf that assigns nothing is a guard the enumeration refuses
             // on its own; it is not an action to expand.
-            if !crate::bmc::mentions_prime(&body) {
+            if !crate::roles::mentions_prime(&body) {
                 return None;
             }
             // The binders are crossed left to right, each set read under the
@@ -634,7 +634,7 @@ struct Alt {
 /// The ways `term` can go as an action, or `None` for a shape the split
 /// does not read.
 fn alternatives(term: &KeraRef) -> Option<Vec<Alt>> {
-    nixie_core::stack_guard!(None);
+    nixie_base::stack_guard!(None);
     match term.as_ref() {
         Kera::Bool(true) => Some(vec![Alt::default()]),
         Kera::Bool(false) => Some(Vec::new()),
@@ -797,7 +797,7 @@ impl<'a> Analyzer<'a> {
 
     /// Walk `t` from the position `(direct, assigning)`.
     fn walk(&mut self, t: &KeraRef, ev: &mut Evaluator, direct: bool, assigning: bool) {
-        nixie_core::stack_guard!();
+        nixie_base::stack_guard!();
         let (d, a) = (self.direct, self.assigning);
         self.direct = direct;
         self.assigning = assigning;
@@ -890,7 +890,7 @@ impl<'a> Analyzer<'a> {
     }
 
     fn term(&mut self, t: &KeraRef, ev: &mut Evaluator) {
-        nixie_core::stack_guard!();
+        nixie_base::stack_guard!();
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             self.fp.unknown = true;
@@ -902,7 +902,7 @@ impl<'a> Analyzer<'a> {
     }
 
     fn step(&mut self, t: &KeraRef, ev: &mut Evaluator) {
-        nixie_core::stack_guard!();
+        nixie_base::stack_guard!();
         match t.as_ref() {
             Kera::Var(n) => {
                 if self.is_state(n) {
@@ -1128,7 +1128,7 @@ impl<'a> Analyzer<'a> {
     /// action's own conjunction, an existential's body – it determines the
     /// variable's successor; elsewhere it only constrains a free one.
     fn update(&mut self, target: &KeraRef, rhs: &KeraRef, ev: &mut Evaluator) -> bool {
-        nixie_core::stack_guard!(false);
+        nixie_base::stack_guard!(false);
         let Kera::Prime(inner) = target.as_ref() else {
             return false;
         };

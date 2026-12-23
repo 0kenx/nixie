@@ -2182,7 +2182,7 @@ impl<'a> Lowerer<'a> {
                 // this definition's own. Inlined, the operator expanded into
                 // itself until the depth limit stopped it: a model's
                 // recursive operator, reached through an instance with a
-                // `WITH` clause (mitos's Rows, which instances Capabilities
+                // `WITH` clause (a kernel model's Rows, which instances Capabilities
                 // and its `RECURSIVE Under`), could not be lowered at all.
                 let depth = self.ctx.len();
                 for c in &chain {

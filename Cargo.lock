@@ -2105,6 +2105,7 @@ dependencies = [
  "nixie-spacer",
  "nixie-time",
  "nixie-tla",
+ "nixie-tla-explicit",
  "nixie-tla-syntax",
  "num-bigint",
  "prost",
@@ -2118,6 +2119,21 @@ dependencies = [
  "tonic-reflection",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "nixie-tla-explicit"
+version = "0.4.7"
+dependencies = [
+ "foldhash",
+ "hashbrown 0.17.2",
+ "nixie-base",
+ "nixie-time",
+ "nixie-tla",
+ "nixie-tla-syntax",
+ "rustc-hash",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

@@ -58,9 +58,9 @@ use super::names::StepId;
 use super::reads::{Judged, Kept, holds_kept};
 use super::successors::{Gen, Mode};
 use super::{Explored, Options, Progress, Proved, Spec, Stats, Table, Verdict, holds, memo_bytes};
-use crate::bmc::prove::Facts;
 use crate::compact::{Bits, Candidates, Projections, Steps, Values, hash_value};
 use crate::fairness::Instance;
+use crate::lasso::Facts;
 use crate::trace::{State, Trace};
 use nixie_tla::memo::{Ident, SharedMemo};
 use nixie_tla::{Evaluator, KeraRef, Name, Value};
@@ -2523,7 +2523,7 @@ fn graph_facts(instances: &[Instance], ex: &Explored, facts: Vec<StateFacts>) ->
     // step, the constraints' check sits between them – a third found both,
     // and the merge mapped them to one id. Indexed by the entries as they stand,
     // every `taken` fact past the first of those was read one edge off, and
-    // the graph search took lassos for fair that were not: mitos's
+    // the graph search took lassos for fair that were not: a kernel model's
     // `CallerKeys`, `Unknown` at twenty threads where one thread proves it.
     let mut per: Vec<Facts> = instances
         .iter()
@@ -2709,7 +2709,7 @@ mod tests {
     /// graph, and the facts of the edges after it stay where they belong.
     /// Indexed by the entries as they stood, every `taken` past the repeat
     /// was read one edge off, and the graph search took lassos for fair that
-    /// were not: mitos's `CallerKeys`, `Unknown` at twenty threads where one
+    /// were not: a kernel model's `CallerKeys`, `Unknown` at twenty threads where one
     /// thread proves it.
     #[test]
     fn a_successor_named_twice_is_one_edge_of_the_facts() {
@@ -2772,7 +2772,7 @@ mod tests {
             &|_| None,
         )
         .expect("decomposes");
-        let roles = crate::bmc::SpecRoles {
+        let roles = crate::roles::SpecRoles {
             init: form.init.clone(),
             next: form.next.clone(),
             inv: &[],
@@ -2801,7 +2801,7 @@ mod tests {
     /// edges, and each of the two repairs of the facts past them undid the
     /// other: the merge dropped the repeat from the list and not from the
     /// facts, and `graph_facts` looked for it in the list. `CallerKeys` of
-    /// mitos was `Unknown` at twenty threads, on some runs. The threads are
+    /// a kernel model was `Unknown` at twenty threads, on some runs. The threads are
     /// driven by hand here, in the order that lost.
     #[test]
     fn a_state_two_threads_offer_is_one_edge_and_the_facts_stay_on_theirs() {
@@ -2923,8 +2923,8 @@ Live == <>(x = 2)
 #[cfg(test)]
 mod deferred {
     use super::{Options, Stats};
-    use crate::bmc::SpecRoles;
-    use crate::explicit::{self, Spec};
+    use crate::Spec;
+    use crate::roles::SpecRoles;
     use nixie_tla_syntax::{BehaviorSpec, LoadedSpec, TlcConfig};
 
     /// A grid of positions with a corner that violates an invariant
@@ -2967,14 +2967,14 @@ Corner == ~(x = N /\ y = N /\ z = 2)
             constraints: &[],
             subscript: None,
         };
-        explicit::Spec::prepare(spec, module, &roles, &config.invariants, &[], &[], &config)
+        crate::Spec::prepare(spec, module, &roles, &config.invariants, &[], &[], &config)
             .expect("prepares")
     }
 
     /// What a run says: the verdict with its trace, and every count.
     fn said(prepared: &Spec, opts: &Options) -> String {
         let mut stats = Stats::default();
-        let verdict = explicit::check(prepared, opts, &mut stats);
+        let verdict = crate::check(prepared, opts, &mut stats);
         format!(
             "{verdict:?}; {} {} {} {} {} {:?} {:?}",
             stats.states,
@@ -3045,7 +3045,7 @@ Corner == ~(x = N /\ y = N /\ z = 2)
             let prepared = prepared(&spec, cfg);
             let verdict = |opts: &Options| {
                 let mut stats = Stats::default();
-                let verdict = explicit::check(&prepared, opts, &mut stats);
+                let verdict = crate::check(&prepared, opts, &mut stats);
                 format!("{verdict:?}; {}", stats.states)
             };
             let dir = tempfile::tempdir().expect("a scratch directory");
@@ -3073,7 +3073,7 @@ Corner == ~(x = N /\ y = N /\ z = 2)
     #[test]
     fn a_search_says_how_far_it_is() {
         use std::sync::Mutex;
-        static SAID: Mutex<Vec<explicit::Progress>> = Mutex::new(Vec::new());
+        static SAID: Mutex<Vec<crate::Progress>> = Mutex::new(Vec::new());
         let spec = LoadedSpec::single(nixie_tla_syntax::parse_file(GRID).expect("parses"));
         let prepared = prepared(
             &spec,
@@ -3086,7 +3086,7 @@ Corner == ~(x = N /\ y = N /\ z = 2)
                 progress: Some((every, |p| SAID.lock().expect("not poisoned").push(*p))),
                 ..Options::default()
             };
-            let _ = explicit::check(&prepared, &opts, &mut Stats::default());
+            let _ = crate::check(&prepared, &opts, &mut Stats::default());
             SAID.lock().expect("not poisoned").clone()
         };
         let said = run(std::time::Duration::ZERO);

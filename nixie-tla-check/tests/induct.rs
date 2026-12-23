@@ -7,6 +7,7 @@
 
 use nixie_tla_check::bmc::SpecRoles;
 use nixie_tla_check::explicit::{self, Options, Proved, Stats, Verdict};
+use nixie_tla_check::inductive;
 use nixie_tla_syntax::{BehaviorSpec, LoadedSpec};
 
 type Fairness<'a> = [nixie_tla_syntax::FairnessClause<'a>];
@@ -106,7 +107,7 @@ fn an_inductive_invariant_is_proved_and_one_that_is_not_stays() {
             whole.state_invariant_names(),
             vec!["NonNeg", "Bound", "NeverTwo"]
         );
-        let asked = explicit::inductive(&whole, spec, module, roles, config);
+        let asked = inductive(&whole, spec, module, roles, config);
         let mut proved: Vec<&str> = asked.proved.iter().map(|p| p.name.as_str()).collect();
         proved.sort();
         assert_eq!(proved, vec!["Bound", "NonNeg"], "{asked:?}");
@@ -149,7 +150,7 @@ Spec == Init /\ [][Next]_<<a, b>>
     let cfg = "SPECIFICATION Spec\nINVARIANT NeedsB\nINVARIANT BIsOne\n";
     with_spec(src, cfg, |spec, module, roles, fairness, config| {
         let whole = prepare(spec, module, roles, fairness, config, &config.invariants);
-        let asked = explicit::inductive(&whole, spec, module, roles, config);
+        let asked = inductive(&whole, spec, module, roles, config);
         assert!(asked.remaining.is_empty(), "{asked:?}");
         let by = |n: &str| asked.proved.iter().find(|p| p.name == n);
         assert_eq!(
@@ -198,7 +199,7 @@ Spec == Init /\ [][Next]_<<x>>
     let cfg = "SPECIFICATION Spec\nINVARIANT Small\nINVARIANT Big\n";
     with_spec(src, cfg, |spec, module, roles, fairness, config| {
         let whole = prepare(spec, module, roles, fairness, config, &config.invariants);
-        let asked = explicit::inductive(&whole, spec, module, roles, config);
+        let asked = inductive(&whole, spec, module, roles, config);
         assert!(asked.proved.is_empty(), "{asked:?}");
         assert_eq!(asked.remaining, vec!["Small", "Big"], "{asked:?}");
         assert_eq!(
@@ -234,7 +235,7 @@ Spec == Init /\ [][Next]_<<q>>
     let cfg = "SPECIFICATION Spec\nINVARIANT IsSeq\nINVARIANT AlwaysTrue\n";
     with_spec(src, cfg, |spec, module, roles, fairness, config| {
         let whole = prepare(spec, module, roles, fairness, config, &config.invariants);
-        let asked = explicit::inductive(&whole, spec, module, roles, config);
+        let asked = inductive(&whole, spec, module, roles, config);
         assert_eq!(
             asked
                 .proved
@@ -269,7 +270,7 @@ Spec == Init /\ [][Next]_<<x>>
     with_spec(src, cfg, |spec, module, roles, fairness, config| {
         let whole = prepare(spec, module, roles, fairness, config, &config.invariants);
         assert!(whole.state_invariant_names().is_empty());
-        let asked = explicit::inductive(&whole, spec, module, roles, config);
+        let asked = inductive(&whole, spec, module, roles, config);
         assert!(
             asked.proved.is_empty() && asked.remaining.is_empty(),
             "{asked:?}"
@@ -298,14 +299,14 @@ Spec == Init /\ [][Next]_<<x>>
     let without = "SPECIFICATION Spec\nINVARIANT Small\n";
     with_spec(src, with, |spec, module, roles, fairness, config| {
         let whole = prepare(spec, module, roles, fairness, config, &config.invariants);
-        let asked = explicit::inductive(&whole, spec, module, roles, config);
+        let asked = inductive(&whole, spec, module, roles, config);
         assert_eq!(asked.remaining, Vec::<String>::new(), "{asked:?}");
         let left = prepare(spec, module, roles, fairness, config, &asked.remaining);
         assert!(matches!(run(&left, with).0, Verdict::NoError { .. }));
     });
     with_spec(src, without, |spec, module, roles, fairness, config| {
         let whole = prepare(spec, module, roles, fairness, config, &config.invariants);
-        let asked = explicit::inductive(&whole, spec, module, roles, config);
+        let asked = inductive(&whole, spec, module, roles, config);
         assert!(asked.proved.is_empty(), "{asked:?}");
         assert!(matches!(run(&whole, without).0, Verdict::Invariant { .. }));
     });
@@ -461,7 +462,7 @@ fn the_real_solver_is_asked_at_the_gate_and_its_proof_stands() {
         let mut proved: Vec<Option<usize>> = Vec::new();
         let mut stats = Stats::default();
         let v = explicit::check_inductively(&whole, &Options::default(), &mut stats, &mut |s| {
-            let answer = explicit::inductive(s, spec, module, roles, config);
+            let answer = inductive(s, spec, module, roles, config);
             assert!(answer.remaining.is_empty(), "{answer:?}");
             answer.proved
         });

@@ -89,9 +89,9 @@ use nixie_spacer::chc::{ChcSystem, PredicateApp};
 use nixie_spacer::pdr::{Spacer, SpacerConfig, SpacerResult};
 use nixie_tla::kera::{Kera, KeraRef, Name, Temporal};
 
-use super::prove::Stop;
 use super::{Bmc, Outcome, SetupError};
 use crate::fairness::Instance;
+use nixie_tla_explicit::lasso::Stop;
 
 /// The most ranking functions a proof tries.
 pub const MAX_CANDIDATES: usize = 96;

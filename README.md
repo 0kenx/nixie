@@ -118,7 +118,7 @@ stale; a page under `spec/` is not.
 | `nixie-ml` | learned heuristics and the tactic selector |
 | `nixie-cli` | the `nixie` binary; its other front doors (LSP, REST server, dashboard, SMT-COMP report, tactic selection) are features |
 | `nixie-wasm` | the WebAssembly binding |
-| `nixie-tla-syntax`, `nixie-tla`, `nixie-tla-check` | the TLA+ front end and the `nixie-tla` model checker |
+| `nixie-tla-syntax`, `nixie-tla`, `nixie-tla-explicit`, `nixie-tla-check` | the TLA+ front end and the `nixie-tla` model checker |
 | `nixie-smtcomp`, `nixie-testcorpus`, `bench/*` | competition entry tooling, the one test-input loader, the benchmark harnesses |
 
 The generated table with every member, its dependencies and what a bare

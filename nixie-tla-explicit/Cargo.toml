@@ -1,0 +1,32 @@
+[package]
+name = "nixie-tla-explicit"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Explicit-state model checking of TLA+ specifications, and their state graphs"
+keywords = ["tla", "model-checking", "verification", "state-graph"]
+categories = ["science"]
+
+[dependencies]
+# `HashTable`: tables of indices, or of entries that hold their own key.
+hashbrown = { workspace = true }
+nixie-tla = { workspace = true }
+nixie-tla-syntax = { workspace = true }
+# The stack budget of every recursive walker, with the cells of each thread.
+nixie-base = { workspace = true, features = ["std"] }
+# `std` is required: `nixie-time` freezes its clock without it.
+nixie-time = { workspace = true, features = ["std"] }
+foldhash = { workspace = true }
+rustc-hash = { workspace = true }
+thiserror = { workspace = true, default-features = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# The tests of the disk (`Options::disk`): a directory of the test's own,
+# removed with it.
+tempfile = { workspace = true }

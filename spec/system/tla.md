@@ -1,4 +1,4 @@
-# The TLA+ front end: `nixie-tla-syntax`, `nixie-tla`, `nixie-tla-check`
+# The TLA+ front end: `nixie-tla-syntax`, `nixie-tla`, `nixie-tla-explicit`, `nixie-tla-check`
 
 **Scope.** A pure-Rust TLA+ toolchain on the solver: the surface syntax,
 the KerA kernel and the lowering to it, and bounded model checking with
@@ -6,13 +6,14 @@ the `nixie-tla` binary. No JVM, no `tla2tools.jar`, no FFI: the same rule
 as the solver core. The acceptance bar of the front end is *parity*: every
 specification Apalache accepts, Nixie accepts, with the same verdict.
 
-## 1. The three crates
+## 1. The four crates
 
 | Crate | Shall own | Depends on |
 |---|---|---|
 | `nixie-tla-syntax` | the lexer, the operator table (fixity, precedence ranges, associativity), the recursive-descent/Pratt parser with spans on every node, the surface AST, level checking (constant, state, action, temporal), `EXTENDS` loading, the `SPECIFICATION` reading of `behavior`, and the TLC `.cfg` reader | nothing in the workspace |
 | `nixie-tla` | the two-level IR: the KerA kernel (`kera`: a closed enum of kernel constructs, `Temporal`, names and references), the lowering (`lower`) of the surface tree to it, the type system and inference (`types`: the Snowcat-style inference), the evaluator (`eval`) and the value language | `nixie-tla-syntax` |
-| `nixie-tla-check` | the encoding of kernel terms into the solver (`encode`, `arena`, `sorts`, `SetEncoding`), bounded model checking (`bmc`: `Bmc`, `Outcome`, `Roles`), frames, temporal properties (`temporal`: lasso encoding), fairness (`fairness`), the unbounded proofs (`prove`: the explicit state graph; `progress`: the ranking function), explicit-state checking (`explicit`: TLC's breadth-first search), traces and the ITF counterexample format (`trace`, `itf`) | the two above, `nixie-core`, `nixie-solver`, `nixie-spacer`, `nixie-time` |
+| `nixie-tla-explicit` | explicit-state checking (TLC's breadth-first search), the state graph and whoever is told it (`graph`), the search of a finite graph for a fair lasso (`lasso`), what the definitions of a check are for (`roles`), frames, the instances of fairness and a cycle held to them (`fairness`), the counterexample (`trace`), the embedded TLA+ library. It asks no solver, and a caller hands it the solver's answer (17) as a function | the two above, `nixie-base`, `nixie-time` |
+| `nixie-tla-check` | the encoding of kernel terms into the solver (`encode`, `arena`, `sorts`, `SetEncoding`), bounded model checking (`bmc`: `Bmc`, `Outcome`, `Roles`), temporal properties (`temporal`: lasso encoding), fairness as the encoder has it (`fairness`), the unbounded proofs (`prove`: the state graph the solver enumerates; `progress`: the ranking function; `inductive`: the invariants a state search need not check), a model read back as a trace and the ITF counterexample format (`trace`, `itf`) | the three above, `nixie-core`, `nixie-solver`, `nixie-spacer`, `nixie-time` |
 
 Only the kernel is ever encoded; everything downstream matches on the
 closed kernel enum, so a construct that is not lowered breaks compilation
@@ -750,7 +751,7 @@ rather than slipping through a catch-all.
     workers repeats neither its counts nor its counterexample, and a run
     here is TLC's on one.
 
-23. **The steps kept by what the action read** (`nixie_tla_check::explicit`,
+23. **The steps kept by what the action read** (`nixie_tla_explicit`,
     `steps`): `Next` is walked down its disjunctions and quantifiers to its
     actions, and what an action allows under its binders' values – its
     successors in order, each with its step's name (16), or none – is a

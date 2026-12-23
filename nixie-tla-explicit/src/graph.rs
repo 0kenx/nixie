@@ -9,7 +9,7 @@
 //! is the same for a specification that is prepared already.
 
 use super::{Options, Spec, Stats, Verdict, check_with_graph};
-use crate::bmc::{Roles, SpecRoles};
+use crate::roles::{Roles, SpecRoles};
 use crate::trace::State;
 use nixie_tla::Name;
 use nixie_tla_syntax::{BehaviorSpec, ConfigValue, Loader, RoleSource, SafetyForm};
