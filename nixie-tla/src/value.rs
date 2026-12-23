@@ -498,7 +498,8 @@ impl fmt::Display for AsTlc<'_> {
                 if m.is_empty() {
                     return f.write_str("<<>>");
                 }
-                let string = |k| matches!(k, &Value::Str(ref s) if self.model_value(s).is_none());
+                let string =
+                    |k: &Value| matches!(k, Value::Str(s) if self.model_value(s).is_none());
                 if m.iter().all(|(k, _)| string(k)) {
                     f.write_str("[")?;
                     for (i, (k, v)) in m.iter().enumerate() {
