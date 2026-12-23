@@ -585,7 +585,9 @@ rather than slipping through a catch-all.
     the index holds is known at once, and any other is a candidate, its
     values in the thread's own tables until the merge. A state that
     several threads of the layer reach is offered once: the layer keeps
-    what its threads have offered, by the state's values, and a thread
+    what its threads have offered, by the state's values under a hash that
+    every thread's row of it gives – of the numbers the search's tables have,
+    and of the values they lack – and a thread
     that finds a successor among them takes its edge to the offer rather
     than read its constraints and invariants again and offer a second
     candidate. Two threads that both looked before either offered make two
