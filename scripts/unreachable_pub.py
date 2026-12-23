@@ -14,7 +14,12 @@ ships.
 
 The method is a name scan, not a type-directed one: an item whose name is
 also a common word (`new`, `check`, `Solver`) is never reported, because a
-name that short is used somewhere by coincidence. Names of eight
+name that short is used somewhere by coincidence. One type-directed rule
+closes the gap a name scan has by construction: a type that is the type
+of a public field of a struct or enum another crate names is reached with
+it (`SatKnobs::factor_sched: FreshSchedule` – the table is built by
+literal in other crates, which never write the field type's name). Those
+items are counted on the report's third line and not as unreachable. Names of eight
 characters or more that are not referenced outside their crate are listed
 with their crate and file; `--crates` lists per-crate counts; the exit
 status is 0 unless `--fail-over N` is given and the count exceeds N (a
@@ -81,6 +86,9 @@ ITEM = re.compile(
     re.MULTILINE,
 )
 MODULE = re.compile(r"^\s*pub\s+mod\s+([A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE)
+# A braced `pub struct` / `pub enum` whose body is scanned for public fields.
+ITEM_BODY = re.compile(r"^\s*pub\s+(?:struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)[^{;]*\{", re.MULTILINE)
+FIELD = re.compile(r"^\s*pub\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*([A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE)
 MIN_LEN = 8
 # Words that are too generic to be a usable signal even when long.
 COMMON = {"iter_mut", "into_iter", "from_str", "to_string", "from_str_radix", "as_str", "default"}
@@ -88,6 +96,23 @@ COMMON = {"iter_mut", "into_iter", "from_str", "to_string", "from_str_radix", "a
 
 def sources(root: pathlib.Path) -> list[pathlib.Path]:
     return [p for p in root.rglob("*.rs") if "target" not in p.parts and "/.git/" not in str(p)]
+
+
+def field_types(text: str, reached: set[str]) -> set[str]:
+    """The names that are the type of a public field of a braced `pub struct`
+    or `pub enum` in `text` whose own name is reached (another crate names
+    it): a type reached only so is reached with its struct."""
+    names: set[str] = set()
+    for m in ITEM_BODY.finditer(text):
+        if m.group(1) not in reached:
+            continue
+        depth, i = 0, m.end() - 1
+        while i < len(text) and depth >= 0:
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            i += 1
+        body = text[m.end():i]
+        names.update(FIELD.findall(body))
+    return names
 
 
 def main() -> int:
@@ -112,17 +137,24 @@ def main() -> int:
 
     report: list[tuple[str, str, str, str]] = []
     modules: list[tuple[str, str, str, str]] = []
+    through_fields: list[tuple[str, str, str, str]] = []
     for crate in LIBRARY:
         croot = ROOT / crate
         if not croot.exists():
             continue
         files = sources(croot / "src")
         outside = set().union(*(v for k, v in consumer_idents.items() if k != crate))
-        for p in files:
-            text = p.read_text(encoding="utf-8", errors="replace")
+        texts = [(p, p.read_text(encoding="utf-8", errors="replace")) for p in files]
+        as_field: set[str] = set()
+        for _, text in texts:
+            as_field.update(field_types(text, outside))
+        for p, text in texts:
             for m in ITEM.finditer(text):
                 kind, name = m.group(1), m.group(2)
                 if len(name) < MIN_LEN or name in COMMON or name in outside:
+                    continue
+                if name in as_field:
+                    through_fields.append((crate, str(p.relative_to(ROOT)), kind, name))
                     continue
                 report.append((crate, str(p.relative_to(ROOT)), kind, name))
             for m in MODULE.finditer(text):
@@ -139,6 +171,7 @@ def main() -> int:
     for crate, path, kind, name in sorted(report):
         print(f"{crate:16} {kind:6} {name:40} {path}")
     print(f"\n{len(report) - len(modules)} public items with a name of {MIN_LEN}+ characters that no other crate's sources name, and {len(modules)} public modules no other crate names.", file=sys.stderr)
+    print(f"{len(through_fields)} reached only as the type of a public field of an item another crate names:" + ("" if not through_fields else "\n" + "\n".join(f"{crate:16} {kind:6} {name:40} {path}" for crate, path, kind, name in sorted(through_fields))))
     if args.fail_over is not None and len(report) - len(modules) > args.fail_over:
         print(f"error: {len(report) - len(modules)} unreachable public items, above the ceiling of {args.fail_over}", file=sys.stderr)
         return 1

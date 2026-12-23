@@ -237,7 +237,11 @@ audit:
 # public and is not counted; `dead_code` audits it. A `pub mod` no other
 # member names is the second line of the report and has its own ceiling
 # (ADR 0023): a module no product reaches is deleted with its tests, and
-# the number can only go down.
+# the number can only go down. A type that is only ever the type of a
+# public field of a struct or enum another crate names is reached with it
+# (`SatKnobs::factor_sched: FreshSchedule`), counted on the report's third
+# line and not as unreachable: 43 the name scan had counted, and the
+# ceiling tightened from 1200 to 1158 with them (2026-12-23).
 audit-pub:
     #!/usr/bin/env bash
     # `-e`: a count above the ceiling fails the recipe. Until issue #129 the
@@ -246,8 +250,8 @@ audit-pub:
     # ceiling and the gate said it passed.
     set -euo pipefail
     python3 scripts/unreachable_pub.py --crates
-    python3 scripts/unreachable_pub.py --fail-over 1200 --fail-over-mods 14 > /dev/null
-    echo "unreachable public API: at or below 1200 items and 14 modules (ratchet)"
+    python3 scripts/unreachable_pub.py --fail-over 1158 --fail-over-mods 14 > /dev/null
+    echo "unreachable public API: at or below 1158 items and 14 modules (ratchet)"
 
 # ======== Docs / Verify ========
 
