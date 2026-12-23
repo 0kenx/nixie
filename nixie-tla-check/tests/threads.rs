@@ -624,6 +624,69 @@ fn the_steps_of_an_action_known_by_what_it_read_are_those_it_takes() {
     }
 }
 
+/// Actions under choices from sets that are no constants: of the state, of the
+/// choices around them, and of both.
+const CHOICES: &str = r#"
+---- MODULE Choices ----
+EXTENDS Naturals, FiniteSets
+CONSTANTS N
+VARIABLES held, sent, turn, n
+vars == <<held, sent, turn, n>>
+P == {"p", "q", "r"}
+Init == held = [w \in P |-> {}] /\ sent = {} /\ turn = "p" /\ n = 0
+\* A choice from what a choice around it has.
+Free(w) == {i \in 1..N : \A v \in P : v # w => i \notin held[v]}
+Take(w, i) == /\ turn = w /\ i \notin held[w] /\ held' = [held EXCEPT ![w] = @ \cup {i}]
+              /\ turn' = CHOOSE v \in P : v # w /\ (w = "p" => v = "q") /\ (w = "q" => v = "r")
+              /\ UNCHANGED <<sent, n>>
+\* A choice from the state, under none and under two.
+Send(w, v, i) == /\ sent' = sent \cup {<<w, v, i>>} /\ held' = [held EXCEPT ![w] = @ \ {i}]
+                 /\ UNCHANGED <<turn, n>>
+Get(m) == /\ sent' = sent \ {m} /\ held' = [held EXCEPT ![m[2]] = @ \cup {m[3]}]
+          /\ n' = (IF n = 2 THEN 0 ELSE n + 1) /\ UNCHANGED turn
+Next == \/ \E w \in P : \E i \in Free(w) : Take(w, i)
+        \/ \E w \in P : \E v \in {u \in P : u # w /\ held[u] = {}} :
+             \E i \in {j \in held[w] : Cardinality(sent) + j <= N} : Send(w, v, i)
+        \/ \E m \in {x \in sent : x[3] > n \/ n = 2} : Get(m)
+Spec == Init /\ [][Next]_vars
+TypeOK == /\ held \in [P -> SUBSET (1..N)] /\ turn \in P /\ n \in 0..2
+          /\ sent \subseteq (P \X P \X (1..N))
+Far == ~(n = 2 /\ held["r"] = {1} /\ sent = {})
+Kept == [][Cardinality(sent') <= Cardinality(sent) \/ n < 2]_vars
+====
+"#;
+
+#[test]
+fn the_sets_choices_are_made_from_are_those_of_the_state_and_of_the_choices_around() {
+    // TLC: `13107 states generated, 6290 distinct states found`, `The depth
+    // of the complete state graph search is 28.`
+    let cfg = |checks: &str| -> &'static str {
+        format!("CONSTANT N = 2\nSPECIFICATION Spec\n{checks}\nCHECK_DEADLOCK FALSE\n").leak()
+    };
+    let runs = everywhere(CHOICES, cfg("INVARIANT TypeOK"));
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("NoError"), "{}", reports[0]);
+    assert!(
+        reports[0].contains("; states 6290 generated 13107 depth 28"),
+        "{}",
+        reports[0]
+    );
+    // TLC: `Invariant Far is violated.` and `Action property Kept is
+    // violated.`, each by a behaviour of 7 states.
+    for (checks, said_first, last) in [
+        ("INVARIANTS TypeOK Far", "Invariant Far\n", 6),
+        ("PROPERTY Kept", "Safety Kept on a step true\n", 6),
+    ] {
+        let runs = everywhere(CHOICES, cfg(checks));
+        agree(&runs);
+        let reports = said(&runs);
+        assert!(reports[0].starts_with(said_first), "{}", reports[0]);
+        let has = |n: usize| reports[0].contains(&format!("State {n}:\n"));
+        assert!(has(last) && !has(last + 1), "{}", reports[0]);
+    }
+}
+
 /// One module through three instances, whose definitions without parameters
 /// are each read more than once: what one means is its instance's.
 const PARTS: &str = r#"

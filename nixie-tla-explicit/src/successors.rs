@@ -295,17 +295,7 @@ impl Gen {
     ) -> Result<bool, Stuck> {
         let t = Arc::clone(&p.t);
         let at = Arc::as_ptr(&t) as usize;
-        let under = std::mem::take(&mut self.under);
-        // Only the binders the action mentions tell its places apart.
-        let mut mentioned: Vec<(Name, Value)> = Vec::with_capacity(under.len());
-        let mut hash = 0u64;
-        for (n, v, h) in &under {
-            if self.mentions(&t, n) {
-                mentioned.push((n.clone(), v.clone()));
-                hash = hash.rotate_left(5).wrapping_add(*h);
-            }
-        }
-        self.under = under;
+        let (mentioned, hash) = self.mentioned(&t);
         let place = Place {
             t: &t,
             action: p.action,
@@ -384,6 +374,92 @@ impl Gen {
             steps.keep(leaf, &reads, env, work, &to);
         }
         Ok(go_on)
+    }
+
+    /// The binders entered above the action that `t` mentions, with their
+    /// values and the hashes together: only those tell its places apart.
+    fn mentioned(&mut self, t: &KeraRef) -> (Vec<(Name, Value)>, u64) {
+        let under = std::mem::take(&mut self.under);
+        let mut mentioned = Vec::with_capacity(under.len());
+        let mut hash = 0u64;
+        for (n, v, h) in &under {
+            if self.mentions(t, n) {
+                mentioned.push((n.clone(), v.clone()));
+                hash = hash.rotate_left(5).wrapping_add(*h);
+            }
+        }
+        self.under = under;
+        (mentioned, hash)
+    }
+
+    /// The set a choice above the actions is made from: evaluated, or the one
+    /// an earlier evaluation found that read the same.
+    ///
+    /// There `env` holds the state and the binders of [`Self::under`], and
+    /// nothing is assigned: the set is a function of its place and its reads,
+    /// as an action's steps are.
+    fn domain(
+        &mut self,
+        set: &KeraRef,
+        env: &mut nixie_tla::Env,
+        next: &mut Assignment,
+    ) -> Result<Option<Value>, Stuck> {
+        let at = Arc::as_ptr(set) as usize;
+        if !self
+            .steps
+            .as_mut()
+            .is_some_and(|s| s.nodes.entry(at).or_default().on())
+        {
+            return self.eval(Mode::Action, set, env, next);
+        }
+        let (mentioned, hash) = self.mentioned(set);
+        let place = Place {
+            t: set,
+            action: None,
+            inside: false,
+            under: &mentioned,
+            hash,
+        };
+        let Some(leaf) = self.steps.as_mut().and_then(|s| s.leaf(&place)) else {
+            return self.eval(Mode::Action, set, env, next);
+        };
+        let mut found = None;
+        if let Some(steps) = &mut self.steps {
+            let (kept, tests) = steps.find(leaf, env);
+            let saved = kept.map(super::steps::Taken::work);
+            found = kept.and_then(|k| steps.set(k)).cloned();
+            if let Some(g) = steps.nodes.get_mut(&at) {
+                g.looked_up(tests, saved);
+            }
+        }
+        if let Some(found) = found {
+            // `NIXIE_TLA_DEBUG_READS=1`: evaluated all the same.
+            if super::reads::debug()
+                && self.eval(Mode::Action, set, env, next)?.as_ref() != Some(&found)
+            {
+                return Err(Stuck(
+                    "internal: the set kept of a choice is not the one it is made from".to_string(),
+                ));
+            }
+            return Ok(Some(found));
+        }
+        let before = self.ev.work();
+        self.ev.record_walk();
+        let out = self.eval(Mode::Action, set, env, next);
+        let reads = self.ev.recorded();
+        let work = self.ev.work() - before;
+        let out = out?;
+        let kept = reads.as_ref().map_or(0, Vec::len);
+        if let Some(g) = self.gauge(at) {
+            g.recorded(work, kept);
+        }
+        if let Some(set) = &out
+            && let Some(reads) = reads
+            && let Some(steps) = &mut self.steps
+        {
+            steps.keep_set(leaf, &reads, env, work, set);
+        }
+        Ok(out)
     }
 
     fn gauge(&mut self, at: usize) -> Option<&mut super::reads::Gauge> {
@@ -744,7 +820,12 @@ impl Gen {
                             None => {}
                         }
                     }
-                    let members = match self.eval(mode, set, env, next)? {
+                    let set_of = if self.above_leaf {
+                        self.domain(set, env, next)?
+                    } else {
+                        self.eval(mode, set, env, next)?
+                    };
+                    let members = match set_of {
                         Some(Value::Set(s)) => s,
                         Some(other) => {
                             return Err(Stuck(format!(
