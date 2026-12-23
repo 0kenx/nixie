@@ -449,6 +449,12 @@ rather than slipping through a catch-all.
     The file is
     the whole graph, so `--dump` is refused with `--reduce` and `--induct`.
 
+    A program that links the crate is told the same graph as the search
+    finds it, with no file and no text (`graph::GraphSink`; the writer of
+    the file is one, so the two are told the same states and steps in one
+    order). `graph::state_graph` reads a model's two files, checks it, and
+    is an error wherever the graph told is not the whole one.
+
     `--coverage` reports, per action of that same split, the distinct states
     it was the first to reach and the successors it generated – what TLC's
     `-coverage` heads each action with, and its numbers on one worker. A

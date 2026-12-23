@@ -34,6 +34,7 @@
 //! ([`super::successors`]), so the one in force at a successor's emission is
 //! the leaf's.
 
+use super::graph::GraphSink;
 use crate::trace::State;
 use nixie_tla::kera::{Kera, KeraRef, Name};
 use nixie_tla::lower::{ActionInlined, Written};
@@ -432,53 +433,6 @@ impl Dot {
         })
     }
 
-    /// The state `id`, reached from `parent` (its depth is the parent's + 1),
-    /// or an initial one when `parent` is `None`. TLC writes an initial state
-    /// with a filled node, and a reached one with a bare label.
-    pub(crate) fn state(
-        &mut self,
-        id: u32,
-        parent: Option<u32>,
-        vars: &[Name],
-        values: &State,
-    ) -> std::io::Result<()> {
-        use std::io::Write;
-        let depth = match parent {
-            Some(p) => self.depth[p as usize].saturating_add(1),
-            None => 1,
-        };
-        self.depth.push(depth);
-        let at = depth as usize - 1;
-        if self.ranks.len() <= at {
-            self.ranks.resize(at + 1, Vec::new());
-        }
-        self.ranks[at].push(id);
-        let label = label(vars, values);
-        if parent.is_none() {
-            writeln!(self.out, "{id} [label=\"{label}\",style = filled]")?;
-        } else {
-            writeln!(self.out, "{id} [label=\"{label}\"]")?;
-        }
-        Ok(())
-    }
-
-    /// A step from `from` to `to`, under the action's name: an edge, which
-    /// TLC writes whether or not the successor is new.
-    pub(crate) fn edge(
-        &mut self,
-        from: u32,
-        to: u32,
-        action: Option<&Name>,
-    ) -> std::io::Result<()> {
-        use std::io::Write;
-        self.steps += 1;
-        writeln!(
-            self.out,
-            "{from} -> {to} [label=\"{}\",color=\"black\",fontcolor=\"black\"];",
-            action.map_or("", Name::as_str)
-        )
-    }
-
     /// The ranks, and the graph's close: what TLC's `close()` appends. The
     /// states and the steps written.
     pub(crate) fn finish(mut self) -> std::io::Result<(usize, usize)> {
@@ -494,6 +448,56 @@ impl Dot {
         self.out.flush()?;
         Ok((self.depth.len(), self.steps))
     }
+}
+
+impl GraphSink for Dot {
+    /// The state `id`, reached from `parent` (its depth is the parent's + 1),
+    /// or an initial one when `parent` is `None`. TLC writes an initial state
+    /// with a filled node, and a reached one with a bare label.
+    fn state(
+        &mut self,
+        id: u32,
+        parent: Option<u32>,
+        vars: &[Name],
+        values: &State,
+    ) -> Result<(), String> {
+        use std::io::Write;
+        let depth = match parent {
+            Some(p) => self.depth[p as usize].saturating_add(1),
+            None => 1,
+        };
+        self.depth.push(depth);
+        let at = depth as usize - 1;
+        if self.ranks.len() <= at {
+            self.ranks.resize(at + 1, Vec::new());
+        }
+        self.ranks[at].push(id);
+        let label = label(vars, values);
+        if parent.is_none() {
+            writeln!(self.out, "{id} [label=\"{label}\",style = filled]")
+        } else {
+            writeln!(self.out, "{id} [label=\"{label}\"]")
+        }
+        .map_err(unwritable)
+    }
+
+    /// A step from `from` to `to`, under the action's name: an edge, which
+    /// TLC writes whether or not the successor is new.
+    fn step(&mut self, from: u32, to: u32, action: Option<&Name>) -> Result<(), String> {
+        use std::io::Write;
+        self.steps += 1;
+        writeln!(
+            self.out,
+            "{from} -> {to} [label=\"{}\",color=\"black\",fontcolor=\"black\"];",
+            action.map_or("", Name::as_str)
+        )
+        .map_err(unwritable)
+    }
+}
+
+/// An error writing the graph, in the search's own words.
+fn unwritable(e: std::io::Error) -> String {
+    format!("the state graph could not be written: {e}")
 }
 
 /// A state's label as TLC writes it (`TLCStateMut.toString`, then

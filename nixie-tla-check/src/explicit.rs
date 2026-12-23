@@ -61,6 +61,9 @@
 //! [`Options::dump`] writes the graph as TLC's `-dump dot,actionlabels`
 //! does, every step under the name of the action that took it, as TLC names
 //! it (`names`): the name a machine is held to a model through.
+//! A reader in the same process takes the graph with no file and no text, as a
+//! [`graph::GraphSink`] ([`check_with_graph`], and [`graph::state_graph`] from
+//! the two files of a model).
 //!
 //! # The threads
 //!
@@ -102,6 +105,7 @@
 pub(crate) mod actions;
 pub(crate) mod disk;
 pub use memory::describe_bytes;
+pub mod graph;
 pub(crate) mod memory;
 pub(crate) mod names;
 mod reads;
@@ -1952,7 +1956,31 @@ pub const INDUCT_GATE: usize = 50_000;
 /// Run the check.
 #[must_use]
 pub fn check(spec: &Spec, opts: &Options, stats: &mut Stats) -> Verdict {
-    scoped(spec, || check_inner(spec, opts, stats, None)).unwrap_or_else(Verdict::Unknown)
+    scoped(spec, || check_inner(spec, opts, stats, None, None)).unwrap_or_else(Verdict::Unknown)
+}
+
+/// Run the check, and tell `sink` the state graph as the search finds it: every
+/// state and every step, as [`Options::dump`] writes them to a file. Where
+/// [`Options::dump`] is given too, both have the graph.
+///
+/// The graph is the whole one only where the verdict is
+/// [`Verdict::NoError`]: a search that ends early told a part of it. It is not to
+/// be had with [`Options::reduce`], whose search leaves steps out, nor with
+/// [`Options::disk`].
+#[must_use]
+pub fn check_with_graph(
+    spec: &Spec,
+    opts: &Options,
+    stats: &mut Stats,
+    sink: &mut dyn graph::GraphSink,
+) -> Verdict {
+    if opts.reduce {
+        return Verdict::Unknown(
+            "a reduced search leaves steps out of the state graph, which is asked for whole".into(),
+        );
+    }
+    scoped(spec, || check_inner(spec, opts, stats, None, Some(sink)))
+        .unwrap_or_else(Verdict::Unknown)
 }
 
 /// Run the check, and once the search has [`INDUCT_GATE`] states and still
@@ -1973,7 +2001,7 @@ pub fn check_inductively(
     ask: &mut dyn FnMut(&Spec) -> Vec<Proved>,
 ) -> Verdict {
     scoped(spec, || {
-        check_inner(spec, opts, stats, Some((INDUCT_GATE, ask)))
+        check_inner(spec, opts, stats, Some((INDUCT_GATE, ask)), None)
     })
     .unwrap_or_else(Verdict::Unknown)
 }
@@ -2046,6 +2074,7 @@ fn check_inner(
     opts: &Options,
     stats: &mut Stats,
     gate: Option<(usize, &mut dyn FnMut(&Spec) -> Vec<Proved>)>,
+    sink: Option<&mut dyn graph::GraphSink>,
 ) -> Result<Verdict, String> {
     // The state graph ([`Options::dump`]): opened before the first state,
     // written as the search goes, closed whatever the search found – TLC
@@ -2062,7 +2091,18 @@ fn check_inner(
     };
     // The memory limit (`--max-memory`): read from the first state on.
     let memory = opts.max_memory.map(memory::Memory::new);
-    let out = search_inner(spec, opts, stats, gate, &mut dump, memory.as_ref());
+    // Whoever is told the graph: the file, the caller's sink, or both.
+    let mut both;
+    let mut told: Option<&mut dyn graph::GraphSink> = match (&mut dump, sink) {
+        (Some(dot), Some(sink)) => {
+            both = graph::Both(dot, sink);
+            Some(&mut both)
+        }
+        (Some(dot), None) => Some(dot),
+        (None, Some(sink)) => Some(&mut *sink),
+        (None, None) => None,
+    };
+    let out = search_inner(spec, opts, stats, gate, &mut told, memory.as_ref());
     if !stats.counts.is_empty() {
         stats.coverage = names::coverage(spec.actions.steps(), &spec.declared, &stats.counts);
     }
@@ -2148,18 +2188,13 @@ fn between_layers(
     Ok(())
 }
 
-/// An error writing the graph, in the search's own words.
-fn unwritable(e: std::io::Error) -> String {
-    format!("the state graph could not be written: {e}")
-}
-
 #[allow(clippy::too_many_lines)]
 fn search_inner(
     spec: &Spec,
     opts: &Options,
     stats: &mut Stats,
     mut gate: Option<(usize, &mut dyn FnMut(&Spec) -> Vec<Proved>)>,
-    dump: &mut Option<Dot>,
+    dump: &mut Option<&mut dyn graph::GraphSink>,
     memory: Option<&Memory>,
 ) -> Result<Verdict, String> {
     let vars = &spec.vars;
@@ -2314,7 +2349,7 @@ fn search_inner(
                  stats: &mut Stats,
                  a: &nixie_tla::Env,
                  parent: u32,
-                 mut dump: Option<&mut Dot>,
+                 mut dump: Option<&mut dyn graph::GraphSink>,
                  action: Option<&Name>|
      -> Result<Admit, String> {
         let row = ex.row(vars, a)?;
@@ -2324,7 +2359,7 @@ fn search_inner(
             if parent != u32::MAX
                 && let Some(d) = dump.as_deref_mut()
             {
-                d.edge(parent, i, action).map_err(unwritable)?;
+                d.step(parent, i, action)?;
             }
             return Ok(Admit::Known(i));
         }
@@ -2352,9 +2387,9 @@ fn search_inner(
         // step that reached it and then its label, as TLC writes them.
         if let Some(d) = dump.as_deref_mut() {
             let from = (parent != u32::MAX).then_some(parent);
-            d.state(i, from, vars, a).map_err(unwritable)?;
+            d.state(i, from, vars, a)?;
             if let Some(from) = from {
-                d.edge(from, i, action).map_err(unwritable)?;
+                d.step(from, i, action)?;
             }
         }
         for (k, ((name, inv), kept)) in spec.invariants.iter().zip(memo.iter_mut()).enumerate() {
@@ -2418,7 +2453,7 @@ fn search_inner(
     // Nor with `--dump`: the graph is written with the name of the action
     // that took each step, which the loop reads as it generates the step
     // and the threads keep no record of; the whole graph, on one thread.
-    if (built.is_none() || (!reducing && gate.is_none())) && opts.dump.is_none() {
+    if (built.is_none() || (!reducing && gate.is_none())) && dump.is_none() {
         let (ex, facts) = match search::run(spec, opts, stats, &inits, want_graph, gate, memory)? {
             search::End::Done(ex, facts) => (*ex, facts),
             search::End::Verdict(v) => return Ok(v),
@@ -2465,7 +2500,7 @@ fn search_inner(
                 stats,
                 a,
                 u32::MAX,
-                dump.as_mut(),
+                graph::again(dump),
                 None,
             )? {
                 Admit::Fresh(i) => {
@@ -2640,7 +2675,7 @@ fn search_inner(
                         stats,
                         a,
                         s,
-                        dump.as_mut(),
+                        graph::again(dump),
                         action.map(|i| &spec.actions.steps()[i as usize].name),
                     )? {
                         Admit::Fresh(t) => {
