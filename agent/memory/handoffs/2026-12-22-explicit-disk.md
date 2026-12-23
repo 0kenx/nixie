@@ -8,7 +8,8 @@
 ## State
 
 The two steps of the issue are one branch, with their tests and the spec
-(§3.11 item 20). The PR is to be opened against `main`.
+(§3.11 item 20), committed at `4c434664`: PR #299, against `main`, open
+and awaiting review.
 
 - **Step 1, `--max-memory=SIZE`**: `explicit/memory.rs` (`Memory`: the
   resident size, the search's share of it, `over`/`within`/`reason`),
