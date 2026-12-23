@@ -49,7 +49,8 @@ pub fn solve_wcnf(reader: impl Read, with_model: bool) -> Result<MaxSatOutcome, 
 /// The solver configuration: the defaults, a deadline, and the measurement
 /// switches read from the environment –
 ///
-/// * `NIXIE_SAT_SEED=<u64>` – the SAT core's seed (seed replication);
+/// * `NIXIE_SAT_SEED=<u64>` – the SAT core's seed (seed replication; the
+///   core's own knob row, read by its rule);
 /// * `NIXIE_MAXSAT_ALGO=legacy` – the exact cardinality search the RC2
 ///   engine replaced (paired comparisons inside one binary);
 /// * `NIXIE_MAXSAT_NO_STRATIFY`, `NIXIE_MAXSAT_NO_HARDEN`,
@@ -71,9 +72,9 @@ pub fn config_from_env(deadline: Option<std::time::Instant>) -> MaxSatConfig {
         deadline,
         ..MaxSatConfig::default()
     };
-    if let Ok(seed) = std::env::var("NIXIE_SAT_SEED")
-        && let Ok(seed) = seed.trim().parse::<u64>()
-    {
+    // The seed is the SAT core's row (`NIXIE_SAT_SEED`), read by its one
+    // rule; the engines take it as the typed `sat_seed`.
+    if let Some(seed) = nixie_sat::SatKnobs::from_env().rng_seed {
         config.sat_seed = Some(seed);
     }
     if std::env::var("NIXIE_MAXSAT_ALGO").is_ok_and(|v| v == "legacy") {

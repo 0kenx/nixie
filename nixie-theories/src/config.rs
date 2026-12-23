@@ -97,6 +97,13 @@ pub struct BvConfig {
     /// The theory's experiment switches (ADR 0028): the typed default; the
     /// orchestrator hands the configuration's table to the solver it builds.
     pub knobs: crate::knobs::Knobs,
+    /// The seed of the SAT engine this solver embeds for a bit-blasted
+    /// formula ([`nixie_sat::SatKnobs::rng_seed`], the `NIXIE_SAT_SEED`
+    /// row): the orchestrator hands its configuration's value down, so a
+    /// bit-vector cell searches the seed's trajectory on this engine as on
+    /// the CDCL(T) core (issue #294).  Unset is the engine's default seed;
+    /// the engine's other switches stay its own configuration's.
+    pub sat_rng_seed: Option<u64>,
 }
 
 impl Default for BvConfig {
@@ -106,6 +113,7 @@ impl Default for BvConfig {
             enable_lazy_blasting: true,
             large_bitvector_threshold: 64,
             knobs: crate::knobs::Knobs::default(),
+            sat_rng_seed: None,
         }
     }
 }

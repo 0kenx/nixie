@@ -336,9 +336,10 @@ pub(crate) struct Phases {
     pub(super) last_walk_ticks: u64,
     /// PRNG state (xorshift64)
     pub(super) rng_state: u64,
-    /// Seed [`Self::rng_state`] was initialized from (set via
-    /// [`Solver::set_rng_seed`]); `reset()` restores the same stream so
-    /// per-seed trajectories stay reproducible across repeated solves.
+    /// Seed [`Self::rng_state`] was initialized from (the configuration's
+    /// [`crate::SatKnobs::rng_seed`] at construction, or [`Solver::set_rng_seed`]
+    /// after it); `reset()` restores the same stream so per-seed
+    /// trajectories stay reproducible across repeated solves.
     pub(super) rng_seed: u64,
     /// Whether the last rephase round was a debug no-op (see
     /// `NIXIE_REPHASE_OFF`): the post-rephase restart-consistency check must

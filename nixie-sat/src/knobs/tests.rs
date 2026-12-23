@@ -64,6 +64,7 @@ fn two_solvers_differ_in_a_switch_with_no_environment_change() {
             restart_stall: Some(F64Knob(4.0)),
             prewalk: Some(1_000),
             andgate_max_tails: Some(5),
+            rng_seed: Some(7),
             ..SatKnobs::default()
         },
         ..SolverConfig::default()
@@ -87,6 +88,8 @@ fn two_solvers_differ_in_a_switch_with_no_environment_change() {
     assert_eq!(ka.prewalk, Some(1_000));
     assert_eq!(ka.andgate_max_tails, Some(5));
     assert_eq!(kb.andgate_max_tails, None);
+    assert_eq!(ka.rng_seed, Some(7));
+    assert_eq!(kb.rng_seed, None);
     // The construction-time choices follow the configuration too: the
     // watch-list representation is chosen from the knobs at construction.
     assert!(

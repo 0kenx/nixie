@@ -344,6 +344,21 @@ knob_table! {
         /// The AVX2 leading-run prefilter of the watch-list scan: on where
         /// AVX2 is; `NIXIE_NO_SIMD=1` opts out.
         pub simd_prefilter: bool = "NIXIE_NO_SIMD", true, |v: Value<'_>| knobs::on_if_one(v).map(|b| !b);
+
+        // ======== the random stream ========
+        /// The core's seed (`NIXIE_SAT_SEED=<u64>`, trimmed; unparseable is
+        /// unset): the state the xorshift64 stream starts from at every
+        /// solve, behind random decisions and polarities, rephase and the
+        /// walks.  Unset is [`crate::DEFAULT_RNG_SEED`].  A solver takes it
+        /// at its construction ([`crate::Solver::with_config`]), so every
+        /// front end that carries the table – the DIMACS paths and the
+        /// SMT path's embedded core alike – searches the seed's trajectory
+        /// with no other read: the seed replication of
+        /// `spec/system/measurement.md` §2.2 (issue #294).  The value is
+        /// the state itself, as the DIMACS paths have read it since; `0`
+        /// is xorshift64's fixed point, a stream that never moves, so seeds
+        /// start at 1.
+        pub rng_seed: Option<u64> = "NIXIE_SAT_SEED", None, |v: Value<'_>| Some(knobs::parse_trim::<u64>(v));
     }
 }
 

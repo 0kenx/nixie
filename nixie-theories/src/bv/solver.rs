@@ -5,7 +5,9 @@ use crate::prelude::*;
 use crate::theory::{EqualityNotification, Theory, TheoryCombination, TheoryId, TheoryResult};
 use nixie_core::ast::{TermId, TermKind};
 use nixie_core::error::Result;
-use nixie_sat::{LBool, Lit, Solver as SatSolver, SolverConfig as SatConfig, SolverResult, Var};
+use nixie_sat::{
+    LBool, Lit, SatKnobs, Solver as SatSolver, SolverConfig as SatConfig, SolverResult, Var,
+};
 use num_bigint::BigUint;
 use smallvec::SmallVec;
 
@@ -366,7 +368,7 @@ impl BvSolver {
         // The construction-time arms follow the configuration's knobs
         // (ADR 0028); `config` itself is stored below.
         let knobs = config.knobs;
-        let mut sat = SatSolver::with_config(Self::embedded_sat_config());
+        let mut sat = SatSolver::with_config(Self::embedded_sat_config(config.sat_rng_seed));
         // Embedded incremental protocol: this solver is driven by
         // `BvSolver::check` with hundreds of `solve()` calls over a
         // caller-owned bit-blaster encoding; destructive Boolean folding
@@ -785,7 +787,7 @@ impl BvSolver {
     /// The embedded engine checks scoped assumptions against permanent
     /// circuit definitions. Keep its established inprocessing configuration;
     /// learned clauses now remain valid across assumption checks.
-    fn embedded_sat_config() -> SatConfig {
+    fn embedded_sat_config(sat_rng_seed: Option<u64>) -> SatConfig {
         SatConfig {
             enable_lazy_hyper_binary: false,
             enable_inprocessing: false,
@@ -810,6 +812,14 @@ impl BvSolver {
             // reachable on deep bit-blasted probes; raising it keeps CB for
             // its intended very-long-jump cases only.
             chrono_backtrack_threshold: 10_000,
+            // The seed is the one the orchestrator's configuration names
+            // (`NIXIE_SAT_SEED`), so this engine searches the run's
+            // trajectory like the core above it (issue #294); no other
+            // switch of that table reaches it.
+            knobs: SatKnobs {
+                rng_seed: sat_rng_seed,
+                ..SatKnobs::default()
+            },
             ..SatConfig::default()
         }
     }

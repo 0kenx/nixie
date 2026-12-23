@@ -1293,6 +1293,92 @@ fn sat_seed_env_changes_trajectory_not_verdict() {
     );
 }
 
+/// `NIXIE_SAT_SEED` on the SMT path (#294): the variable is a row of the SAT
+/// core's knob table, and the SMT path carries the table into its embedded
+/// core, so an SMT cell's counters move across seeds and repeat within one
+/// while the verdict stands – where before the path ignored the variable and
+/// a ten-seed record of an SMT cell was ten copies of one trajectory.  The
+/// cell is the DIMACS test's shape over `Int` atoms (160 variables, 640
+/// ternary clauses, ratio 4.0): searched, satisfiable, seed-sensitive.
+#[test]
+fn sat_seed_env_moves_an_smt_cells_trajectory_not_its_verdict() {
+    let mut x: u64 = 0xC0FFEE;
+    let mut next = |r: u64| {
+        x = x
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (x >> 33) % r
+    };
+    let mut text = String::new();
+    for i in 0..160 {
+        text.push_str(&format!("(declare-const x{i} Int)\n"));
+    }
+    for _ in 0..640 {
+        let mut lits = Vec::new();
+        for _ in 0..3 {
+            let (v, c) = (next(160), next(20) as i64 - 10);
+            lits.push(if next(2) == 0 {
+                format!("(> x{v} {c})")
+            } else {
+                format!("(<= x{v} {c})")
+            });
+        }
+        text.push_str(&format!("(assert (or {}))\n", lits.join(" ")));
+    }
+    text.push_str("(check-sat)\n");
+    let cell = create_temp_smt2(&text);
+
+    let counters = |seed: &str| -> (String, String, String) {
+        let output = Command::new(nixie_bin())
+            .env("NIXIE_SAT_SEED", seed)
+            .arg("--stats")
+            .arg("--no-color")
+            .arg(cell.to_str().expect("temp path is valid UTF-8"))
+            .output()
+            .expect("Failed to execute nixie");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stat = |label: &str| {
+            stdout
+                .lines()
+                .find(|l| l.trim_start().starts_with(label))
+                .unwrap_or_else(|| panic!("{label} stat missing; stdout={stdout}"))
+                .trim()
+                .to_string()
+        };
+        let verdict = stdout
+            .lines()
+            .rev()
+            .find(|l| matches!(l.trim(), "sat" | "unsat" | "unknown"))
+            .map(|l| l.trim().to_string())
+            .unwrap_or_else(|| {
+                panic!(
+                    "verdict line missing (rc={:?}) stdout={stdout} stderr={:?}",
+                    output.status.code(),
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            });
+        (verdict, stat("Conflicts:"), stat("Decisions:"))
+    };
+
+    let (v1, c1a, d1a) = counters("1");
+    let (_v1b, c1b, d1b) = counters("1");
+    let (v2, c2, d2) = counters("2");
+    let (v3, c3, d3) = counters("3");
+    assert_eq!(v1, "sat");
+    assert_eq!(
+        (v2, v3),
+        (v1.clone(), v1.clone()),
+        "a seed never moves the verdict"
+    );
+    assert_eq!((&c1a, &d1a), (&c1b, &d1b), "one seed, one trajectory");
+    assert_ne!((&c1a, &d1a), (&c2, &d2), "two seeds, two trajectories");
+    assert_ne!((&c2, &d2), (&c3, &d3), "a third seed, a third trajectory");
+    assert!(
+        !c1a.ends_with("Conflicts: 0"),
+        "the cell is searched, not propagated away: {c1a}"
+    );
+}
+
 #[test]
 fn interactive_keeps_live_declarations_and_expands_definitions() {
     use std::io::Write;

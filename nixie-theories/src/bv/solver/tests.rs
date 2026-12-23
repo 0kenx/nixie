@@ -828,3 +828,62 @@ fn reset_drops_the_ir_definitions_of_the_var_space_it_discards() {
         "two free vectors are independent"
     );
 }
+
+/// The embedded engine's seed is the configuration's ([`BvConfig::sat_rng_seed`],
+/// the `NIXIE_SAT_SEED` row the orchestrator hands down; issue #294): on a
+/// search this engine has to work for – 16-bit `x² = 1`, `x ≠ 1`, `x ≠ −1`,
+/// `x < 2¹⁵ − 1`, unsat since `x² ≡ 1 (mod 2¹⁶)` leaves `x ∈ {1, 32767,
+/// 32769, 65535}` and every one is excluded – two seeds are two trajectories
+/// and one seed is one, the verdict every seed's.  No other switch of the
+/// orchestrator's table reaches this engine: its configuration is its own,
+/// the seed aside.
+#[test]
+fn the_embedded_engine_searches_the_configured_seed() {
+    // What the engine's switches are without a seed (its own configuration,
+    // the sweep switched off above it): the seed apart, they are the same.
+    let plain = BvSolver::new().sat.config().knobs;
+    assert_eq!(plain.rng_seed, None);
+    let run = |seed: Option<u64>| {
+        let mut s = BvSolver::with_config(BvConfig {
+            sat_rng_seed: seed,
+            ..BvConfig::default()
+        });
+        let mut expected = plain;
+        expected.rng_seed = seed;
+        assert_eq!(s.sat.config().knobs, expected);
+        let w = 16;
+        let (x, sq, one, minus_one, bound) = (
+            TermId::new(1),
+            TermId::new(2),
+            TermId::new(3),
+            TermId::new(4),
+            TermId::new(5),
+        );
+        s.new_bv(x, w);
+        s.bv_mul(sq, x, x);
+        s.assert_const(one, 1, w);
+        s.assert_eq(sq, one);
+        s.assert_neq(x, one);
+        s.assert_const(minus_one, 65_535, w);
+        s.assert_neq(x, minus_one);
+        s.assert_const(bound, 32_767, w);
+        s.assert_ult(x, bound);
+        let result = s.check();
+        let stats = s.sat.stats();
+        assert!(
+            matches!(result, Ok(TheoryResult::Unsat(_))),
+            "every seed refutes it: {result:?}"
+        );
+        (stats.conflicts, stats.decisions)
+    };
+    let unseeded = run(None);
+    let unseeded_again = run(None);
+    let one = run(Some(1));
+    let one_again = run(Some(1));
+    let two = run(Some(2));
+    assert_ne!(unseeded.1, 0, "the engine searches: {unseeded:?}");
+    assert_eq!(unseeded, unseeded_again, "one seed, one trajectory");
+    assert_eq!(one, one_again, "one seed, one trajectory");
+    assert_ne!(one, two, "two seeds, two trajectories: {one:?} vs {two:?}");
+    assert_ne!(unseeded, one, "the default seed is a seed of its own");
+}

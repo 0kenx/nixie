@@ -692,3 +692,23 @@ fn check_assuming_with_core_lra_strict_bounds() {
     let (res2, _) = solver.check_assuming_with_core(&[a_ge_0, b_le_1, c_gt_0], &mut m);
     assert_eq!(res2, SolverResult::Sat);
 }
+
+/// The seed the configuration names is every core's: the embedded CDCL(T)
+/// core reads it from the table the configuration carries into it, and the
+/// orchestrator hands it to the bit-vector engine, whose own configuration
+/// would otherwise name none (issue #294).
+#[test]
+#[allow(clippy::field_reassign_with_default)] // `SatKnobs` has a field of a type private to its crate, so outside it no literal can be written
+fn the_configurations_seed_reaches_the_bit_vector_engine() {
+    let mut sat_knobs = nixie_sat::SatKnobs::default();
+    sat_knobs.rng_seed = Some(7);
+    let seeded = Solver::with_config(SolverConfig {
+        sat_knobs,
+        ..SolverConfig::default()
+    });
+    assert_eq!(seeded.sat.config().knobs.rng_seed, Some(7));
+    assert_eq!(seeded.bv.config().sat_rng_seed, Some(7));
+    let unseeded = Solver::new();
+    assert_eq!(unseeded.sat.config().knobs.rng_seed, None);
+    assert_eq!(unseeded.bv.config().sat_rng_seed, None);
+}
