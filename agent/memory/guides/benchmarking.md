@@ -75,7 +75,13 @@ cost.  See `agent/memory/studies/2026-09-15-env-probe-regression.md`.
 Re-pinning the baseline is a deliberate act: land, cache the binary under
 `precompile/<sha>/`, update `bench/perf_gate/BASELINE`, and say so in the
 commit.  Seed replication (§4, ≥10 seeds) is available via
-`NIXIE_SAT_SEED=<u64>` for effects too small for the single-seed gate.
+`NIXIE_SAT_SEED=<u64>` for effects too small for the single-seed gate: a row
+of the SAT core's knob table (`SatKnobs.rng_seed`), taken by a core at its
+construction on every path that carries the table – the DIMACS paths, the
+SMT path's embedded core and its bit-vector engine alike (#294; before
+2026-12-23 the SMT path ignored it, and a ten-seed record of an SMT cell was
+ten copies of one trajectory).  The value is the xorshift state itself;
+start seeds at 1, since `0` is that state's fixed point and never moves.
 
 ## 2. The rule: every heuristic comparison ships with a matched null
 

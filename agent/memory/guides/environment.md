@@ -35,7 +35,7 @@ Consequences:
 * A **switch** is read only for presence: unset is its default (off).
   A **value** knob's default is the row's.
 
-179 variables, 188 read sites, 7 knob tables, 47 tracing targets.
+180 variables, 189 read sites, 7 knob tables, 47 tracing targets.
 
 ## The three lists
 
@@ -200,6 +200,7 @@ Every variable is in one of three lists (`spec/system/configuration.md` §4 stat
 | `NIXIE_S6_PINNED` | experiment switch | `nixie-theories/src/knobs.rs` `Knobs.s6_pinned` (bool, default `true`) |
 | `NIXIE_SAT_CACHING` | typed | `nixie-sat/src/solver/mod.rs` `SatEnvOverrides.sat_caching` (Option<u8>, default `None`) |
 | `NIXIE_SAT_RELEVANCY` | experiment switch | `nixie-solver/src/knobs.rs` `SolverKnobs.sat_relevancy` (u8, default `0`) |
+| `NIXIE_SAT_SEED` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.rng_seed` (Option<u64>, default `None`) |
 | `NIXIE_SAT_VMTF_FOCUS` | typed | `nixie-solver/src/solver/types.rs` `from_env` (value) |
 | `NIXIE_SBVA` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.sbva` (bool, default `false`) |
 | `NIXIE_SBVA_NULL` | experiment switch | `nixie-sat/src/knobs.rs` `SatKnobs.sbva_null` (bool, default `false`) |

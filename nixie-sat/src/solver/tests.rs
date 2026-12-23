@@ -3374,3 +3374,67 @@ fn substituted_assumption_core_uses_the_callers_literals() {
     assert_eq!(core.len(), 2);
     assert!(core.iter().all(|lit| assumptions.contains(lit)));
 }
+
+/// The configuration's seed is the random stream's from the first solve
+/// (`SatKnobs::rng_seed`, the `NIXIE_SAT_SEED` row, issue #294): two
+/// solvers built in one process with different seeds search different
+/// trajectories of one formula, the same seed the same trajectory, and a
+/// configuration naming none searches the one its default seed names – with
+/// no environment read (ADR 0028).  The counters are the evidence; the
+/// verdict is every seed's, soundness being seed-independent.
+#[test]
+fn the_configurations_seed_is_the_trajectory_from_the_first_solve() {
+    // Deterministic 3-CNF at ratio 4.0 (the CLI's seed-replication cell):
+    // real conflict work and seed-sensitive, away from the phase transition.
+    let mut x: u64 = 0xC0FFEE;
+    let mut next = |r: u64| {
+        x = x
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (x >> 33) % r
+    };
+    let mut cnf: Vec<[Lit; 3]> = Vec::new();
+    for _ in 0..640 {
+        let mut lits = [Lit::pos(Var(0)); 3];
+        for lit in &mut lits {
+            *lit = if next(2) == 0 {
+                Lit::pos(Var(next(160) as u32))
+            } else {
+                Lit::neg(Var(next(160) as u32))
+            };
+        }
+        cnf.push(lits);
+    }
+    let run = |seed: Option<u64>| {
+        let mut s = Solver::with_config(SolverConfig {
+            knobs: SatKnobs {
+                rng_seed: seed,
+                ..SatKnobs::default()
+            },
+            ..SolverConfig::default()
+        });
+        // Taken at construction, before any solve: the state and the seed
+        // the next solve restores are the configuration's.
+        assert_eq!(s.phases.rng_seed, seed.unwrap_or(DEFAULT_RNG_SEED));
+        s.new_vars_bulk(160);
+        for lits in &cnf {
+            s.add_clause(*lits);
+        }
+        let result = s.solve();
+        (result, s.stats().conflicts, s.stats().decisions)
+    };
+    let (verdict, c0, _) = run(None);
+    let (r1, c1a, d1a) = run(Some(1));
+    let (r1b, c1b, d1b) = run(Some(1));
+    let (r2, c2, _) = run(Some(2));
+    let (rd, cd, _) = run(Some(DEFAULT_RNG_SEED));
+    assert_eq!(verdict, SolverResult::Sat);
+    assert!(r1 == verdict && r1b == verdict && r2 == verdict && rd == verdict);
+    assert_eq!((c1a, d1a), (c1b, d1b), "one seed, one trajectory");
+    assert_ne!(c1a, c2, "two seeds, two trajectories ({} vs {})", c1a, c2);
+    assert_ne!(c0, c1a, "the default seed is a seed of its own");
+    assert_eq!(
+        c0, cd,
+        "the default seed, named, is the unseeded trajectory"
+    );
+}

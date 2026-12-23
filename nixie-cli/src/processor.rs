@@ -889,12 +889,11 @@ fn process_single_file(
                     };
                 }
             };
+            // `with_env_overrides` carries the process's knob table, the
+            // `NIXIE_SAT_SEED` row included (seed replication,
+            // agent/memory/guides/benchmarking.md §power): the core takes
+            // its seed at its construction, as the SMT path's core does.
             let mut sat = nixie_sat::Solver::with_config(sat_config.with_env_overrides());
-            if let Ok(seed) = std::env::var("NIXIE_SAT_SEED")
-                && let Ok(seed) = seed.trim().parse::<u64>()
-            {
-                sat.set_rng_seed(seed);
-            }
             sat.new_vars_bulk(flat.num_vars);
             // Bulk-load shape: reserve the id slots and the arena backing
             // from the header counts (the flat stream's exact literal
@@ -1077,15 +1076,12 @@ fn process_single_file(
                     };
                 }
             };
+            // `with_env_overrides` carries the process's knob table, the
+            // `NIXIE_SAT_SEED` row included (seed replication,
+            // agent/memory/guides/benchmarking.md §power – a single
+            // trajectory is one sample of a chaotic system): the core takes
+            // its seed at its construction, as the SMT path's core does.
             let mut sat = nixie_sat::Solver::with_config(sat_config.with_env_overrides());
-            // `NIXIE_SAT_SEED=<u64>`: seed replication for benchmarking
-            // (agent/memory/guides/benchmarking.md - a single trajectory is one sample of
-            // a chaotic system).  Read once per solve, not per decision.
-            if let Ok(seed) = std::env::var("NIXIE_SAT_SEED")
-                && let Ok(seed) = seed.trim().parse::<u64>()
-            {
-                sat.set_rng_seed(seed);
-            }
             for _ in 0..cnf.num_vars {
                 sat.new_var();
             }

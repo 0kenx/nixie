@@ -561,7 +561,10 @@ impl Solver {
     /// across repeated solves.  This is the knob the benchmarking
     /// discipline (agent/memory/guides/benchmarking.md §power) needs for seed
     /// replication: without it, every CLI measurement is a single
-    /// trajectory sample.
+    /// trajectory sample.  The seed a solver starts with is its
+    /// configuration's ([`crate::SatKnobs::rng_seed`], the `NIXIE_SAT_SEED` row,
+    /// applied by [`Solver::with_config`]); this sets it afterwards, on a
+    /// solver already built.
     pub fn set_rng_seed(&mut self, seed: u64) {
         self.phases.rng_seed = seed;
         self.phases.rng_state = seed;

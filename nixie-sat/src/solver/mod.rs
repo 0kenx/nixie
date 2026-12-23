@@ -1837,6 +1837,12 @@ impl Default for Solver {
     }
 }
 
+/// The seed a configuration naming none searches with: the state
+/// [`Solver::with_config`] gives the random stream when
+/// [`SatKnobs::rng_seed`] is unset, so `NIXIE_SAT_SEED=<this value>` is the
+/// unseeded trajectory written out – xorshift64's own historical start.
+pub const DEFAULT_RNG_SEED: u64 = 0x853c_49e6_748f_ea9b;
+
 impl Solver {
     /// Create a new solver
     #[must_use]
@@ -1850,6 +1856,10 @@ impl Solver {
     /// The process's experiment overrides of the SAT configuration are
     /// [`SatEnvOverrides`], applied by whoever builds the configuration for
     /// the user's run ([`SolverConfig::with_env_overrides`]).
+    ///
+    /// The configuration's seed ([`SatKnobs::rng_seed`]) is the random
+    /// stream's from the first solve, as [`Self::set_rng_seed`] would set
+    /// it; a configuration naming none searches [`DEFAULT_RNG_SEED`].
     #[must_use]
     pub fn with_config(config: SolverConfig) -> Self {
         let chrono_enabled = config.enable_chronological_backtrack;
@@ -1857,6 +1867,9 @@ impl Solver {
         let chrono_always = config.chrono_always;
         let _stabilize_base = config.stabilize_base;
         let elim_interval = config.elim_interval;
+        // The random stream's seed is the configuration's (ADR 0028), the
+        // row every front end carries into the core it builds.
+        let rng_seed = config.knobs.rng_seed.unwrap_or(DEFAULT_RNG_SEED);
         // The watch-list representation and the scan's probe snapshot are
         // chosen at construction from the configuration's knobs (ADR 0028).
         let csr_mode = CsrMode::from_knobs(&config.knobs);
@@ -1969,8 +1982,8 @@ impl Solver {
                 lim_rephase: 0,
                 rephase_rounds: [0, 0],
                 last_walk_ticks: 0,
-                rng_state: 0x853c_49e6_748f_ea9b, // Random seed
-                rng_seed: 0x853c_49e6_748f_ea9b,
+                rng_state: rng_seed,
+                rng_seed,
                 rephase_skipped: false,
             },
             vmtf: VMTF::new(0),

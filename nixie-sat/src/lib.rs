@@ -349,9 +349,9 @@ pub use preprocessing_core::Preprocessor;
 #[cfg(feature = "bcp-work")]
 pub use solver::PropagationWork;
 pub use solver::{
-    BoxedBranchingHeuristic, BranchingHeuristic, RestartStrategy, SatEnvOverrides, SearchPoll,
-    SearchProgress, Solver, SolverConfig, SolverError, SolverResult, SolverStats, TheoryCallback,
-    TheoryCheckResult, boxed_heuristic,
+    BoxedBranchingHeuristic, BranchingHeuristic, DEFAULT_RNG_SEED, RestartStrategy,
+    SatEnvOverrides, SearchPoll, SearchProgress, Solver, SolverConfig, SolverError, SolverResult,
+    SolverStats, TheoryCallback, TheoryCheckResult, boxed_heuristic,
 };
 pub use stabilization::{
     SearchMode, StabilizationConfig, StabilizationManager, StabilizationStats,

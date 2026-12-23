@@ -523,6 +523,9 @@ impl Solver {
             mbqi
         };
         let theory_knobs = config.theory_knobs;
+        // The seed the configuration names is the bit-vector engine's too
+        // (issue #294): one `NIXIE_SAT_SEED`, every core this solver builds.
+        let sat_rng_seed = config.sat_knobs.rng_seed;
 
         // Note: The following features are controlled by the SAT solver's preprocessor
         // and clause management systems. We pass the configuration but the actual
@@ -609,6 +612,7 @@ impl Solver {
             arith: ArithSolver::mixed_with_knobs(theory_knobs),
             bv: BvSolver::with_config(BvConfig {
                 knobs: theory_knobs,
+                sat_rng_seed,
                 ..BvConfig::default()
             }),
             diff: nixie_theories::DiffLogicSolver::new(true),

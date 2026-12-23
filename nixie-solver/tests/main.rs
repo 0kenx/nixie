@@ -289,6 +289,8 @@ mod repro_disjunctive_lia;
 mod rounding_mode_first_class;
 #[path = "s10_dead_modules.rs"]
 mod s10_dead_modules;
+#[path = "sat_seed_replication.rs"]
+mod sat_seed_replication;
 #[path = "scaled_row_canonicalization.rs"]
 mod scaled_row_canonicalization;
 #[path = "scope_leak_hazard.rs"]
