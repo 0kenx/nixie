@@ -28,15 +28,17 @@
 //! # Threads
 //!
 //! The threads of a search share one tree per check. It only grows, each
-//! link of it set once ([`OnceLock`]), so a walk takes no lock and writes
-//! nothing another thread reads.
+//! link of it set once, so a walk takes no lock and writes nothing another
+//! thread reads. A link is the number of a branch on a `Shelf`, and an answer
+//! the number of a value ([`Distinct`]): a search keeps millions of paths, and
+//! most differ from another in one answer.
 
 use crate::eval::{BuildHasher, Env, Map};
 use crate::kera::Name;
 use crate::value::Value;
 use std::hash::{BuildHasher as _, Hash, Hasher};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// The most reads a kept check has: one that read more is evaluated again.
 const MAX_READS: usize = 256;
@@ -47,10 +49,6 @@ const MAX_TRACE: usize = 16 * MAX_READS;
 
 /// The distinct reads a recorder remembers between evaluations.
 const MAX_KNOWN: usize = 1 << 13;
-
-/// The most bytes the trees of a search hold together. Past it they are read
-/// and no longer grow.
-const MAX_BYTES: usize = 1 << 25;
 
 /// The most branches of one test walked to find an answer: past it, answers
 /// are not kept. A branch is found by the bits of a hash, so only a hash
@@ -96,6 +94,260 @@ enum Answer<'a> {
     Bool(bool),
 }
 
+/// What is known of the values a thread asks about: the hash of each, and its
+/// number among the [`Distinct`]. A state is asked the same reads for many
+/// terms, and a value may be a table of hundreds: it is read once.
+///
+/// A value is known by its address, which is no other's while it is held.
+pub struct Hashes {
+    slots: Box<[Slot]>,
+}
+
+#[derive(Default, Clone)]
+struct Slot {
+    /// The address, and whether of the domain alone.
+    at: usize,
+    /// The value, held for its address to stay its own.
+    _held: Option<Value>,
+    hash: u32,
+    number: u32,
+}
+
+/// The slots of [`Hashes`].
+const SLOTS: usize = 1 << 9;
+
+impl Default for Hashes {
+    fn default() -> Self {
+        Self {
+            slots: vec![Slot::default(); SLOTS].into(),
+        }
+    }
+}
+
+impl std::fmt::Debug for Hashes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Hashes({} slots)", self.slots.len())
+    }
+}
+
+/// An answer being looked for: its hash, its number if that is known, and
+/// where to write the number down.
+struct Asked<'a> {
+    answer: Answer<'a>,
+    hash: u32,
+    number: u32,
+    slot: Option<usize>,
+}
+
+impl Hashes {
+    /// What is known of `answer`; from now on too, if the state holds it.
+    #[allow(clippy::cast_possible_truncation)]
+    fn ask<'a>(&mut self, answer: Answer<'a>, held: bool) -> Asked<'a> {
+        // The domain of a function is told from the function by a bit that
+        // an address leaves free.
+        let of = match &answer {
+            Answer::Value(v) => Some((*v, 0)),
+            Answer::Domain(v) => Some((*v, 1)),
+            Answer::Bool(_) => None,
+        };
+        let at = of.and_then(|(v, domain)| match crate::memo::Ident::of(v) {
+            Some(crate::memo::Ident::At(at)) => Some((v, at | domain)),
+            _ => None,
+        });
+        let Some((v, at)) = at else {
+            let hash = answer.hash();
+            return Asked {
+                answer,
+                hash,
+                number: 0,
+                slot: None,
+            };
+        };
+        let i = (BuildHasher::default().hash_one(at) >> 32) as usize % SLOTS;
+        if self.slots[i].at != at {
+            let hash = answer.hash();
+            if !held {
+                return Asked {
+                    answer,
+                    hash,
+                    number: 0,
+                    slot: None,
+                };
+            }
+            self.slots[i] = Slot {
+                at,
+                _held: Some(v.clone()),
+                hash,
+                number: 0,
+            };
+        }
+        Asked {
+            answer,
+            hash: self.slots[i].hash,
+            number: self.slots[i].number,
+            slot: Some(i),
+        }
+    }
+
+    /// The answer asked is the value of this number.
+    fn learn(&mut self, asked: &mut Asked<'_>, number: u32) {
+        asked.number = number;
+        if let Some(i) = asked.slot {
+            self.slots[i].number = number;
+        }
+    }
+}
+
+/// Things numbered from 1 as they were put in, each set once and read without
+/// a lock.
+struct Shelf<T> {
+    chunks: Box<[OnceLock<Box<[OnceLock<T>]>>]>,
+    len: AtomicU32,
+}
+
+const CHUNK: usize = 1 << 12;
+const CHUNKS: usize = 1 << 13;
+
+impl<T> Default for Shelf<T> {
+    fn default() -> Self {
+        Self {
+            chunks: (0..CHUNKS).map(|_| OnceLock::new()).collect(),
+            len: AtomicU32::new(0),
+        }
+    }
+}
+
+impl<T> Shelf<T> {
+    /// The number of `x`, put in; `None` where there is no room.
+    fn put(&self, x: T) -> Option<u32> {
+        // It stops well short of coming round.
+        if self.len.load(Ordering::Relaxed) as usize >= CHUNK * (CHUNKS - 1) {
+            return None;
+        }
+        let i = self.len.fetch_add(1, Ordering::Relaxed);
+        let chunk = self
+            .chunks
+            .get(i as usize / CHUNK)?
+            .get_or_init(|| (0..CHUNK).map(|_| OnceLock::new()).collect());
+        chunk[i as usize % CHUNK].set(x).ok()?;
+        Some(i + 1)
+    }
+
+    fn get(&self, number: u32) -> Option<&T> {
+        let i = number.checked_sub(1)? as usize;
+        self.chunks.get(i / CHUNK)?.get()?[i % CHUNK].get()
+    }
+}
+
+/// The values kept, one of each: what a thousand paths answer alike they
+/// answer with one value. A path's own copy would be held for nothing, and
+/// the states of a search are made anew each time, copies and all.
+///
+/// The bytes of all a search keeps by reads are counted here, and bounded:
+/// past the bound what is kept is read and no longer grows.
+pub struct Distinct {
+    values: Shelf<Value>,
+    /// Their hashes and numbers.
+    shards: [Mutex<hashbrown::HashTable<(u32, u32)>>; 16],
+    bytes: AtomicUsize,
+    most: usize,
+}
+
+impl std::fmt::Debug for Distinct {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Distinct({} bytes)", self.memory())
+    }
+}
+
+impl Distinct {
+    /// Room for `most` bytes.
+    #[must_use]
+    pub fn new(most: usize) -> Self {
+        Self {
+            values: Shelf::default(),
+            shards: Default::default(),
+            bytes: AtomicUsize::new(0),
+            most,
+        }
+    }
+
+    /// The bytes held by the values and by the trees that answer with them.
+    #[must_use]
+    pub fn memory(&self) -> usize {
+        self.bytes.load(Ordering::Relaxed)
+    }
+
+    /// Whether there is no room left.
+    #[must_use]
+    pub fn full(&self) -> bool {
+        self.memory() >= self.most
+    }
+
+    /// Count `bytes` more as held.
+    pub fn add(&self, bytes: usize) {
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// The number of the value that `is` the one of this hash; `make`'s if
+    /// none is.
+    fn one(
+        &self,
+        hash: u32,
+        is: impl Fn(&Value) -> bool,
+        make: impl FnOnce() -> Value,
+    ) -> Option<u32> {
+        let mut shard = self.shards[hash as usize % self.shards.len()]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let found = shard.find(u64::from(hash), |(h, i)| {
+            *h == hash && self.values.get(*i).is_some_and(&is)
+        });
+        if let Some((_, i)) = found {
+            return Some(*i);
+        }
+        let v = make();
+        let own = match &v {
+            Value::Set(m) => m.len() * size_of::<Value>(),
+            Value::Tuple(xs) => xs.len() * size_of::<Value>(),
+            Value::Record(fs) => fs.len() * size_of::<(Name, Value)>(),
+            Value::Fun(m) => m.len() * size_of::<(Value, Value)>(),
+            _ => 0,
+        };
+        let i = self.values.put(v)?;
+        self.add(own + size_of::<OnceLock<Value>>() + size_of::<(u32, u32)>());
+        shard.insert_unique(u64::from(hash), (hash, i), |(h, _)| u64::from(*h));
+        Some(i)
+    }
+
+    /// The number `v` is kept by, from now on if it was not. A record is not
+    /// taken for the function it equals, which is written otherwise.
+    #[must_use]
+    pub fn number(&self, v: &Value) -> Option<u32> {
+        let kind = std::mem::discriminant(v);
+        self.one(
+            Answer::Value(v).hash(),
+            |w| std::mem::discriminant(w) == kind && w == v,
+            || v.clone(),
+        )
+    }
+
+    /// The value of this number.
+    #[must_use]
+    pub fn value(&self, number: u32) -> Option<&Value> {
+        self.values.get(number)
+    }
+
+    /// The number `asked` is kept by, from now on if it was not.
+    fn kept(&self, asked: &mut Asked<'_>, hashes: &mut Hashes) -> Option<u32> {
+        if asked.number == 0 {
+            let answer = &asked.answer;
+            let i = self.one(asked.hash, |w| answer.is(w), || answer.kept())?;
+            hashes.learn(asked, i);
+        }
+        Some(asked.number)
+    }
+}
+
 impl Answer<'_> {
     #[allow(clippy::cast_possible_truncation)]
     fn hash(&self) -> u32 {
@@ -128,10 +380,11 @@ impl Answer<'_> {
         }
     }
 
+    /// The answer as a value to compare another with.
     fn kept(&self) -> Value {
         match self {
-            Self::Value(v) | Self::Domain(v) => Value::clone(v),
             Self::Bool(b) => Value::Bool(*b),
+            Self::Value(v) | Self::Domain(v) => Value::clone(v),
         }
     }
 }
@@ -207,6 +460,12 @@ pub(crate) struct Recorder {
     /// Which listing of distinct reads is under way ([`Known::listed`]).
     listing: u64,
     by_hash: hashbrown::HashTable<u32>,
+    /// Whether the reads are of an action's walk, which makes the step's
+    /// second state from the first: what it reads of the second it has read
+    /// of the first already, but for the variables in `same`.
+    walk: bool,
+    /// The variables the walk has left as they were, where it stands.
+    same: Vec<Name>,
 }
 
 impl Recorder {
@@ -218,6 +477,8 @@ impl Recorder {
 
     fn start(&mut self) {
         self.on = true;
+        self.walk = false;
+        self.same.clear();
         self.over = false;
         self.trace.clear();
         self.mark = 0;
@@ -297,6 +558,17 @@ impl Recorder {
         if !self.on() {
             return;
         }
+        let (primed, part) = if self.walk && primed {
+            match (self.same.contains(var), part) {
+                // It is the variable as it was, read here for the first time.
+                (true, Part::Same) => return,
+                (true, part) => (false, part),
+                (false, Part::Same) => (false, Part::Whole),
+                (false, _) => return,
+            }
+        } else {
+            (primed, part)
+        };
         let hash = Read::hash_of(var, primed, path, &part);
         let i = self.number(
             hash,
@@ -371,75 +643,108 @@ impl Recorder {
     }
 }
 
-/// One read of an evaluation that held, and its answer there.
+/// One read of an evaluation, and the number of its answer there.
 ///
 /// An evaluation differs from those before it in one answer, and from there
 /// on is mostly by itself: what follows is one array ([`Path`]), not a node
 /// and a pointer per read.
 struct Test {
     read: Arc<Read>,
-    answer: Value,
     hash: u32,
-    /// The answers of other evaluations.
-    others: OnceLock<Box<Branch>>,
+    answer: u32,
+    /// The answers of other evaluations: the number of a [`Branch`], or 0.
+    others: AtomicU32,
 }
 
-/// The reads left of an evaluation, in order. Past the last the check holds.
-type Path = Box<[Test]>;
+/// The reads left of an evaluation, in order, and what it came to.
+struct Path<T> {
+    tests: Box<[Test]>,
+    end: T,
+}
 
 /// Another answer to a test, and what was read then.
-struct Branch {
+struct Branch<T> {
     hash: u32,
-    answer: Value,
-    then: Path,
+    answer: u32,
     /// The test's other answers, by the next bit of their hashes.
-    others: [OnceLock<Box<Branch>>; 2],
+    others: [AtomicU32; 2],
+    then: Path<T>,
 }
 
-/// The evaluations of one check that held, by what they read.
-#[derive(Default)]
-struct Tree(OnceLock<Path>);
+/// The evaluations of one term, by what they read, each with what it came to:
+/// for a check, that it held. Its branches are among those of its [`Trees`].
+pub struct Tree<T>(OnceLock<Path<T>>);
 
-impl Drop for Tree {
-    /// With a stack of its own: a path is hundreds of tests long, each with
-    /// branches.
-    fn drop(&mut self) {
-        let mut paths: Vec<Path> = self.0.take().into_iter().collect();
-        let mut stack: Vec<Box<Branch>> = Vec::new();
-        while let Some(mut path) = paths.pop() {
-            stack.extend(path.iter_mut().filter_map(|t| t.others.take()));
-            while let Some(mut b) = stack.pop() {
-                stack.extend(b.others.iter_mut().filter_map(OnceLock::take));
-                paths.push(std::mem::take(&mut b.then));
-            }
-        }
+impl<T> Default for Tree<T> {
+    fn default() -> Self {
+        Self(OnceLock::new())
     }
 }
 
+/// What trees are made of: the branches of all, and the values that answer.
+pub struct Trees<T> {
+    branches: Shelf<Branch<T>>,
+    values: Arc<Distinct>,
+}
+
 /// Where a walk of a test's answers ended.
-enum Found<'t> {
+enum Found<'t, T> {
     /// The path's own answer: the next test is the path's next.
     Along,
     /// Another's, and its path.
-    Aside(&'t Path),
+    Aside(&'t Path<T>),
     /// Not there: where it would go.
-    Free(&'t OnceLock<Box<Branch>>),
+    Free(&'t AtomicU32),
     /// Nor any room for it.
     Full,
 }
 
-impl Test {
-    fn find(&self, answer: &Answer<'_>, hash: u32) -> Found<'_> {
-        if self.hash == hash && answer.is(&self.answer) {
+impl<T> Trees<T> {
+    /// No branches yet, over `values`.
+    #[must_use]
+    pub fn new(values: Arc<Distinct>) -> Self {
+        Self {
+            branches: Shelf::default(),
+            values,
+        }
+    }
+
+    /// The values that answer, and the count of the bytes held.
+    #[must_use]
+    pub fn values(&self) -> &Arc<Distinct> {
+        &self.values
+    }
+
+    /// Whether the answer kept by `number`, of `hash`, is the one asked.
+    fn is(&self, asked: &mut Asked<'_>, hashes: &mut Hashes, hash: u32, number: u32) -> bool {
+        if asked.hash != hash {
+            return false;
+        }
+        if asked.number != 0 {
+            return asked.number == number;
+        }
+        let is = self
+            .values
+            .value(number)
+            .is_some_and(|v| asked.answer.is(v));
+        if is {
+            hashes.learn(asked, number);
+        }
+        is
+    }
+
+    fn at<'t>(&'t self, t: &'t Test, asked: &mut Asked<'_>, hashes: &mut Hashes) -> Found<'t, T> {
+        if self.is(asked, hashes, t.hash, t.answer) {
             return Found::Along;
         }
-        let mut link = &self.others;
-        let mut bits = hash;
+        let mut link = &t.others;
+        let mut bits = asked.hash;
         for _ in 0..MAX_WALK {
-            let Some(b) = link.get() else {
+            // Set after the branch was put in, which `Shelf` shows to all.
+            let Some(b) = self.branches.get(link.load(Ordering::Acquire)) else {
                 return Found::Free(link);
             };
-            if b.hash == hash && answer.is(&b.answer) {
+            if self.is(asked, hashes, b.hash, b.answer) {
                 return Found::Aside(&b.then);
             }
             link = &b.others[(bits & 1) as usize];
@@ -447,62 +752,79 @@ impl Test {
         }
         Found::Full
     }
-}
 
-/// The path of `reads`, as this state answers them.
-fn path<'r>(
-    reads: impl Iterator<Item = &'r Arc<Read>>,
-    env: &Env,
-    next: Option<&Env>,
-) -> Option<Path> {
-    reads
-        .map(|r| {
-            let answer = r.answer(env, next)?;
-            Some(Test {
-                read: Arc::clone(r),
-                answer: answer.kept(),
-                hash: answer.hash(),
-                others: OnceLock::new(),
+    /// The path of `reads`, as this state answers them.
+    fn path<'r>(
+        &self,
+        reads: impl Iterator<Item = &'r Arc<Read>>,
+        end: T,
+        env: &Env,
+        next: Option<&Env>,
+        hashes: &mut Hashes,
+    ) -> Option<Path<T>> {
+        let tests = reads
+            .map(|r| {
+                let mut asked = hashes.ask(r.answer(env, next)?, !r.primed);
+                Some(Test {
+                    read: Arc::clone(r),
+                    hash: asked.hash,
+                    answer: self.values.kept(&mut asked, hashes)?,
+                    others: AtomicU32::new(0),
+                })
             })
-        })
-        .collect()
-}
+            .collect::<Option<Box<[Test]>>>()?;
+        self.values.add(size_of_val::<[_]>(&tests));
+        Some(Path { tests, end })
+    }
 
-impl Tree {
-    /// Whether an evaluation that held read of this state, or step, what the
-    /// check would read; and how many tests that took.
-    fn holds(&self, env: &Env, next: Option<&Env>) -> (bool, usize) {
-        let Some(root) = self.0.get() else {
-            return (false, 0);
+    /// What an evaluation of `tree`'s term came to that read of this state, or
+    /// step, what one made here would read; and how many tests that took.
+    #[must_use]
+    pub fn find<'t>(
+        &'t self,
+        tree: &'t Tree<T>,
+        env: &Env,
+        next: Option<&Env>,
+        hashes: &mut Hashes,
+    ) -> (Option<&'t T>, usize) {
+        let Some(root) = tree.0.get() else {
+            return (None, 0);
         };
-        let mut rest = root.iter();
+        let mut rest = root.tests.iter();
+        let mut end = &root.end;
         let mut tests = 0;
         while let Some(t) = rest.next() {
             tests += 1;
             let Some(answer) = t.read.answer(env, next) else {
-                return (false, tests);
+                return (None, tests);
             };
-            match t.find(&answer, answer.hash()) {
+            let mut asked = hashes.ask(answer, !t.read.primed);
+            match self.at(t, &mut asked, hashes) {
                 Found::Along => {}
-                Found::Aside(path) => rest = path.iter(),
-                Found::Free(_) | Found::Full => return (false, tests),
+                Found::Aside(path) => (rest, end) = (path.tests.iter(), &path.end),
+                Found::Free(_) | Found::Full => return (None, tests),
             }
         }
-        (true, tests)
+        (Some(end), tests)
     }
 
-    /// Keep that the check held here, having read `reads`: the bytes it
-    /// took. Where another thread keeps something in the same place first,
-    /// this evaluation is kept when it is next made.
-    fn keep(&self, reads: &[Arc<Read>], env: &Env, next: Option<&Env>) -> usize {
-        let Some(root) = self.0.get() else {
-            let Some(path) = path(reads.iter(), env, next) else {
-                return 0;
-            };
-            let bytes = size_of_val::<[Test]>(&path);
-            return if self.0.set(path).is_ok() { bytes } else { 0 };
+    /// Keep that an evaluation here of `tree`'s term read `reads` and came to
+    /// `end`: whether it was kept.
+    pub fn keep(
+        &self,
+        tree: &Tree<T>,
+        reads: &[Arc<Read>],
+        end: T,
+        env: &Env,
+        next: Option<&Env>,
+        hashes: &mut Hashes,
+    ) -> bool {
+        let Some(root) = tree.0.get() else {
+            return self
+                .path(reads.iter(), end, env, next, hashes)
+                .is_some_and(|path| tree.0.set(path).is_ok());
         };
-        let mut rest = root.iter();
+        let mut rest = root.tests.iter();
         // The evaluation's reads the walk has met in their order, and the
         // tests it met that were not the next of them.
         let mut met = 0;
@@ -514,43 +836,47 @@ impl Tree {
                 apart.push(&t.read);
             }
             let Some(answer) = t.read.answer(env, next) else {
-                return 0;
+                return false;
             };
-            let hash = answer.hash();
-            match t.find(&answer, hash) {
+            let mut asked = hashes.ask(answer, !t.read.primed);
+            match self.at(t, &mut asked, hashes) {
                 Found::Along => {}
-                Found::Aside(path) => rest = path.iter(),
-                Found::Full => return 0,
+                Found::Aside(path) => rest = path.tests.iter(),
+                Found::Full => return false,
                 Found::Free(link) => {
+                    let Some(answer) = self.values.kept(&mut asked, hashes) else {
+                        return false;
+                    };
                     let left = reads[met..].iter().filter(|r| !apart.contains(r));
-                    let Some(then) = path(left, env, next) else {
-                        return 0;
+                    let Some(then) = self.path(left, end, env, next, hashes) else {
+                        return false;
                     };
-                    let bytes = size_of::<Branch>() + size_of_val::<[Test]>(&then);
-                    let branch = Branch {
-                        hash,
-                        answer: answer.kept(),
-                        then,
-                        others: Default::default(),
-                    };
-                    return if link.set(Box::new(branch)).is_ok() {
-                        bytes
-                    } else {
-                        0
-                    };
+                    self.values.add(size_of::<OnceLock<Branch<T>>>());
+                    // Another thread may have been first: its branch stands.
+                    return self
+                        .branches
+                        .put(Branch {
+                            hash: asked.hash,
+                            answer,
+                            others: Default::default(),
+                            then,
+                        })
+                        .is_some_and(|i| {
+                            link.compare_exchange(0, i, Ordering::Release, Ordering::Relaxed)
+                                .is_ok()
+                        });
                 }
             }
         }
-        0
+        false
     }
 }
 
 /// The checks of a search, by number: the evaluations of each that held, by
 /// what they read. Shared by the search's threads.
-#[derive(Default)]
 pub struct Checks {
-    trees: Vec<Tree>,
-    bytes: AtomicUsize,
+    trees: Vec<Tree<()>>,
+    of: Trees<()>,
 }
 
 impl std::fmt::Debug for Checks {
@@ -565,34 +891,52 @@ impl std::fmt::Debug for Checks {
 }
 
 impl Checks {
-    /// `n` checks, nothing kept of any.
+    /// `n` checks, nothing kept of any, and room for `most` bytes.
     #[must_use]
-    pub fn new(n: usize) -> Self {
+    pub fn new(n: usize, most: usize) -> Self {
         Self {
             trees: (0..n).map(|_| Tree::default()).collect(),
-            bytes: AtomicUsize::new(0),
+            of: Trees::new(Arc::new(Distinct::new(most))),
         }
     }
 
-    /// The bytes the trees hold, but for what their answers share with the
-    /// states they are of.
+    /// The values the trees' answers are, for others to share.
+    #[must_use]
+    pub fn values(&self) -> &Arc<Distinct> {
+        self.of.values()
+    }
+
+    /// The bytes held, with what else is counted with [`Self::values`].
     #[must_use]
     pub fn memory(&self) -> usize {
-        self.bytes.load(Ordering::Relaxed)
+        self.values().memory()
     }
 
     /// Whether check `i` held of a state, or a step to `next`, that answers
     /// its reads as this one does; and how many reads were tried.
     #[must_use]
-    pub fn holds(&self, i: usize, env: &Env, next: Option<&Env>) -> (bool, usize) {
-        self.trees[i].holds(env, next)
+    pub fn holds(
+        &self,
+        i: usize,
+        env: &Env,
+        next: Option<&Env>,
+        hashes: &mut Hashes,
+    ) -> (bool, usize) {
+        let (known, tests) = self.of.find(&self.trees[i], env, next, hashes);
+        (known.is_some(), tests)
     }
 
     /// Keep that check `i` held here, having read `reads`.
-    pub fn keep(&self, i: usize, reads: &[Arc<Read>], env: &Env, next: Option<&Env>) {
-        if self.memory() < MAX_BYTES {
-            let bytes = self.trees[i].keep(reads, env, next);
-            self.bytes.fetch_add(bytes, Ordering::Relaxed);
+    pub fn keep(
+        &self,
+        i: usize,
+        reads: &[Arc<Read>],
+        env: &Env,
+        next: Option<&Env>,
+        hashes: &mut Hashes,
+    ) {
+        if !self.values().full() {
+            self.of.keep(&self.trees[i], reads, (), env, next, hashes);
         }
     }
 }
@@ -602,6 +946,35 @@ impl crate::Evaluator {
     /// until [`Self::recorded`].
     pub fn record(&mut self) {
         self.reads.start();
+    }
+
+    /// [`Self::record`], of the walk of an action, which assigns the primed
+    /// variables as it goes: only the unprimed are read. One the walk leaves
+    /// as it was is no read of it ([`Self::left_as_it_was`]).
+    pub fn record_walk(&mut self) {
+        self.reads.start();
+        self.reads.walk = true;
+    }
+
+    /// The walk being recorded has assigned `x' = x`, and what it reads of
+    /// `x'` from here on it reads of `x`.
+    pub fn left_as_it_was(&mut self, x: &Name) {
+        if self.reads.walk {
+            self.reads.same.push(x.clone());
+        }
+    }
+
+    /// The walk has taken its assignment of `x'` back.
+    pub fn unassigned(&mut self, x: &Name) {
+        if let Some(i) = self.reads.same.iter().rposition(|n| n == x) {
+            self.reads.same.swap_remove(i);
+        }
+    }
+
+    /// Whether the walk being recorded has left `x` as it was.
+    #[must_use]
+    pub fn is_as_it_was(&self, x: &Name) -> bool {
+        self.reads.same.contains(x)
     }
 
     /// Stop recording: what was read, in order; `None` where it was too much
@@ -616,7 +989,7 @@ pub(crate) type Calls = Map<(String, Vec<Value>), (Value, Log)>;
 
 #[cfg(test)]
 mod tests {
-    use super::Checks;
+    use super::{Checks, Hashes};
     use crate::eval::{Env, Evaluator, Set};
     use crate::kera::{CmpOp, Kera, KeraRef, Name};
     use crate::value::Value;
@@ -670,7 +1043,7 @@ mod tests {
     /// were kept, each held against an evaluation of its own.
     fn kept(term: &KeraRef, step: bool) -> usize {
         let vars: Arc<Set<Name>> = Arc::new(["f", "i", "s"].map(Name::from).into_iter().collect());
-        let checks = Checks::new(1);
+        let checks = Checks::new(1, 1 << 25);
         let mut ev = Evaluator::new();
         ev.set_call_memo(true);
         let states = states();
@@ -684,7 +1057,10 @@ mod tests {
             for next in &nexts {
                 let (mut env, mut next) = (env.clone(), next.clone());
                 let truth = Evaluator::new().eval_in(term, &mut env, next.as_mut(), &vars);
-                if checks.holds(0, &env, next.as_ref()).0 {
+                if checks
+                    .holds(0, &env, next.as_ref(), &mut Hashes::default())
+                    .0
+                {
                     assert_eq!(
                         truth,
                         Ok(Value::Bool(true)),
@@ -699,8 +1075,19 @@ mod tests {
                 let reads = ev.recorded();
                 assert_eq!(recorded, truth, "recording changes nothing");
                 if truth == Ok(Value::Bool(true)) {
-                    checks.keep(0, &reads.expect("few reads"), &env, next.as_ref());
-                    assert!(checks.holds(0, &env, next.as_ref()).0, "kept is found");
+                    checks.keep(
+                        0,
+                        &reads.expect("few reads"),
+                        &env,
+                        next.as_ref(),
+                        &mut Hashes::default(),
+                    );
+                    assert!(
+                        checks
+                            .holds(0, &env, next.as_ref(), &mut Hashes::default())
+                            .0,
+                        "kept is found"
+                    );
                 }
             }
         }
@@ -790,7 +1177,7 @@ mod tests {
     #[test]
     fn threads_grow_one_tree() {
         let vars: Arc<Set<Name>> = Arc::new(["f", "i", "s"].map(Name::from).into_iter().collect());
-        let checks = Checks::new(1);
+        let checks = Checks::new(1, 1 << 25);
         std::thread::scope(|scope| {
             for w in 0..4 {
                 let (checks, vars) = (&checks, &vars);
@@ -801,11 +1188,11 @@ mod tests {
                     let mut states = states();
                     states.rotate_left(w * 7);
                     for env in &mut states {
-                        if !checks.holds(0, env, None).0 {
+                        if !checks.holds(0, env, None, &mut Hashes::default()).0 {
                             ev.record();
                             assert_eq!(ev.eval_in(&term, env, None, vars), Ok(Value::Bool(true)));
                             let reads = ev.recorded().expect("one read");
-                            checks.keep(0, &reads, env, None);
+                            checks.keep(0, &reads, env, None, &mut Hashes::default());
                         }
                     }
                 });
@@ -813,7 +1200,7 @@ mod tests {
         });
         // One answer per value of `s`, whichever thread met it first.
         for env in &states() {
-            assert!(checks.holds(0, env, None).0);
+            assert!(checks.holds(0, env, None, &mut Hashes::default()).0);
         }
         // The first with the entry read after it, the others with theirs.
         assert!(checks.memory() > 0 && checks.memory() < 1 << 10);

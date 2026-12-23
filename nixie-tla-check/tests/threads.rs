@@ -507,6 +507,80 @@ fn what_a_property_says_of_the_start_is_read_of_every_initial_state() {
     assert!(!reports[0].contains("n = 0"), "{}", reports[0]);
 }
 
+/// Actions whose steps are known from states that answered them alike: found
+/// disabled, leaving a variable as it was and then reading it primed, with a
+/// value between the action and its choices, choosing a successor's value,
+/// and assigning one variable by another's.
+const STEPS: &str = r#"
+---- MODULE Steps ----
+EXTENDS Naturals
+CONSTANTS N
+VARIABLES at, box, turn, n
+vars == <<at, box, turn, n>>
+P == {"p", "q"}
+Init == at = [w \in P |-> 0] /\ box = {} /\ turn = "p" /\ n = 0
+\* `at'` is read after it was left as it was: a read of `at`.
+Mark(w) == /\ turn = w /\ UNCHANGED <<at, box>>
+           /\ n' = IF at'[w] = N THEN 0 ELSE n
+           /\ turn' = CHOOSE v \in P : v # w
+\* A value between the action and its choice.
+Move(w) == LET d == at[w] + 1 IN
+           \/ d <= N /\ at' = [at EXCEPT ![w] = d] /\ UNCHANGED <<box, turn, n>>
+           \/ d > N /\ w \notin box /\ box' = box \cup {w} /\ UNCHANGED <<at, turn, n>>
+\* A choice of the successor's value, and a guard on what was chosen.
+Count == /\ n < 3 /\ n' \in {n, n + 1, n + 2} /\ n' # n /\ n' <= 3
+         /\ \E w \in P : at[w] > n /\ at' = [at EXCEPT ![w] = @ - 1]
+         /\ UNCHANGED <<box, turn>>
+\* An assignment made of another.
+Reset == box = P /\ at' = [w \in P |-> n] /\ n' = at'["p"] /\ box' = {} /\ UNCHANGED turn
+Next == (\E w \in P : Mark(w) \/ Move(w)) \/ Count \/ (n <= N /\ Reset)
+Spec == Init /\ [][Next]_vars
+TypeOK == at \in [P -> 0..N] /\ box \subseteq P /\ turn \in P /\ n \in 0..3
+Far == ~(box = P /\ n = 3 /\ at["p"] = 0 /\ turn = "q")
+Slow == [][n' <= n + 1 \/ at["q"] < N]_vars
+====
+"#;
+
+#[test]
+fn the_steps_of_an_action_known_by_what_it_read_are_those_it_takes() {
+    // TLC: `1791 states generated, 420 distinct states found`, `The depth of
+    // the complete state graph search is 19.`
+    let runs = everywhere(
+        STEPS,
+        "CONSTANT N = 3\nSPECIFICATION Spec\nINVARIANT TypeOK\nCHECK_DEADLOCK FALSE\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("NoError"), "{}", reports[0]);
+    assert!(
+        reports[0].contains("; states 420 generated 1791 depth 19"),
+        "{}",
+        reports[0]
+    );
+
+    // TLC: `Invariant Far is violated.`, by a behaviour of 16 states; and
+    // `Action property Slow is violated.`, by one of 5. The first is State 0.
+    for (cfg, said_first, last) in [
+        (
+            "CONSTANT N = 3\nSPECIFICATION Spec\nINVARIANTS TypeOK Far\nCHECK_DEADLOCK FALSE\n",
+            "Invariant Far\n",
+            15,
+        ),
+        (
+            "CONSTANT N = 3\nSPECIFICATION Spec\nPROPERTY Slow\nCHECK_DEADLOCK FALSE\n",
+            "Safety Slow on a step true\n",
+            4,
+        ),
+    ] {
+        let runs = everywhere(STEPS, cfg);
+        agree(&runs);
+        let reports = said(&runs);
+        assert!(reports[0].starts_with(said_first), "{}", reports[0]);
+        let has = |n: usize| reports[0].contains(&format!("State {n}:\n"));
+        assert!(has(last) && !has(last + 1), "{}", reports[0]);
+    }
+}
+
 /// One module through three instances, whose definitions without parameters
 /// are each read more than once: what one means is its instance's.
 const PARTS: &str = r#"

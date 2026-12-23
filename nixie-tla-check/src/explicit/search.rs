@@ -55,7 +55,7 @@
 use super::disk::{self, Disk};
 use super::memory::Memory;
 use super::names::StepId;
-use super::reads::{Gauge, holds_kept};
+use super::reads::{Judged, Kept, holds_kept};
 use super::successors::{Gen, Mode};
 use super::{Explored, Options, Proved, Spec, Stats, Table, Verdict, holds, memo_bytes};
 use crate::bmc::prove::Facts;
@@ -63,7 +63,6 @@ use crate::compact::{Bits, Candidates, Projections, Steps, Values, hash_value};
 use crate::fairness::Instance;
 use crate::trace::{State, Trace};
 use nixie_tla::memo::{Ident, SharedMemo};
-use nixie_tla::reads::Checks;
 use nixie_tla::{Evaluator, KeraRef, Name, Value};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
@@ -454,8 +453,8 @@ struct Thread<'s> {
     ev_fair: Evaluator,
     /// The search's checks, kept by what each evaluation read, and for each
     /// whether this thread finds that worth its while.
-    checks: Arc<Checks>,
-    gauges: Vec<Gauge>,
+    checks: Arc<Kept>,
+    judged: Judged,
     numbers: Numbers,
 }
 
@@ -485,7 +484,7 @@ impl Numbers {
 }
 
 impl<'s> Thread<'s> {
-    fn new(spec: &'s Spec, w: u32, counting: bool, checks: Arc<Checks>) -> Self {
+    fn new(spec: &'s Spec, w: u32, counting: bool, checks: Arc<Kept>) -> Self {
         // Two evaluators, each keeping recursive calls' values for one
         // state: `ev` for a new state's invariants, `ev_step` for the steps
         // out of the state being expanded. One would mix the two states'
@@ -506,12 +505,13 @@ impl<'s> Thread<'s> {
                 )
             } else {
                 Gen::new(Arc::clone(&spec.var_set), Arc::clone(&spec.primes))
-            },
+            }
+            .keeping_steps(Arc::clone(&checks.steps)),
             ev,
             ev_step,
             ev_fair: Evaluator::new(),
             checks,
-            gauges: vec![Gauge::default(); numbers.len],
+            judged: Judged::new(numbers.len),
             numbers,
         }
     }
@@ -634,16 +634,16 @@ impl<'s> Thread<'s> {
         // The action of each, at its own place, where the steps are counted
         // by it.
         let mut by: Vec<Option<StepId>> = Vec::new();
-        if let Err(st) =
-            self.succ
-                .enumerate(Mode::Action, &spec.next, &mut env, &mut |a, action| {
-                    if action.is_some() {
-                        by.resize(succs.len(), None);
-                        by.push(action);
-                    }
-                    succs.push(a.clone());
-                    true
-                })
+        if let Err(st) = self
+            .succ
+            .enumerate_next(&spec.next, &mut env, &mut |a, action| {
+                if action.is_some() {
+                    by.resize(succs.len(), None);
+                    by.push(action);
+                }
+                succs.push(a.clone());
+                true
+            })
         {
             hb.events.push(Event::Error {
                 f,
@@ -714,7 +714,7 @@ impl<'s> Thread<'s> {
                 let i = self.numbers.actions + i;
                 match holds_kept(
                     &mut self.ev_step,
-                    (&self.checks, &mut self.gauges, i),
+                    (&self.checks.checks, &mut self.judged, i),
                     inv,
                     &mut env,
                     Some(a),
@@ -895,7 +895,7 @@ impl<'s> Thread<'s> {
         let i = self.numbers.steps + slot;
         let b = holds_kept(
             &mut self.ev_step,
-            (&self.checks, &mut self.gauges, i),
+            (&self.checks.checks, &mut self.judged, i),
             p,
             env,
             Some(next),
@@ -1462,7 +1462,7 @@ impl<'s> Thread<'s> {
             let truth = kept
                 || holds_kept(
                     &mut self.ev,
-                    (&self.checks, &mut self.gauges, kk),
+                    (&self.checks.checks, &mut self.judged, kk),
                     inv,
                     &mut env,
                     None,
@@ -1488,7 +1488,7 @@ impl<'s> Thread<'s> {
         let mut i = self.numbers.states;
         for (kk, sp) in spec.split.iter().enumerate() {
             for p in &sp.states {
-                let kept = (&*self.checks, &mut self.gauges[..], i);
+                let kept = (&self.checks.checks, &mut self.judged, i);
                 i += 1;
                 if !holds_kept(
                     &mut self.ev,
@@ -2128,7 +2128,7 @@ fn pool_thread<'a>(
     kept: Arc<SharedMemo>,
     memory: Option<&Memory>,
     counting: bool,
-    checks: Arc<Checks>,
+    checks: Arc<Kept>,
 ) {
     let _memo = nixie_tla::memo::MemoScope::enter(kept);
     let spec = whole.for_thread();
@@ -2354,7 +2354,7 @@ pub(super) fn run(
     let _memo = nixie_tla::memo::MemoScope::enter(Arc::clone(&kept));
     let counting = !stats.counts.is_empty();
     // The checks that held, by what each evaluation read, likewise.
-    let checks = Arc::new(Checks::new(Numbers::of(spec).len));
+    let checks = Arc::new(Kept::new(Numbers::of(spec).len, opts.max_memory));
     let mut main = Thread::new(spec, 0, counting, Arc::clone(&checks));
     // The threads, woken per layer. Their state outlives the scope they run
     // in, as what they borrow must.
@@ -2774,7 +2774,7 @@ Live == <>(x = 2)
                 since: None,
                 base: 0,
             };
-            let checks = Arc::new(Checks::new(Numbers::of(&spec).len));
+            let checks = Arc::new(Kept::new(Numbers::of(&spec).len, None));
             let mut threads: Vec<Thread<'_>> = (0..3)
                 .map(|w| Thread::new(&spec, w, false, Arc::clone(&checks)))
                 .collect();

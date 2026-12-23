@@ -106,6 +106,7 @@ pub(crate) mod memory;
 pub(crate) mod names;
 mod reads;
 pub(crate) mod search;
+mod steps;
 pub(crate) mod successors;
 
 use crate::bmc::prove::{Collapsed, Constants, Envs, Facts, Graph, Out, States, Stop};
