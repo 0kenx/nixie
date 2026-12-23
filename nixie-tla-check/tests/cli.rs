@@ -2239,6 +2239,44 @@ fn a_budget_of_the_default_s_number_is_a_budget() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The budget bounds the work and not only the answer: 4,000 states each
+/// with 4,000 successors of its own are a layer of sixteen million, and a
+/// budget of 12,000 is met by the first few of it. The layer was expanded to
+/// its end, and held, before the budget was read.
+#[test]
+fn a_budget_is_met_within_a_layer() {
+    let dir = scratch("explicit-budget-layer");
+    let spec = write_spec(
+        &dir,
+        "Wide",
+        "---- MODULE Wide ----\nEXTENDS Integers\nVARIABLES x, y\nInit == x = 0 /\\ y = 0\n\
+         Next == \\/ x = 0 /\\ x' \\in 1..4000 /\\ y' = 0\n        \
+         \\/ x > 0 /\\ y = 0 /\\ y' \\in 1..4000 /\\ x' = x\n\
+         Small == x < 20000\n====\n",
+    );
+    for workers in ["--workers=1", "--workers=4"] {
+        let started = std::time::Instant::now();
+        let r = run(&[
+            "check",
+            "--engine=explicit",
+            "--inv=Small",
+            "--max-states=12000",
+            workers,
+            spec.to_str().expect("a path"),
+        ]);
+        assert_eq!(r.code, 255, "stdout: {}\nstderr: {}", r.out, r.err);
+        assert!(
+            r.out.contains("12000 distinct state(s) found"),
+            "stdout: {}\nstderr: {}",
+            r.out,
+            r.err
+        );
+        // Sixteen million successors are minutes, on any machine.
+        assert!(started.elapsed().as_secs() < 60, "{workers}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A module that no text is found for is an error, as SANY's – not a silent
 /// gap. `OptionTests.tla` extends `Option`, and without `Option.tla` on the
 /// search path its operators were opaque: `OptionMap` was "no encoding yet"

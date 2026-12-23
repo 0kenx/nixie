@@ -310,6 +310,24 @@ pub struct Options {
     /// more than `N` are held in memory besides the frontier, whatever the
     /// memory – a repeatable run of the disk for a test.
     pub disk_after_states: Option<usize>,
+    /// Say how far the search is, no oftener than this, by this: between the
+    /// chunks of states the calling thread takes. `None`: nothing is said.
+    pub progress: Option<(std::time::Duration, fn(&Progress))>,
+}
+
+/// How far a search is, as it says it while it goes on
+/// ([`Options::progress`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    /// The depth of the states being expanded.
+    pub depth: usize,
+    /// How many of them were taken so far, and how many there are.
+    pub expanded: usize,
+    /// See `expanded`.
+    pub layer: usize,
+    /// The distinct states found so far, those the disk may hold left out
+    /// until the layer ends.
+    pub states: usize,
 }
 
 impl Default for Options {
@@ -331,6 +349,7 @@ impl Default for Options {
             max_memory: None,
             disk: None,
             disk_after_states: None,
+            progress: None,
         }
     }
 }
@@ -2296,6 +2315,7 @@ fn search_inner(
         }
         let i = u32::try_from(ex.rows.len()).map_err(|_| "more than 2^32 states".to_string())?;
         if ex.rows.len() >= opts.max_states {
+            stats.states = ex.rows.len();
             return Err(format!(
                 "the state space exceeds the budget of {} distinct states",
                 opts.max_states
@@ -2390,6 +2410,7 @@ fn search_inner(
     // of it holds a state expanded whole, or the states that close a cycle
     // are forced whole and the search is replayed. What each replay keeps is
     // the forced set; everything else is built again.
+    let mut beat = search::Beat::of(opts);
     let ex = 'search: loop {
         stats.replays += 1;
         // The evaluations of the state invariants, by the projection of the
@@ -2446,6 +2467,16 @@ fn search_inner(
         while !frontier.is_empty() {
             let mut deeper: Vec<u32> = Vec::new();
             for (at, &s) in frontier.iter().enumerate() {
+                if at % 256 == 0
+                    && let Some(beat) = &mut beat
+                {
+                    beat.tell(|| Progress {
+                        depth: stats.depth,
+                        expanded: at,
+                        layer: frontier.len(),
+                        states: ex.rows.len(),
+                    });
+                }
                 if at % 256 == 0
                     && let Some(m) = memory
                 {

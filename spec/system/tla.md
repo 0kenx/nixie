@@ -408,8 +408,13 @@ rather than slipping through a catch-all.
     configuration: the reachable states were exhausted. It rests on the
     evaluator and this enumeration, not on the solver; `--length` is not
     used, and a state space past `--max-states` (default 50,000,000) is
-    `Unknown`, never a verdict. The counterexample to an invariant is a
-    shortest one.
+    `Unknown`, never a verdict. The budget bounds the work, not only the
+    answer: a layer's states are taken in order, and once those taken offer
+    more new states than there is room for, the rest of the layer is left –
+    what the search says is what it would have said with the layer whole. The
+    counterexample to an invariant is a shortest one. A search that goes on
+    says how far it is on stderr every minute (`--progress=SECONDS`; 0,
+    never); with `--compat=tlc` it says nothing.
 
     `--dump=FILE` writes the state graph as TLC's `-dump dot,actionlabels`
     does, in its format: every state reached with its variables, every step

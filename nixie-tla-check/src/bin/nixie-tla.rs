@@ -183,6 +183,9 @@ struct Args {
     /// more than `N` are held in memory besides the frontier, whatever the
     /// memory.
     disk_after_states: Option<usize>,
+    /// `--progress=SECONDS` with `--engine=explicit`: how often a search that
+    /// goes on says on stderr how far it is; 0, never.
+    progress: u64,
     /// `--coverage` with `--engine=explicit`: report what each action of
     /// `Next` gave the search, those that took no step included.
     coverage: bool,
@@ -192,6 +195,14 @@ struct Args {
     tlc: bool,
     /// The options given that a run read as TLC's has no place for.
     not_tlc: Vec<String>,
+}
+
+/// How far an explicit search is, on stderr: stdout is the report's.
+fn say_progress(p: &nixie_tla_check::explicit::Progress) {
+    eprintln!(
+        "progress: {} distinct state(s) found, {} of {} expanded at depth {}",
+        p.states, p.expanded, p.layer, p.depth
+    );
 }
 
 /// `--max-memory=SIZE`: a whole number of bytes, or one with a unit – `K`,
@@ -295,6 +306,9 @@ OPTIONS:
     --max-states=N      the proof's budget in reachable states   [default: 10000;
                         with --engine=explicit, 50000000]
                         (exceeded = Unknown, never a proof)
+    --progress=SECONDS  with --engine=explicit: how often a search that goes on
+                        says on stderr how far it is: the states found, and how many
+                        of the current depth's were expanded; 0 = never [default: 60]
     --workers=N         with --engine=explicit: the threads a layer of the breadth-first
                         search is expanded on. The states found, the depth, the states
                         generated and the trace a violation prints are those of one
@@ -438,6 +452,7 @@ fn parse_args() -> Result<Args, String> {
         max_memory: None,
         disk: None,
         disk_after_states: None,
+        progress: 60,
         coverage: false,
         tlc: false,
         not_tlc: Vec::new(),
@@ -526,6 +541,11 @@ fn parse_args() -> Result<Args, String> {
                         Some(need(value)?.parse().map_err(|_| {
                             "`--disk-after-states` needs a whole number".to_string()
                         })?);
+                }
+                "progress" => {
+                    a.progress = need(value)?
+                        .parse()
+                        .map_err(|_| "`--progress` needs a whole number of seconds".to_string())?;
                 }
                 "coverage" => a.coverage = true,
                 "compat" => {
@@ -2336,6 +2356,12 @@ fn run_explicit(
         disk_after_states: args.disk_after_states,
         coverage: args.coverage,
         shape: false,
+        progress: (args.progress > 0).then(|| {
+            (
+                std::time::Duration::from_secs(args.progress),
+                say_progress as _,
+            )
+        }),
     };
     println!(
         "checking by explicit-state search: {}{}{}",
