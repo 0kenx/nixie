@@ -36,14 +36,18 @@ User instructions on eight workers, the states and the output the same:
 
 | | before | after | |
 |---|---:|---:|---:|
-| a larger instance of the largest model, 150,000 states | 264.1 G | 147.7 G | −44 % |
+| a larger instance of the largest model, 150,000 states, all its properties | 476.9 G | 340.0 G | −29 % |
+| the same, its invariants only | 332.1 G | 213.8 G | −36 % |
+| the same, checking no properties | 264.1 G | 147.7 G | −44 % |
 | the largest model | 167.8 G | 139.6 G | −17 % |
 | another large model | 794.9 G | 807.4 G | +1.6 % |
 | the model with the most properties | 1,036.7 G | 1,040.8 G | +0.4 % |
 | a small one | 31.2 G | 31.2 G | 0 |
 
 Release builds, one run each; a count on eight workers varies by about 2 %.
-Peak memory went from 419 to 349 MB on the larger instance.
+The gain is in making steps, so it is the smaller the more is checked of them.
+Peak memory on the larger instance went from 447 to 363 MB with all its
+properties, and from 419 to 349 MB with none.
 
 Over the whole corpus, each model cut at 20,000 states, one thread, the 403 of
 553 that take over 1 G instructions: −7.1 % in all, median −0.7 %, nine in ten
