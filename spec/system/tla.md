@@ -762,7 +762,12 @@ rather than slipping through a catch-all.
     reads. A thread SHALL take a state's answer to a read once, and a step's
     where the read is of its second state or of whether it leaves a variable
     as it was, whatever number of trees ask it; an answer SHALL NOT outlive
-    the state or the step it is of. The trees hold each distinct answer once; with those of (23) they
+    the state or the step it is of. The hash of a shared answer is kept by
+    its address (a value is no other's while it is held), and a scalar's –
+    a Boolean, an integer, a string – by its identity: once compared as a
+    value, its number is known from then on to every read that answers it,
+    where each state's scalar answers were read twice, once for the hash
+    and once for the comparison. The trees hold each distinct answer once; with those of (23) they
     are bounded (an eighth of `--max-memory`, 1 GB without one; 256 reads a
     check) and counted in the search's share of the memory (20), and what
     they do not hold is evaluated. A check that is not found MAY be judged by

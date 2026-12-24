@@ -131,6 +131,8 @@ enum Answer<'a> {
 /// most of a state's are those of the state before.
 pub struct Hashes {
     slots: Box<[Slot]>,
+    /// The scalars' ([`Hashes::scalar`]).
+    scalars: Box<[Scalar]>,
     answers: Box<[Answered]>,
     /// The state and the step asked, counted together.
     state: u32,
@@ -154,21 +156,47 @@ const ANSWERS: usize = 1 << 13;
 
 #[derive(Default, Clone)]
 struct Slot {
-    /// The address, and whether of the domain alone.
-    at: usize,
+    /// The answer's identity: the address of a shared value, with a bit for
+    /// the domain alone, or a scalar's ([`crate::memo::Ident::hash64`]).
+    key: u64,
     /// The value, held for its address to stay its own.
     _held: Option<Value>,
     hash: u32,
     number: u32,
 }
 
-/// The slots of [`Hashes`].
-const SLOTS: usize = 1 << 9;
+/// The slots of [`Hashes`]: a state's values are most of the state before's,
+/// and a table of a few hundred keeps finding them.
+const SLOTS: usize = 1 << 11;
+
+/// The scalars of [`Hashes`], apart from the slots: a read's scalar answers
+/// are few, and a table of their own keeps them from turning the slots over.
+const SCALARS: usize = 1 << 12;
+
+/// A scalar answer's hash and number, by the scalar itself: compared as
+/// what it is, never by its hash alone, which another could share.
+#[derive(Clone)]
+struct Scalar {
+    id: crate::memo::Ident,
+    hash: u32,
+    number: u32,
+}
+
+impl Default for Scalar {
+    fn default() -> Self {
+        Self {
+            id: crate::memo::Ident::None,
+            hash: 0,
+            number: 0,
+        }
+    }
+}
 
 impl Default for Hashes {
     fn default() -> Self {
         Self {
             slots: vec![Slot::default(); SLOTS].into(),
+            scalars: vec![Scalar::default(); SCALARS].into(),
             answers: vec![Answered::default(); ANSWERS].into(),
             state: 1,
             step: 1,
@@ -178,19 +206,24 @@ impl Default for Hashes {
 
 impl std::fmt::Debug for Hashes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Hashes({} slots)", self.slots.len())
+        write!(f, "Hashes({} slots)", self.slots.len() + self.scalars.len())
     }
 }
 
-/// A read whose answer is being looked for: the answer's hash, its number if
-/// that is known, and where to write the number down.
+/// What the hashes know of a read's answer: the hash of the value, and its
+/// number among the [`Distinct`] where that is known, 0 where not.
+#[derive(Clone, Copy, Default)]
+struct Learned {
+    hash: u32,
+    number: u32,
+}
+
+/// A read asked of the state, for where its answer is compared as a value.
+#[derive(Clone, Copy)]
 struct Asked<'a> {
     read: &'a Read,
     env: &'a Env,
     next: Option<&'a Env>,
-    hash: u32,
-    number: u32,
-    slot: Option<usize>,
 }
 
 impl<'a> Asked<'a> {
@@ -216,15 +249,17 @@ impl Hashes {
         }
     }
 
-    /// `read`, asked of the state or of the step; `None` where there is
-    /// nothing at its path.
-    #[allow(clippy::cast_possible_truncation)]
+    /// `read`, asked of the state or of the step: what is known of its
+    /// answer, and the slot of its value's hash where there is one; `None`
+    /// where there is nothing at its path. Most asks are answered from the
+    /// table: that is in line, and the rest is [`Self::miss`].
+    #[inline(always)]
     fn ask<'a>(
         &mut self,
         read: &'a Read,
         env: &'a Env,
         next: Option<&'a Env>,
-    ) -> Option<Asked<'a>> {
+    ) -> Option<(Learned, Option<u16>)> {
         let of = if read.primed || read.part == Part::Same {
             self.step
         } else {
@@ -232,67 +267,118 @@ impl Hashes {
         };
         let at = read.id as usize % ANSWERS;
         let known = self.answers[at];
-        let (hash, number, slot) = if (known.read, known.of) == (read.id, of) {
-            (known.hash, known.number, None)
-        } else {
-            let (hash, number, slot) = self.value(&read.answer(env, next)?);
-            self.answers[at] = Answered {
-                read: read.id,
-                of,
-                hash,
-                number,
-            };
-            (hash, number, slot)
-        };
-        Some(Asked {
-            read,
-            env,
-            next,
+        if (known.read, known.of) == (read.id, of) {
+            return Some((
+                Learned {
+                    hash: known.hash,
+                    number: known.number,
+                },
+                None,
+            ));
+        }
+        self.miss(read, env, next, of, at)
+    }
+
+    /// The read answered of the state, and written down for the step.
+    #[cold]
+    #[inline(never)]
+    fn miss<'a>(
+        &mut self,
+        read: &'a Read,
+        env: &'a Env,
+        next: Option<&'a Env>,
+        of: u32,
+        at: usize,
+    ) -> Option<(Learned, Option<u16>)> {
+        let (hash, number, slot) = self.value(&read.answer(env, next)?);
+        self.answers[at] = Answered {
+            read: read.id,
+            of,
             hash,
             number,
-            slot,
-        })
+        };
+        Some((Learned { hash, number }, slot))
     }
 
     /// The hash of `answer`, its number if that is known, and the slot of its
     /// value, held from now on.
     #[allow(clippy::cast_possible_truncation)]
-    fn value(&mut self, answer: &Answer<'_>) -> (u32, u32, Option<usize>) {
+    fn value(&mut self, answer: &Answer<'_>) -> (u32, u32, Option<u16>) {
+        use crate::memo::Ident;
         // The domain of a function is told from the function by a bit that
         // an address leaves free.
-        let of = match answer {
-            Answer::Value(v) => Some((*v, 0)),
-            Answer::Domain(v) => Some((*v, 1)),
-            Answer::Bool(_) => None,
+        let (v, domain) = match answer {
+            Answer::Value(v) => (v, 0),
+            Answer::Domain(v) => (v, 1),
+            Answer::Bool(b) => return self.scalar(&Ident::Bool(*b), answer),
         };
-        let at = of.and_then(|(v, domain)| match crate::memo::Ident::of(v) {
-            Some(crate::memo::Ident::At(at)) => Some((v, at | domain)),
-            _ => None,
-        });
-        let Some((v, at)) = at else {
-            return (answer.hash(), 0, None);
-        };
-        let i = (BuildHasher::default().hash_one(at) >> 32) as usize % SLOTS;
-        if self.slots[i].at != at {
-            self.slots[i] = Slot {
-                at,
-                _held: Some(v.clone()),
+        match Ident::of(v) {
+            Some(Ident::At(at)) => self.slot(at as u64 | domain, Some((*v).clone()), answer),
+            // A scalar has no address to be held by, and is not dropped: its
+            // identity is its key, and its number is learned once for every
+            // read that answers it.
+            Some(id @ (Ident::Bool(_) | Ident::Int(_) | Ident::Name(_))) => {
+                self.scalar(&id, answer)
+            }
+            _ => (answer.hash(), 0, None),
+        }
+    }
+
+    /// The hash of the scalar `id`, its number where that is known, and its
+    /// place among the scalars, past the slots.
+    fn scalar(&mut self, id: &crate::memo::Ident, answer: &Answer<'_>) -> (u32, u32, Option<u16>) {
+        let i = (BuildHasher::default().hash_one(id.hash64()) >> 32) as usize % SCALARS;
+        if self.scalars[i].id != *id {
+            self.scalars[i] = Scalar {
+                id: *id,
                 hash: answer.hash(),
                 number: 0,
             };
         }
-        (self.slots[i].hash, self.slots[i].number, Some(i))
+        (
+            self.scalars[i].hash,
+            self.scalars[i].number,
+            Some(u16::try_from(SLOTS + i).unwrap_or(0)),
+        )
     }
 
-    /// The answer asked is the value of this number.
-    #[allow(clippy::cast_possible_truncation)]
-    fn learn(&mut self, asked: &mut Asked<'_>, number: u32) {
-        asked.number = number;
-        if let Some(i) = asked.slot {
-            self.slots[i].number = number;
+    /// The slot of the answer whose identity is `key`, where the value is
+    /// `held` for its address to stay its own.
+    fn slot(
+        &mut self,
+        key: u64,
+        held: Option<Value>,
+        answer: &Answer<'_>,
+    ) -> (u32, u32, Option<u16>) {
+        let i = (BuildHasher::default().hash_one(key) >> 32) as usize % SLOTS;
+        if self.slots[i].key != key {
+            self.slots[i] = Slot {
+                key,
+                _held: held,
+                hash: answer.hash(),
+                number: 0,
+            };
+        }
+        (
+            self.slots[i].hash,
+            self.slots[i].number,
+            Some(u16::try_from(i).unwrap_or(0)),
+        )
+    }
+
+    /// The answer asked of `read`, in `slot` where its value is held, is the
+    /// value of this number.
+    fn learn(&mut self, read: &Read, slot: Option<u16>, number: u32) {
+        if let Some(i) = slot {
+            let i = usize::from(i);
+            if i < SLOTS {
+                self.slots[i].number = number;
+            } else {
+                self.scalars[i - SLOTS].number = number;
+            }
         }
         // Asked just now, so the place is its own.
-        self.answers[asked.read.id as usize % ANSWERS].number = number;
+        self.answers[read.id as usize % ANSWERS].number = number;
     }
 }
 
@@ -436,13 +522,20 @@ impl Distinct {
     }
 
     /// The number `asked` is kept by, from now on if it was not.
-    fn kept(&self, asked: &mut Asked<'_>, hashes: &mut Hashes) -> Option<u32> {
-        if asked.number == 0 {
+    fn kept(
+        &self,
+        asked: Asked<'_>,
+        known: Learned,
+        slot: Option<u16>,
+        hashes: &mut Hashes,
+    ) -> Option<u32> {
+        if known.number == 0 {
             let answer = asked.answer()?;
-            let i = self.one(asked.hash, |w| answer.is(w), || answer.kept())?;
-            hashes.learn(asked, i);
+            let i = self.one(known.hash, |w| answer.is(w), || answer.kept())?;
+            hashes.learn(asked.read, slot, i);
+            return Some(i);
         }
-        Some(asked.number)
+        Some(known.number)
     }
 }
 
@@ -1109,37 +1202,81 @@ impl<T> Trees<T> {
         &self.values
     }
 
-    /// Whether the answer kept by `number`, of `hash`, is the one asked.
-    fn is(&self, asked: &mut Asked<'_>, hashes: &mut Hashes, hash: u32, number: u32) -> bool {
-        if asked.hash != hash {
+    /// Whether the answer kept by `number`, of `hash`, is the one asked: by
+    /// the hash and the number where both are known, which is in line, and
+    /// by the value else ([`Self::alike`]).
+    #[inline(always)]
+    fn is(
+        &self,
+        asked: Asked<'_>,
+        known: Learned,
+        slot: Option<u16>,
+        hash: u32,
+        number: u32,
+        hashes: &mut Hashes,
+    ) -> bool {
+        if known.hash != hash {
             return false;
         }
-        if asked.number != 0 {
-            return asked.number == number;
+        if known.number != 0 {
+            return known.number == number;
         }
+        self.alike(asked, slot, number, hashes)
+    }
+
+    /// Whether the answer asked is the value of `number`, which is not yet
+    /// its number: compared as values.
+    #[cold]
+    #[inline(never)]
+    fn alike(&self, asked: Asked<'_>, slot: Option<u16>, number: u32, hashes: &mut Hashes) -> bool {
         let is = self
             .values
             .value(number)
             .zip(asked.answer())
             .is_some_and(|(v, answer)| answer.is(v));
         if is {
-            hashes.learn(asked, number);
+            hashes.learn(asked.read, slot, number);
         }
         is
     }
 
-    fn at<'t>(&'t self, t: &'t Test, asked: &mut Asked<'_>, hashes: &mut Hashes) -> Found<'t, T> {
-        if self.is(asked, hashes, t.hash, t.answer) {
+    /// Where the answer asked stands among the test's: along the path where
+    /// it is the test's own – in line – and else among the test's other
+    /// answers ([`Self::aside`]).
+    #[inline(always)]
+    fn at<'t>(
+        &'t self,
+        t: &'t Test,
+        asked: Asked<'_>,
+        known: Learned,
+        slot: Option<u16>,
+        hashes: &mut Hashes,
+    ) -> Found<'t, T> {
+        if self.is(asked, known, slot, t.hash, t.answer, hashes) {
             return Found::Along;
         }
+        self.aside(t, asked, known, slot, hashes)
+    }
+
+    /// The test's other answers, by the bits of their hashes.
+    #[cold]
+    #[inline(never)]
+    fn aside<'t>(
+        &'t self,
+        t: &'t Test,
+        asked: Asked<'_>,
+        known: Learned,
+        slot: Option<u16>,
+        hashes: &mut Hashes,
+    ) -> Found<'t, T> {
         let mut link = &t.others;
-        let mut bits = asked.hash;
+        let mut bits = known.hash;
         for _ in 0..MAX_WALK {
             // Set after the branch was put in, which `Shelf` shows to all.
             let Some(b) = self.branches.get(link.load(Ordering::Acquire)) else {
                 return Found::Free(link);
             };
-            if self.is(asked, hashes, b.hash, b.answer) {
+            if self.is(asked, known, slot, b.hash, b.answer, hashes) {
                 return Found::Aside(&b.then);
             }
             link = &b.others[(bits & 1) as usize];
@@ -1159,11 +1296,13 @@ impl<T> Trees<T> {
     ) -> Option<Path<T>> {
         let tests = reads
             .map(|r| {
-                let mut asked = hashes.ask(r, env, next)?;
+                let (known, slot) = hashes.ask(r, env, next)?;
                 Some(Test {
                     read: Arc::clone(r),
-                    hash: asked.hash,
-                    answer: self.values.kept(&mut asked, hashes)?,
+                    hash: known.hash,
+                    answer: self
+                        .values
+                        .kept(Asked { read: r, env, next }, known, slot, hashes)?,
                     others: AtomicU32::new(0),
                 })
             })
@@ -1207,10 +1346,20 @@ impl<T> Trees<T> {
             if let Some(reads) = &mut reads {
                 reads.push(Arc::clone(&t.read));
             }
-            let Some(mut asked) = hashes.ask(&t.read, env, next) else {
+            let Some((known, slot)) = hashes.ask(&t.read, env, next) else {
                 return (None, tests);
             };
-            match self.at(t, &mut asked, hashes) {
+            match self.at(
+                t,
+                Asked {
+                    read: &t.read,
+                    env,
+                    next,
+                },
+                known,
+                slot,
+                hashes,
+            ) {
                 Found::Along => {}
                 Found::Aside(path) => (rest, end) = (path.tests.iter(), &path.end),
                 Found::Free(_) | Found::Full => return (None, tests),
@@ -1246,15 +1395,20 @@ impl<T> Trees<T> {
             } else {
                 apart.push(&t.read);
             }
-            let Some(mut asked) = hashes.ask(&t.read, env, next) else {
+            let Some((known, slot)) = hashes.ask(&t.read, env, next) else {
                 return false;
             };
-            match self.at(t, &mut asked, hashes) {
+            let asked = Asked {
+                read: &t.read,
+                env,
+                next,
+            };
+            match self.at(t, asked, known, slot, hashes) {
                 Found::Along => {}
                 Found::Aside(path) => rest = path.tests.iter(),
                 Found::Full => return false,
                 Found::Free(link) => {
-                    let Some(answer) = self.values.kept(&mut asked, hashes) else {
+                    let Some(answer) = self.values.kept(asked, known, slot, hashes) else {
                         return false;
                     };
                     let left = reads[met..].iter().filter(|r| !apart.contains(r));
@@ -1266,7 +1420,7 @@ impl<T> Trees<T> {
                     return self
                         .branches
                         .put(Branch {
-                            hash: asked.hash,
+                            hash: known.hash,
                             answer,
                             others: Default::default(),
                             then,
@@ -1547,6 +1701,58 @@ mod tests {
             })
             .count();
         assert_eq!(n, hold - 6);
+    }
+
+    /// The reads `term` makes of `env`, by the recorder.
+    fn reads_of(term: &KeraRef, env: &Env) -> Arc<crate::reads::Read> {
+        let vars: Arc<Set<Name>> = Arc::new(["f", "i", "s"].map(Name::from).into_iter().collect());
+        let mut ev = Evaluator::new();
+        ev.record();
+        let mut env = env.clone();
+        let _ = ev.eval_in(term, &mut env, None, &vars);
+        ev.recorded().expect("few reads").remove(0)
+    }
+
+    /// A scalar answer – an integer read at `i`, a Boolean read of `i \in s`
+    /// – is numbered once it is compared as a value, and found by its
+    /// number in every state after, whatever read asks it: a state's scalar
+    /// answers are most of a search's, and each was read twice.
+    #[test]
+    fn a_scalar_answer_is_numbered_once() {
+        let checks = Checks::new(1, 1 << 20);
+        let mut hashes = Hashes::default();
+        let state = |i: i128, s: &[i128]| {
+            Env::from_iter([
+                (Name::from("i"), Value::Int(i)),
+                (
+                    Name::from("s"),
+                    Value::set(s.iter().map(|&n| Value::Int(n))),
+                ),
+            ])
+        };
+        for (term, env) in [
+            (var("i"), state(7, &[])),
+            (Kera::In(var("i"), var("s")).rc(), state(7, &[7])),
+        ] {
+            let read = reads_of(&term, &env);
+            hashes.new_state();
+            checks.keep(0, std::slice::from_ref(&read), &env, None, &mut hashes);
+            let number = hashes.ask(&read, &env, None).expect("an answer").0.number;
+            assert_ne!(number, 0, "kept is numbered");
+            // Another state with the same answer: the number is known before
+            // any comparison, and the check is found.
+            hashes.new_state();
+            let (known, _) = hashes.ask(&read, &env, None).expect("an answer");
+            assert_eq!(known.number, number, "numbered by its identity");
+            let before = known.hash;
+            assert!(checks.holds(0, &env, None, &mut hashes).0);
+            // Another answer is another hash, and not found.
+            hashes.new_state();
+            let other = state(8, &[]);
+            let (known, _) = hashes.ask(&read, &other, None).expect("an answer");
+            assert_ne!(known.hash, before, "another answer is another hash");
+            assert!(!checks.holds(0, &other, None, &mut hashes).0);
+        }
     }
 
     /// An entry that is not there is an answer where a `CHOOSE` takes it for
