@@ -48,7 +48,7 @@ pub use error::{LowerError, LowerErrorKind};
 pub use eval::{
     BuildHasher, EnabledScope, Env, EvalErrorKind, Evaluator, Folder, Map, RecursiveScope, Set,
 };
-pub use kera::{Kera, KeraRef, Name, NamesOrdered, Temporal, order_names};
+pub use kera::{Kera, KeraRef, Name, NamesOrdered, Temporal, freeze_order, order_names};
 pub use lower::{Lowerer, ReplaceError};
 pub use types::{Inference, Ty, TyId, Type, TypeError, describe};
 pub use value::{AsTlc, Fields, MODEL_VALUE_PREFIX, Members, Pairs, Value};

@@ -3081,6 +3081,20 @@ fn truth(v: &Value) -> Result<bool> {
 }
 
 pub(crate) fn apply_ref<'v>(func: &'v Value, arg: &Value) -> Result<&'v Value> {
+    // A string or an integer key, read by name or by number.
+    match (func, arg) {
+        (Value::Fun(m), Value::Str(k)) => {
+            return m
+                .get_str(k)
+                .ok_or_else(|| EvalErrorKind::OutOfDomain(format!("{arg}")));
+        }
+        (Value::Fun(m), Value::Int(i)) => {
+            return m
+                .get_int(*i)
+                .ok_or_else(|| EvalErrorKind::OutOfDomain(format!("{arg}")));
+        }
+        _ => {}
+    }
     match func {
         Value::Fun(m) => m
             .get(arg)

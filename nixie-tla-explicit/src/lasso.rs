@@ -137,25 +137,44 @@ impl States {
         &self,
         consts: &Constants,
         i: usize,
-        only: Option<&HashSet<String>>,
+        only: Option<&[nixie_tla::Name]>,
     ) -> State {
-        let wanted = |k: &str| only.is_none_or(|o| o.contains(k));
+        // The few names a property reads, found by a scan: a product builds
+        // an environment for the target of every edge, and asks this of
+        // each of its variables.
+        let wanted = |k: &nixie_tla::Name| only.is_none_or(|o| o.contains(k));
         let mut env = consts.clone();
         match self {
             Self::Nodes(v) => env.extend(
                 v[i].iter()
-                    .filter(|(k, _)| wanted(k))
-                    .map(|(k, x)| (nixie_tla::Name::from(k), x.clone())),
+                    .filter(|(k, _)| wanted(&nixie_tla::Name::from(k.as_str())))
+                    .map(|(k, x)| (nixie_tla::Name::from(k.as_str()), x.clone())),
             ),
             Self::Collapsed(c) => {
                 for ((name, &ix), table) in c.vars.iter().zip(c.rows.row(i)).zip(&c.tables) {
-                    if wanted(name.as_str()) {
+                    if wanted(name) {
                         env.insert(name.clone(), Value::clone(&table[ix as usize]));
                     }
                 }
             }
         }
         env
+    }
+
+    /// The state variables' names, read by an evaluation of a step's leaf.
+    fn names(&self) -> Arc<nixie_tla::Set<nixie_tla::Name>> {
+        let names: Vec<nixie_tla::Name> = match self {
+            Self::Nodes(v) => v
+                .first()
+                .map(|node| {
+                    node.keys()
+                        .map(|k| nixie_tla::Name::from(k.as_str()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Self::Collapsed(c) => c.vars.clone(),
+        };
+        Arc::new(names.into_iter().collect())
     }
 
     /// Append a node. Only the solver enumeration appends, and its states
@@ -179,7 +198,7 @@ pub struct Envs<'g> {
     graph: &'g Graph,
     consts: &'g Constants,
     /// The variables to build, when not all of them.
-    only: Option<HashSet<String>>,
+    only: Option<Vec<nixie_tla::Name>>,
     kept: Vec<(usize, Rc<State>)>,
 }
 
@@ -199,7 +218,7 @@ impl<'g> Envs<'g> {
     /// operator or asks `ENABLED` may read any, and gets them all.
     fn for_property(graph: &'g Graph, consts: &'g Constants, prop: &Temporal) -> Self {
         let mut env = Self::new(graph, consts);
-        let mut names: HashSet<String> = HashSet::new();
+        let mut names: Vec<nixie_tla::Name> = Vec::new();
         let mut seen: HashSet<*const Kera> = HashSet::new();
         let mut temporal = vec![prop];
         let mut all = false;
@@ -213,7 +232,9 @@ impl<'g> Envs<'g> {
                         }
                         match k.as_ref() {
                             Kera::Var(n) => {
-                                names.insert(n.as_str().to_string());
+                                if !names.contains(n) {
+                                    names.push(n.clone());
+                                }
                             }
                             Kera::RecCall { .. } | Kera::Enabled(_) => all = true,
                             _ => {}
@@ -251,7 +272,7 @@ impl<'g> Envs<'g> {
         let e = Rc::new(
             self.graph
                 .states
-                .env_of_vars(self.consts, i, self.only.as_ref()),
+                .env_of_vars(self.consts, i, self.only.as_deref()),
         );
         if self.kept.len() >= 4 {
             self.kept.remove(0);
@@ -722,12 +743,106 @@ pub struct ProductStats {
 /// once per distinct observation of the property (issue #119): on
 /// `fsm`-shaped and counter products 99.99 % of the rows repeat another
 /// edge's (`studies/2026-12-05-issue-119-shared-rows.md`).
+/// The environments of the last eight states an edge touched, each the
+/// state's variables with the constants: the graph's edges are grouped by
+/// source, so the source's is reused, and the target's is built once for
+/// the edges that reach it while it is kept. Lent to an evaluation, which
+/// brings each back as it was.
+struct Pair<'g> {
+    graph: &'g Graph,
+    consts: &'g Constants,
+    only: Option<Vec<nixie_tla::Name>>,
+    /// Which state each environment is of: a word a slot, read in one line.
+    ids: [usize; 8],
+    states: [Option<State>; 8],
+    next: usize,
+}
+
+/// No state's slot.
+const NO_STATE: usize = usize::MAX;
+
+impl<'g> Pair<'g> {
+    fn new(graph: &'g Graph, consts: &'g Constants, only: Option<Vec<nixie_tla::Name>>) -> Self {
+        Self {
+            graph,
+            consts,
+            only,
+            ids: [NO_STATE; 8],
+            states: std::array::from_fn(|_| None),
+            next: 0,
+        }
+    }
+
+    /// The slot of state `i`'s environment, built where it is not kept; an
+    /// environment evicted for it is not the one in `keep`.
+    fn slot(&mut self, i: usize, keep: Option<usize>) -> usize {
+        if let Some(at) = self.ids.iter().position(|&j| j == i) {
+            return at;
+        }
+        let at = self
+            .ids
+            .iter()
+            .position(|&j| j == NO_STATE)
+            .unwrap_or_else(|| {
+                while self.next == keep.unwrap_or(usize::MAX) {
+                    self.next = (self.next + 1) % self.ids.len();
+                }
+                let at = self.next;
+                self.next = (self.next + 1) % self.ids.len();
+                at
+            });
+        self.ids[at] = i;
+        self.states[at] = Some(
+            self.graph
+                .states
+                .env_of_vars(self.consts, i, self.only.as_deref()),
+        );
+        at
+    }
+
+    /// A leaf evaluated in slot `a`'s environment, on the step to slot
+    /// `b`'s where the leaf is one of a step.
+    fn eval_in(
+        &mut self,
+        ev: &mut nixie_tla::Evaluator,
+        k: &KeraRef,
+        a: usize,
+        b: Option<usize>,
+        vars: &Arc<nixie_tla::Set<nixie_tla::Name>>,
+    ) -> std::result::Result<Value, nixie_tla::EvalErrorKind> {
+        match b {
+            Some(b) => {
+                let (x, y) = self.two(a, b);
+                ev.eval_in(k, x, Some(y), vars)
+            }
+            None => {
+                let here = self.states[a].as_mut().expect("kept");
+                ev.eval_in(k, here, None, vars)
+            }
+        }
+    }
+
+    /// The environments of slots `a` and `b`, two different ones.
+    fn two(&mut self, a: usize, b: usize) -> (&mut State, &mut State) {
+        let (l, r) = self.states.split_at_mut(a.max(b));
+        let (s, t) = if a < b {
+            (&mut l[a], &mut r[0])
+        } else {
+            (&mut r[0], &mut l[b])
+        };
+        let s = s.as_mut().expect("the source's environment");
+        let t = t.as_mut().expect("the target's environment");
+        (s, t)
+    }
+}
+
 fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -> Res<Product> {
     let m = tp.at.len();
     let nb = 1u32 << m;
     let leaf_evals = Cell::new(0u64);
     let walks = Cell::new(0u64);
-    let mut envs = Envs::for_property(graph, consts, prop);
+    let mut envs = Pair::new(graph, consts, Envs::for_property(graph, consts, prop).only);
+    let vars = graph.states.names();
     let mut ev = nixie_tla::Evaluator::new();
     // The current edge's leaves: an edge asks for its own alone.
     let mut leaf_memo: nixie_tla::Map<*const Kera, bool> = Default::default();
@@ -752,10 +867,26 @@ fn product(graph: &Graph, prop: &Temporal, tp: &Temporals, consts: &Constants) -
                 let step = *leaf_steps
                     .entry(key)
                     .or_insert_with(|| crate::roles::mentions_prime(k));
-                let r = if step {
-                    ev.eval_action(k, &envs.get(s), &envs.get(t))
+                // The environments are lent and come back as they were,
+                // where a copy of each was made per leaf. A self-loop needs
+                // the one twice, and copies it.
+                let r = if s == t {
+                    let a = envs.slot(s, None);
+                    if step {
+                        let mut copy = envs.states[a].as_ref().expect("kept").clone();
+                        let here = envs.states[a].as_mut().expect("kept");
+                        ev.eval_in(k, here, Some(&mut copy), &vars)
+                    } else {
+                        envs.eval_in(&mut ev, k, a, None, &vars)
+                    }
                 } else {
-                    ev.eval_state(k, &envs.get(s))
+                    let a = envs.slot(s, None);
+                    let b = envs.slot(t, Some(a));
+                    if step {
+                        envs.eval_in(&mut ev, k, a, Some(b), &vars)
+                    } else {
+                        envs.eval_in(&mut ev, k, a, None, &vars)
+                    }
                 };
                 let v = match r {
                     Ok(Value::Bool(b)) => b,
@@ -926,27 +1057,43 @@ impl Reach {
         }
     }
 
-    fn contains(&self, at: (usize, u32)) -> bool {
-        self.from.contains_key(&self.number(at))
-    }
-
     /// What `at` was reached from, `None` within for an initial position;
     /// `None` where it was not reached.
     fn get(&self, at: (usize, u32)) -> Option<Option<(usize, u32)>> {
         let &from = self.from.get(&self.number(at))?;
         Some((from != NOWHERE).then(|| self.position(from)))
     }
+
+    /// The temporal assignments a position is reachable at: a lasso is
+    /// entered at one of them, and no other carries one.
+    fn entered(&self, nb: u32) -> Vec<bool> {
+        let mut entered = vec![false; nb as usize];
+        for p in self.from.keys() {
+            entered[self.position(*p).1 as usize] = true;
+        }
+        entered
+    }
 }
 
 /// The strongly connected components of the states allowed by `allowed`,
-/// under the edges valid at the constant bits `bits`: iterative Tarjan.
-fn components(graph: &Graph, prod: &Product, allowed: &[bool], bits: u32) -> Vec<Vec<usize>> {
+/// under the edges valid at the constant bits `bits`: iterative Tarjan, its
+/// buffers in `scratch`.
+fn components(
+    graph: &Graph,
+    prod: &Product,
+    allowed: &[bool],
+    bits: u32,
+    scratch: &mut Scratch,
+) -> Vec<Vec<usize>> {
     let n = graph.states.len();
     // The allowed states' valid edges as an array of offsets and one of
-    // their targets: two allocations where a list per state was n of them,
-    // and the graph is walked once per restriction and per mask.
-    let mut offsets: Vec<usize> = Vec::with_capacity(n + 1);
-    let mut targets: Vec<u32> = Vec::with_capacity(graph.edges.len());
+    // their targets: two buffers where a list per state was n of them, and
+    // the graph is walked once per restriction and per mask.
+    let mut offsets = std::mem::take(&mut scratch.offsets);
+    let mut targets = std::mem::take(&mut scratch.targets);
+    offsets.clear();
+    targets.clear();
+    offsets.reserve(n + 1);
     offsets.push(0);
     for s in 0..n {
         if allowed[s] {
@@ -959,70 +1106,9 @@ fn components(graph: &Graph, prod: &Product, allowed: &[bool], bits: u32) -> Vec
         }
         offsets.push(targets.len());
     }
-    #[derive(Clone, Copy)]
-    struct Frame {
-        v: usize,
-        child: usize,
-    }
-    let mut index = vec![u32::MAX; n];
-    let mut low = vec![0u32; n];
-    let mut on_stack = vec![false; n];
-    let mut stack: Vec<usize> = Vec::new();
-    let mut next_index = 0u32;
-    let mut out: Vec<Vec<usize>> = Vec::new();
-    for start in 0..n {
-        if !allowed[start] || index[start] != u32::MAX {
-            continue;
-        }
-        let mut call: Vec<Frame> = vec![Frame {
-            v: start,
-            child: offsets[start],
-        }];
-        index[start] = next_index;
-        low[start] = next_index;
-        next_index += 1;
-        stack.push(start);
-        on_stack[start] = true;
-        while !call.is_empty() {
-            let top = call.len() - 1;
-            let v = call[top].v;
-            if call[top].child < offsets[v + 1] {
-                let w = targets[call[top].child] as usize;
-                call[top].child += 1;
-                if index[w] == u32::MAX {
-                    index[w] = next_index;
-                    low[w] = next_index;
-                    next_index += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
-                    call.push(Frame {
-                        v: w,
-                        child: offsets[w],
-                    });
-                } else if on_stack[w] {
-                    low[v] = low[v].min(index[w]);
-                }
-            } else {
-                call.pop();
-                if let Some(parent) = call.last() {
-                    let pv = parent.v;
-                    low[pv] = low[pv].min(low[v]);
-                }
-                if low[v] == index[v] {
-                    let mut comp = Vec::new();
-                    while let Some(w) = stack.pop() {
-                        on_stack[w] = false;
-                        comp.push(w);
-                        if w == v {
-                            break;
-                        }
-                    }
-                    comp.sort_unstable();
-                    out.push(comp);
-                }
-            }
-        }
-    }
+    let out = tarjan(&offsets, &targets, n, &|w| w, Some(allowed), scratch);
+    scratch.offsets = offsets;
+    scratch.targets = targets;
     out
 }
 
@@ -1040,8 +1126,11 @@ fn components_of(
 ) -> Vec<Vec<usize>> {
     scratch.mark(states);
     let k = states.len();
-    let mut offsets: Vec<usize> = Vec::with_capacity(k + 1);
-    let mut targets: Vec<u32> = Vec::new();
+    let mut offsets = std::mem::take(&mut scratch.offsets);
+    let mut targets = std::mem::take(&mut scratch.targets);
+    offsets.clear();
+    targets.clear();
+    offsets.reserve(k + 1);
     offsets.push(0);
     for &s in states {
         for e in graph.out(s) {
@@ -1054,60 +1143,81 @@ fn components_of(
         }
         offsets.push(targets.len());
     }
-    #[derive(Clone, Copy)]
-    struct Frame {
-        v: usize,
-        child: usize,
+    let out = tarjan(&offsets, &targets, k, &|w| states[w], None, scratch);
+    scratch.offsets = offsets;
+    scratch.targets = targets;
+    out
+}
+
+/// Tarjan's walk over the vertices of `0..k` that `member` allows (every
+/// one where it is `None`), whose edges are `offsets` into `targets`, each
+/// component as `name` gives its vertices, sorted. The vertices' index, low
+/// and stack mark are the scratch's, by an epoch: none is cleared, where
+/// the walk is made for every restriction and every mask.
+#[allow(clippy::type_complexity)]
+fn tarjan(
+    offsets: &[usize],
+    targets: &[u32],
+    k: usize,
+    name: &dyn Fn(usize) -> usize,
+    member: Option<&[bool]>,
+    scratch: &mut Scratch,
+) -> Vec<Vec<usize>> {
+    scratch.epoch = scratch.epoch.wrapping_add(1) | (1 << 31);
+    let epoch = scratch.epoch as u64;
+    // Visited: the index, with the epoch in its high half. The low is a
+    // counter of the epoch alone, and read of the visited only.
+    if scratch.low_of.len() < k {
+        scratch.low_of.resize(k, 0);
+        scratch.on.resize(k, 0);
     }
-    let mut index = vec![u32::MAX; k];
-    let mut low = vec![0u32; k];
-    let mut on_stack = vec![false; k];
-    let mut stack: Vec<usize> = Vec::new();
+    let mut index_of = std::mem::take(&mut scratch.index_of);
+    let mut low = std::mem::take(&mut scratch.low_of);
+    let mut on = std::mem::take(&mut scratch.on);
+    let mut stack = std::mem::take(&mut scratch.stack);
+    let mut call = std::mem::take(&mut scratch.frames);
+    index_of.resize(k, 0);
+    stack.clear();
+    call.clear();
     let mut next_index = 0u32;
     let mut out: Vec<Vec<usize>> = Vec::new();
     for start in 0..k {
-        if index[start] != u32::MAX {
+        if index_of[start] >> 32 == epoch || member.is_some_and(|m| !m[start]) {
             continue;
         }
-        let mut call: Vec<Frame> = vec![Frame {
-            v: start,
-            child: offsets[start],
-        }];
-        index[start] = next_index;
-        low[start] = next_index;
+        call.push((start, offsets[start]));
+        index_of[start] = epoch << 32;
+        low[start] = 0;
         next_index += 1;
         stack.push(start);
-        on_stack[start] = true;
-        while !call.is_empty() {
-            let top = call.len() - 1;
-            let v = call[top].v;
-            if call[top].child < offsets[v + 1] {
-                let w = targets[call[top].child] as usize;
-                call[top].child += 1;
-                if index[w] == u32::MAX {
-                    index[w] = next_index;
+        on[start] = scratch.epoch;
+        while let Some(top) = call.last_mut() {
+            let v = top.0;
+            if top.1 < offsets[v + 1] {
+                let w = targets[top.1] as usize;
+                top.1 += 1;
+                let index_w = index_of[w];
+                if index_w >> 32 != epoch {
+                    index_of[w] = epoch << 32 | u64::from(next_index);
                     low[w] = next_index;
                     next_index += 1;
                     stack.push(w);
-                    on_stack[w] = true;
-                    call.push(Frame {
-                        v: w,
-                        child: offsets[w],
-                    });
-                } else if on_stack[w] {
-                    low[v] = low[v].min(index[w]);
+                    on[w] = scratch.epoch;
+                    call.push((w, offsets[w]));
+                } else if on[w] == scratch.epoch {
+                    low[v] = low[v].min((index_w & u32::MAX as u64) as u32);
                 }
             } else {
                 call.pop();
                 if let Some(parent) = call.last() {
-                    let pv = parent.v;
+                    let pv = parent.0;
                     low[pv] = low[pv].min(low[v]);
                 }
-                if low[v] == index[v] {
+                if low[v] as u64 == index_of[v] & u32::MAX as u64 {
                     let mut comp: Vec<usize> = Vec::new();
                     while let Some(w) = stack.pop() {
-                        on_stack[w] = false;
-                        comp.push(states[w]);
+                        on[w] = 0;
+                        comp.push(name(w));
                         if w == v {
                             break;
                         }
@@ -1118,6 +1228,11 @@ fn components_of(
             }
         }
     }
+    scratch.index_of = index_of;
+    scratch.low_of = low;
+    scratch.on = on;
+    scratch.stack = stack;
+    scratch.frames = call;
     out
 }
 
@@ -1152,6 +1267,16 @@ struct Scratch {
     stamp: Vec<u32>,
     index: Vec<u32>,
     now: u32,
+    /// Tarjan's buffers ([`tarjan`]): the epoch of the last walk in the
+    /// index and the stack mark, so that none is cleared between walks.
+    epoch: u32,
+    offsets: Vec<usize>,
+    targets: Vec<u32>,
+    index_of: Vec<u64>,
+    low_of: Vec<u32>,
+    on: Vec<u32>,
+    stack: Vec<usize>,
+    frames: Vec<(usize, usize)>,
 }
 
 impl Scratch {
@@ -1160,6 +1285,14 @@ impl Scratch {
             stamp: vec![0; n],
             index: vec![0; n],
             now: 0,
+            epoch: 0,
+            offsets: Vec::new(),
+            targets: Vec::new(),
+            index_of: Vec::new(),
+            low_of: Vec::new(),
+            on: Vec::new(),
+            stack: Vec::new(),
+            frames: Vec::new(),
         }
     }
 
@@ -1211,7 +1344,7 @@ fn fair_components(
     let n = graph.states.len();
     stats.scc_runs += 1;
     let mut scratch = Scratch::new(n);
-    let mut work: Vec<Vec<usize>> = components(graph, prod, &vec![true; n], bits);
+    let mut work: Vec<Vec<usize>> = components(graph, prod, &vec![true; n], bits, &mut scratch);
     let mut out = Vec::new();
     while let Some(comp) = work.pop() {
         let inside = inside_edges(graph, prod, &comp, bits, &mut scratch);
@@ -1266,7 +1399,7 @@ fn entry(
 ) -> Option<usize> {
     comp.iter()
         .copied()
-        .filter(|&s| reach.contains((s, bits)))
+        .filter(|&s| reach.get((s, bits)).is_some())
         .min_by_key(|&s| (prefix_len((s, bits)), s))
 }
 
@@ -1461,11 +1594,7 @@ fn prefix_len_of(reach: &Reach) -> impl Fn((usize, u32)) -> usize + use<'_> {
 /// The temporal assignments a position is reachable at: a lasso is entered
 /// at one of them, and no other carries one.
 fn entered(reach: &Reach, nb: u32) -> Vec<bool> {
-    let mut entered = vec![false; nb as usize];
-    for &p in reach.from.keys() {
-        entered[reach.position(p).1 as usize] = true;
-    }
-    entered
+    reach.entered(nb)
 }
 
 /// The pruning alone, for a specification with more strong-fairness
@@ -1538,6 +1667,16 @@ fn restriction_search(
 ) -> Res<Option<Walk>> {
     let prefix_len = prefix_len_of(reach);
     let mut scratch = Scratch::new(n);
+    // Per state, the instances it assumes and enables, by their bits.
+    let enabling: Vec<usize> = (0..n)
+        .map(|s| {
+            strong
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| facts[**i].assumed[s] && facts[**i].enabled[s])
+                .fold(0, |m, (k, _)| m | (1 << k))
+        })
+        .collect();
     let mut best: Option<(usize, usize, Walk)> = None;
     for bits in 0..nb {
         if !viable[bits as usize] {
@@ -1562,15 +1701,14 @@ fn restriction_search(
                 .filter(|(k, _)| mask >> k & 1 == 1)
                 .map(|(_, &i)| i)
                 .collect();
-            let allowed: Vec<bool> = (0..n)
-                .map(|s| {
-                    !restricted
-                        .iter()
-                        .any(|&i| facts[i].assumed[s] && facts[i].enabled[s])
-                })
+            // A state enables an instance of the mask when the bit of it is
+            // in the state's mask of the instances it assumes and enables.
+            let allowed: Vec<bool> = enabling
+                .iter()
+                .map(|&enables| enables & mask == 0)
                 .collect();
             stats.scc_runs += 1;
-            for comp in components(graph, prod, &allowed, bits) {
+            for comp in components(graph, prod, &allowed, bits, &mut scratch) {
                 // The component's edges, valid at `bits`, both ends inside.
                 let inside = inside_edges(graph, prod, &comp, bits, &mut scratch);
                 // A single state is a cycle only by a self-loop.

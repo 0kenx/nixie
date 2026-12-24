@@ -163,6 +163,12 @@ impl Name {
         }
     }
 
+    /// The hash of the text, taken once at interning: a bucket for a table
+    /// keyed by name.
+    pub(crate) fn hash32(&self) -> u32 {
+        self.hash
+    }
+
     /// Borrow the name text.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -228,17 +234,24 @@ impl PartialOrd for Name {
 impl Ord for Name {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         if self.id == other.id {
-            std::cmp::Ordering::Equal
-        } else {
-            match ORDER.get() {
-                None => self.as_str().cmp(other.as_str()),
-                Some(ranks) => {
-                    let rank = |n: &Self| ranks.get(n.id as usize).copied().unwrap_or(u32::MAX);
-                    rank(self)
-                        .cmp(&rank(other))
-                        .then_with(|| self.as_str().cmp(other.as_str()))
-                }
+            return std::cmp::Ordering::Equal;
+        }
+        match ORDER.get() {
+            Some(ranks) => {
+                let rank = |n: &Self| ranks.get(n.id as usize).copied().unwrap_or(u32::MAX);
+                rank(self)
+                    .cmp(&rank(other))
+                    .then_with(|| self.as_str().cmp(other.as_str()))
             }
+            // Two of the names ranked by their text ([`freeze_order`]): the
+            // order is the text's, read from a table and not from each text.
+            None => match TEXT_RANKS
+                .get()
+                .and_then(|r| r.get(self.id as usize).zip(r.get(other.id as usize)))
+            {
+                Some((&a, &b)) if a != u32::MAX && b != u32::MAX => a.cmp(&b),
+                _ => self.as_str().cmp(other.as_str()),
+            },
         }
     }
 }
@@ -246,6 +259,10 @@ impl Ord for Name {
 /// The rank of each name by its index, where the process orders names by
 /// something other than their text ([`order_names`]).
 static ORDER: OnceLock<Box<[u32]>> = OnceLock::new();
+
+/// The rank of each name by its index in the order of its text, of the
+/// names interned when the order was frozen ([`freeze_order`]).
+static TEXT_RANKS: OnceLock<Box<[u32]>> = OnceLock::new();
 
 /// Order names as `names` lists them, and every other one after those, by
 /// its text: for the whole process, and once.
@@ -276,6 +293,39 @@ pub fn order_names<'n>(names: impl IntoIterator<Item = &'n str>) -> Result<(), N
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the order of names is already set")]
 pub struct NamesOrdered;
+
+/// Rank the names interned so far by their text, for the process: a
+/// comparison of two of them is then a comparison of ranks, where it read
+/// each text – two published chunks and a `memcmp` – and a search compares
+/// names with every record field it finds and every set it sorts. The order
+/// is the text's before and after, so a structure sorted under the one is
+/// sorted under the other; a name interned later is compared by its text,
+/// as every name was. Nothing comes of a second call, or of a call under
+/// [`order_names`].
+pub fn freeze_order() {
+    if ORDER.get().is_some() || TEXT_RANKS.get().is_some() {
+        return;
+    }
+    let most = NEXT.load(Ordering::Relaxed);
+    let mut ids: Vec<u32> = (0..most).filter(|id| text_at(*id).is_some()).collect();
+    ids.sort_unstable_by_key(|id| text_at(*id).unwrap_or_default());
+    // A name not yet published when the ranks were read has none: it is
+    // compared by its text, as a name interned later is.
+    let mut ranks: Vec<u32> = vec![u32::MAX; most as usize];
+    for (rank, id) in ids.into_iter().enumerate() {
+        ranks[id as usize] = rank as u32;
+    }
+    let _ = TEXT_RANKS.set(ranks.into());
+}
+
+/// The text of the name of index `id`, where it is published.
+fn text_at(id: u32) -> Option<&'static str> {
+    let i = id as usize;
+    CHUNKS[i / CHUNK]
+        .get()
+        .and_then(|c| c[i % CHUNK].get())
+        .map(|e| &*e.text)
+}
 
 impl fmt::Debug for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -332,6 +382,28 @@ mod name_tests {
             crate::memo::Ident::of(&crate::Value::Str(here.clone())),
             Some(crate::memo::Ident::Name(here.index()))
         );
+    }
+
+    /// Names interned when the order is frozen are ordered by rank, as by
+    /// their text; one interned after is ordered with them by its text, and
+    /// a second freezing changes nothing.
+    #[test]
+    fn names_are_ordered_by_rank_once_the_order_is_frozen() {
+        let (m, z, a) = (
+            Name::new("m-frozen"),
+            Name::new("z-frozen"),
+            Name::new("a-frozen"),
+        );
+        super::freeze_order();
+        super::freeze_order();
+        let mut sorted = [z.clone(), m.clone(), a.clone()];
+        sorted.sort();
+        assert_eq!(sorted, [a.clone(), m.clone(), z.clone()]);
+        let early = Name::new("0-late");
+        let late = Name::new("z-late");
+        assert!(early < a, "a name interned after, before them by its text");
+        assert!(m < late, "and after them");
+        assert_eq!(Name::new("m-frozen"), m, "still one entry");
     }
 }
 
