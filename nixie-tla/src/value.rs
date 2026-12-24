@@ -562,8 +562,11 @@ const OVERLAY_MIN: usize = 3;
 
 #[derive(Clone)]
 enum Shape {
-    /// The fields, sorted by name.
-    Flat(Vec<(Name, Value)>),
+    /// The fields, sorted by name, and where to find one of them without a
+    /// scan: per bucket of its name's hash, the place of the last field
+    /// inserted in it, one more than its index, or 0 for none. A field the
+    /// scan has to find after all is found by the scan.
+    Flat(Vec<(Name, Value)>, Index),
     /// A shared record and the fields changed over it: keys the base
     /// holds, sorted by name.
     Over {
@@ -572,9 +575,22 @@ enum Shape {
     },
 }
 
+/// A record's places by bucket of the field's name: eight of them, by the
+/// low three bits of the name's hash, so that a record of few fields finds
+/// each in one probe, and one of many finds most.
+type Index = [u8; 8];
+
+/// The index's bucket of a name.
+fn bucket(n: &Name) -> usize {
+    (n.hash32() & 7) as usize
+}
+
+/// An index of no field.
+const NOWHERE: Index = [0; 8];
+
 impl Default for Fields {
     fn default() -> Self {
-        Self(Shape::Flat(Vec::new()))
+        Self(Shape::Flat(Vec::new(), NOWHERE))
     }
 }
 
@@ -649,17 +665,30 @@ impl Fields {
         Self::default()
     }
 
-    /// The value of field `k`.
+    /// The value of field `k`: by the index where it names `k`, by a scan
+    /// else, and through the overlays' changes before the base. A loop over
+    /// the overlays, which are two deep at most.
     #[must_use]
     pub fn get(&self, k: &Name) -> Option<&Value> {
-        nixie_base::stack_guard!(None);
-        match &self.0 {
-            Shape::Flat(fields) => fields.iter().find(|(n, _)| n == k).map(|(_, v)| v),
-            Shape::Over { base, changes } => changes
-                .iter()
-                .find(|(n, _)| n == k)
-                .map(|(_, v)| v)
-                .or_else(|| base.get(k)),
+        let at = bucket(k);
+        let mut here = self;
+        loop {
+            match &here.0 {
+                Shape::Flat(fields, index) => {
+                    let p = usize::from(index[at]);
+                    return fields
+                        .get(p.wrapping_sub(1))
+                        .filter(|(n, _)| n == k)
+                        .or_else(|| fields.iter().find(|(n, _)| n == k))
+                        .map(|(_, v)| v);
+                }
+                Shape::Over { base, changes } => {
+                    if let Some((_, v)) = changes.iter().find(|(n, _)| n == k) {
+                        return Some(v);
+                    }
+                    here = base;
+                }
+            }
         }
     }
 
@@ -669,33 +698,55 @@ impl Fields {
         self.get(k).is_some()
     }
 
-    /// Set field `k` to `v`, returning the value it replaces.
+    /// Set field `k` to `v`, returning the value it replaces. An overlay
+    /// notes the change unless the note would make it as large as its base,
+    /// or names a field the base lacks: a copy first then, and the set as a
+    /// flat record's is.
     pub fn insert(&mut self, k: Name, v: Value) -> Option<Value> {
-        nixie_base::stack_guard!(None);
-        match &mut self.0 {
-            Shape::Flat(fields) => {
-                if let Some((_, slot)) = fields.iter_mut().find(|(n, _)| *n == k) {
-                    return Some(std::mem::replace(slot, v));
+        let (key, value) = (k, v);
+        loop {
+            match &mut self.0 {
+                Shape::Flat(fields, index) => {
+                    let p = usize::from(index[bucket(&key)]);
+                    let found = fields
+                        .get(p.wrapping_sub(1))
+                        .is_some_and(|(n, _)| *n == key);
+                    let hit = if found {
+                        Some(p - 1)
+                    } else {
+                        fields.iter().position(|(n, _)| *n == key)
+                    };
+                    if let Some(i) = hit {
+                        return Some(std::mem::replace(&mut fields[i].1, value));
+                    }
+                    let at = fields.partition_point(|(n, _)| *n < key);
+                    fields.insert(at, (key, value));
+                    // The places after the one inserted moved: so does the
+                    // index, and the new field is in its bucket.
+                    for p in index.iter_mut() {
+                        if *p != 0 && *p as usize > at {
+                            *p = match *p {
+                                255 => 0,
+                                p => p + 1,
+                            };
+                        }
+                    }
+                    index[bucket(&fields[at].0)] = u8::try_from(at + 1).unwrap_or(0);
+                    return None;
                 }
-                let at = fields.partition_point(|(n, _)| *n < k);
-                fields.insert(at, (k, v));
-                None
-            }
-            Shape::Over { base, changes } => {
-                if let Some((_, slot)) = changes.iter_mut().find(|(n, _)| *n == k) {
-                    return Some(std::mem::replace(slot, v));
+                Shape::Over { base, changes } => {
+                    if let Some((_, slot)) = changes.iter_mut().find(|(n, _)| *n == key) {
+                        return Some(std::mem::replace(slot, value));
+                    }
+                    if changes.len() + 1 >= base.len() || !base.contains_key(&key) {
+                        let flat = self.flattened();
+                        *self = flat;
+                        continue;
+                    }
+                    let at = changes.partition_point(|(n, _)| *n < key);
+                    changes.insert(at, (key, value));
+                    return None;
                 }
-                // A field of the base is noted – unless the note would
-                // make the overlay as large as its base; a field the base
-                // lacks would grow the record. Either way: a copy first,
-                // then set as a flat record's is.
-                if changes.len() + 1 >= base.len() || !base.contains_key(&k) {
-                    *self = self.flattened();
-                    return self.insert(k, v);
-                }
-                let at = changes.partition_point(|(n, _)| *n < k);
-                changes.insert(at, (k, v));
-                None
             }
         }
     }
@@ -704,16 +755,27 @@ impl Fields {
     /// `out`: the base's, then each change in place of the field it names.
     /// References only – no value is cloned or counted.
     fn gather<'a>(&'a self, out: &mut Vec<(&'a Name, &'a Value)>) {
-        nixie_base::stack_guard!();
-        match &self.0 {
-            Shape::Flat(fields) => out.extend(fields.iter().map(|(n, v)| (n, v))),
-            Shape::Over { base, changes } => {
-                base.gather(out);
-                for (c, x) in changes {
-                    // The base holds every field a change names.
-                    if let Ok(at) = out.binary_search_by(|(n, _)| (*n).cmp(c)) {
-                        out[at] = (c, x);
-                    }
+        // The overlays from the base up, then the base's fields and each
+        // one's changes in place of the field it names.
+        let mut overlays: Vec<&'a Vec<(Name, Value)>> = Vec::new();
+        let mut here = self;
+        loop {
+            match &here.0 {
+                Shape::Flat(fields, _) => {
+                    out.extend(fields.iter().map(|(n, v)| (n, v)));
+                    break;
+                }
+                Shape::Over { base, changes } => {
+                    overlays.push(changes);
+                    here = base;
+                }
+            }
+        }
+        for changes in overlays.into_iter().rev() {
+            for (c, x) in changes {
+                // The base holds every field a change names.
+                if let Ok(at) = out.binary_search_by(|(n, _)| (*n).cmp(c)) {
+                    out[at] = (c, x);
                 }
             }
         }
@@ -722,16 +784,8 @@ impl Fields {
     /// A flat copy of the record.
     fn flattened(&self) -> Self {
         match &self.0 {
-            Shape::Flat(fields) => Self(Shape::Flat(fields.clone())),
-            Shape::Over { .. } => {
-                let mut refs = Vec::with_capacity(self.len());
-                self.gather(&mut refs);
-                Self(Shape::Flat(
-                    refs.into_iter()
-                        .map(|(n, v)| (n.clone(), v.clone()))
-                        .collect(),
-                ))
-            }
+            Shape::Flat(..) => self.clone(),
+            Shape::Over { .. } => self.iter().map(|(n, v)| (n.clone(), v.clone())).collect(),
         }
     }
 
@@ -755,32 +809,43 @@ impl Fields {
     /// changes name fields the base holds – so the `i`th name is the
     /// base's, and only the value is read through the changes.
     fn at(&self, i: usize) -> Option<(&Name, &Value)> {
-        nixie_base::stack_guard!(None);
-        match &self.0 {
-            Shape::Flat(fields) => fields.get(i).map(|(n, v)| (n, v)),
-            Shape::Over { base, .. } => {
-                let (n, _) = base.at(i)?;
-                Some((n, self.get(n)?))
+        // An overlay changes values only – its changes name fields the base
+        // holds – so the `i`th name is the base's, and only the value is
+        // read through the changes.
+        let mut here = self;
+        let (n, _) = loop {
+            match &here.0 {
+                Shape::Flat(fields, _) => break fields.get(i)?,
+                Shape::Over { base, .. } => here = base,
             }
-        }
+        };
+        Some((n, self.get(n)?))
     }
 
     /// How many overlays are laid one on another here.
     fn depth(&self) -> usize {
-        nixie_base::stack_guard!(0);
-        match &self.0 {
-            Shape::Flat(_) => 0,
-            Shape::Over { base, .. } => 1 + base.depth(),
+        let mut here = self;
+        let mut depth = 0;
+        loop {
+            match &here.0 {
+                Shape::Flat(..) => return depth,
+                Shape::Over { base, .. } => {
+                    depth += 1;
+                    here = base;
+                }
+            }
         }
     }
 
     /// The number of fields.
     #[must_use]
     pub fn len(&self) -> usize {
-        nixie_base::stack_guard!(0);
-        match &self.0 {
-            Shape::Flat(fields) => fields.len(),
-            Shape::Over { base, .. } => base.len(),
+        let mut here = self;
+        loop {
+            match &here.0 {
+                Shape::Flat(fields, _) => return fields.len(),
+                Shape::Over { base, .. } => here = base,
+            }
         }
     }
 
@@ -793,7 +858,7 @@ impl Fields {
     /// The fields, in name order.
     pub fn iter(&self) -> PairsOfRecord<'_> {
         match &self.0 {
-            Shape::Flat(fields) => PairsOfRecord(FieldsIter::Flat(Flat(fields.iter()))),
+            Shape::Flat(fields, _) => PairsOfRecord(FieldsIter::Flat(Flat(fields.iter()))),
             Shape::Over { .. } => {
                 let mut refs = Vec::with_capacity(self.len());
                 self.gather(&mut refs);
@@ -813,10 +878,65 @@ impl Fields {
     }
 }
 
+/// A record's base and its changes, where it is an overlay.
+fn overlaid(f: &Fields) -> Option<(&Arc<Fields>, &[(Name, Value)])> {
+    match &f.0 {
+        Shape::Over { base, changes } => Some((base, changes)),
+        Shape::Flat(..) => None,
+    }
+}
+
 /// Equal as the fields they hold, in order: an overlay and the flat record
-/// it stands for are one.
+/// it stands for are one. Two overlays of one base are compared by their
+/// changes alone, and an overlay against its own base – `x' = x` after an
+/// `EXCEPT` on `x`, the comparison a search makes most – by whether each
+/// change wrote what was there.
 impl PartialEq for Fields {
     fn eq(&self, other: &Self) -> bool {
+        match (overlaid(self), overlaid(other)) {
+            (Some((base, changes)), None) if std::ptr::eq(&**base, other) => {
+                return changes
+                    .iter()
+                    .all(|(n, v)| base.get(n).is_some_and(|w| w == v));
+            }
+            (None, Some((base, changes))) if std::ptr::eq(self, &**base) => {
+                return changes
+                    .iter()
+                    .all(|(n, v)| base.get(n).is_some_and(|w| w == v));
+            }
+            (Some((a, mine)), Some((b, theirs))) if Arc::ptr_eq(a, b) => {
+                // Both sorted by name: a change of one alone holds what the
+                // base does, or the records differ.
+                let (mut i, mut j) = (0, 0);
+                while i < mine.len() && j < theirs.len() {
+                    let same = match mine[i].0.cmp(&theirs[j].0) {
+                        std::cmp::Ordering::Equal => {
+                            i += 1;
+                            j += 1;
+                            mine[i - 1].1 == theirs[j - 1].1
+                        }
+                        std::cmp::Ordering::Less => {
+                            let same = a.get(&mine[i].0).is_some_and(|w| *w == mine[i].1);
+                            i += 1;
+                            same
+                        }
+                        std::cmp::Ordering::Greater => {
+                            let same = a.get(&theirs[j].0).is_some_and(|w| *w == theirs[j].1);
+                            j += 1;
+                            same
+                        }
+                    };
+                    if !same {
+                        return false;
+                    }
+                }
+                return mine[i..]
+                    .iter()
+                    .chain(&theirs[j..])
+                    .all(|(n, v)| a.get(n).is_some_and(|w| w == v));
+            }
+            _ => {}
+        }
         self.len() == other.len() && self.iter().eq(other.iter())
     }
 }
@@ -1206,6 +1326,34 @@ impl Pairs {
         self.find(k).ok().map(|i| &self.0[i].1)
     }
 
+    /// The value at the string `k`: a search reads a function of strings at
+    /// every `f["key"]`, and a key compared by its name and not as a value
+    /// is most of that read saved.
+    #[must_use]
+    pub fn get_str(&self, k: &Name) -> Option<&Value> {
+        if self.0.len() <= SCAN {
+            return self
+                .0
+                .iter()
+                .find(|(x, _)| matches!(x, Value::Str(s) if s == k))
+                .map(|(_, v)| v);
+        }
+        self.get(&Value::Str(k.clone()))
+    }
+
+    /// The value at the integer `k`, as [`Self::get_str`] reads a string.
+    #[must_use]
+    pub fn get_int(&self, k: i128) -> Option<&Value> {
+        if self.0.len() <= SCAN {
+            return self
+                .0
+                .iter()
+                .find(|(x, _)| matches!(x, Value::Int(i) if *i == k))
+                .map(|(_, v)| v);
+        }
+        self.get(&Value::Int(k))
+    }
+
     /// Whether `k` is in the domain.
     #[must_use]
     pub fn contains_key(&self, k: &Value) -> bool {
@@ -1329,7 +1477,7 @@ mod overlay_tests {
             panic!("a record")
         };
         match &fs.0 {
-            Shape::Flat(_) => "flat".to_string(),
+            Shape::Flat(..) => "flat".to_string(),
             Shape::Over { base, changes } => format!("over {} ({})", base.depth(), changes.len()),
         }
     }
@@ -1470,5 +1618,109 @@ mod overlay_tests {
                 _ => unreachable!(),
             }
         }
+    }
+
+    /// Two overlays of one base are equal as their changes make them so –
+    /// a change of one alone holds what the base does – and an overlay
+    /// against its own base, `x' = x` after an `EXCEPT` on `x`, by whether
+    /// each change wrote what was there. Each way, as the flat records they
+    /// stand for compare.
+    #[test]
+    fn overlays_of_one_base_compare_by_their_changes() {
+        let base = record(&[("a", 1), ("b", 2), ("c", 3), ("d", 4)]);
+        assert_eq!(over(&base, "a", 10), over(&base, "a", 10));
+        assert_ne!(over(&base, "a", 10), over(&base, "a", 11));
+        assert_ne!(over(&base, "a", 10), over(&base, "b", 20));
+        // A change writing what was there: the base itself, and an overlay
+        // writing another field's own value.
+        assert_eq!(over(&base, "c", 3), base);
+        assert_eq!(over(&base, "c", 3), over(&base, "d", 4));
+        assert_ne!(over(&base, "c", 3), over(&base, "d", 5));
+        assert_ne!(over(&base, "c", 30), base);
+        // The same by the flat records: what the fast ways answer is what
+        // the records say.
+        assert_eq!(
+            over(&base, "a", 10),
+            record(&[("a", 10), ("b", 2), ("c", 3), ("d", 4)])
+        );
+        assert_eq!(
+            over(&base, "a", 1),
+            record(&[("a", 1), ("b", 2), ("c", 3), ("d", 4)])
+        );
+    }
+
+    /// A flat record finds each field after insertions moved the ones after
+    /// it: by the index where the index names the field, by the scan else.
+    #[test]
+    fn a_flat_record_finds_its_fields_after_insertions() {
+        let pairs = [
+            ("m", 1),
+            ("a", 2),
+            ("z", 3),
+            ("b", 4),
+            ("y", 5),
+            ("n", 6),
+            ("c", 7),
+            ("x", 8),
+            ("o", 9),
+        ];
+        let mut fs = Fields::new();
+        for (k, v) in pairs {
+            fs.insert(Name::from(k), Value::Int(v));
+        }
+        for (k, v) in pairs {
+            assert_eq!(fs.get(&Name::from(k)), Some(&Value::Int(v)), "{k}");
+        }
+        assert_eq!(fs.get(&Name::from("q")), None);
+        fs.insert(Name::from("m"), Value::Int(90));
+        assert_eq!(fs.get(&Name::from("m")), Some(&Value::Int(90)));
+        assert_eq!(fs.get(&Name::from("n")), Some(&Value::Int(6)));
+        // In order, as inserted: sorted by name.
+        let names: Vec<String> = fs.keys().map(|n| n.to_string()).collect();
+        assert_eq!(names, ["a", "b", "c", "m", "n", "o", "x", "y", "z"]);
+    }
+}
+
+#[cfg(test)]
+mod pairs_tests {
+    use crate::kera::Name;
+    use crate::value::Value;
+
+    /// A function of strings and one of integers are read by a key's name or
+    /// number, by a scan when small and by the order beyond: as by the key
+    /// as a value, which another kind of key is.
+    #[test]
+    fn a_function_is_read_by_its_key() {
+        let strings = Value::fun(
+            [
+                (Value::str("b"), Value::Int(1)),
+                (Value::str("a"), Value::Int(2)),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let Value::Fun(p) = &strings else {
+            panic!("a function of strings")
+        };
+        assert_eq!(p.get_str(&Name::from("a")), Some(&Value::Int(2)));
+        assert_eq!(p.get_str(&Name::from("c")), None);
+        assert_eq!(p.get_int(1), None);
+        assert_eq!(p.get(&Value::str("b")), Some(&Value::Int(1)));
+
+        let ints = Value::fun(
+            (0..20)
+                .map(|i| (Value::Int(i), Value::Int(i * 10)))
+                .collect(),
+        );
+        let Value::Fun(p) = &ints else {
+            panic!("a function on 0..19: not a tuple")
+        };
+        for i in 0..20 {
+            assert_eq!(p.get_int(i), Some(&Value::Int(i * 10)));
+        }
+        assert_eq!(p.get_int(20), None);
+        assert_eq!(p.get_int(-1), None);
+        assert_eq!(p.get_str(&Name::from("a")), None);
+        assert_eq!(p.get(&Value::Int(7)), Some(&Value::Int(70)));
     }
 }

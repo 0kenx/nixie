@@ -1254,6 +1254,9 @@ impl<'a> Spec {
             notes,
         };
         prepared.primes = Arc::new(successors::Primes::of(prepared.searched()));
+        // Every name the search compares is interned by now; from here on a
+        // comparison of two of them reads a rank and not a text.
+        nixie_tla::freeze_order();
         Ok(prepared)
     }
 

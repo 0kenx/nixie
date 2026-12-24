@@ -161,7 +161,13 @@ rather than slipping through a catch-all.
    writes nothing. A string literal is interned when it is lowered
    (`Kera::Str`), not each time it is evaluated. A value's identity for a
    memo key (`Ident`) is its name's index for a string and its allocation
-   for a set, a tuple, a record or a function.
+   for a set, a tuple, a record or a function. Once the explicit engine's
+   specification is prepared, the names interned so far are ranked by their
+   text (`nixie_tla::freeze_order`), and two of them are ordered by rank
+   and not by text: the order is the same, so nothing sorted under the one
+   is unsorted under the other, and a name interned later is ordered by
+   its text with every name. Under `--compat=tlc` the order set for the
+   run stands (`order_names`), and nothing is ranked.
 9. A term read again and again from one state has its heavy subterms that
    read the current state alone memoised, wherever they stand
    (`memo::plan_state`), each keyed by the identities of the values of the
@@ -183,8 +189,16 @@ rather than slipping through a catch-all.
     fields of a state's record being what all of its successors share.
     Read, ordered, compared and hashed as its fields, whichever its shape:
     an overlay equals the flat record it stands for, and hashes as it does.
-    A function (`value::Pairs`) is still copied: its keys compare by value,
-    and reading through its changes cost more than the copies saved.
+    A flat record keeps the place of one field per bucket of its name's
+    hash, and finds a field by it before a scan. Two overlays of one base
+    are equal as their changes make them so – a change of one alone holds
+    what the base does – and an overlay against its own base, which is
+    `x' = x` after an `EXCEPT` on `x`, by whether each change wrote what was
+    there; nothing of a record is gathered for either. A function
+    (`value::Pairs`) is still copied: its keys compare by value, and reading
+    through its changes cost more than the copies saved; a function of
+    strings or of integers is read by a key's name or number as a scan of
+    its pairs' keys and not as a value (`Pairs::get_str`, `Pairs::get_int`).
 11. An operator's argument is bound as a `LET` when the bindings are kept
     (`Frame::WrapLets`) and the body reads it, its evaluation allocates,
     branches or iterates (`is_a_read`), and it is a value for certain or
@@ -425,7 +439,14 @@ rather than slipping through a catch-all.
     on an edge when the edge's target is one of them, and on an edge past
     the enumeration (a step with more successors than its state has edges)
     by evaluating the step on it, as every edge was before – and a lasso
-    it finds is verified on its own before it is reported. A property that
+    it finds is verified on its own before it is reported. The product of
+    the graph with the property evaluates each edge's leaves with the two
+    states' environments lent to the evaluator and brought back as they
+    were, the last few states' kept (`lasso::Pair`); the components are
+    walked in buffers kept from one restriction to the next and told apart
+    by an epoch (`lasso::Scratch`), and a restriction's allowed states are
+    read off each state's mask of the strong-fairness instances it enables.
+    A property that
     is a conjunction is searched for one conjunct at a time: a conjunction
     is violated where one of its conjuncts is, and the product graph of a
     conjunct is the smaller for it – a property of conjoined leads-to, each
