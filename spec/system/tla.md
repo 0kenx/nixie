@@ -210,6 +210,38 @@ rather than slipping through a catch-all.
     enumeration walks under is kept or not by its own rule (`bind_lazy`).
     Without the bindings every argument is spliced in and every `@`
     replayed, as before.
+12. **An instance context is kept by its content** (`Lowerer::context`): a
+    context is entered for every use of an instance's member, and two uses
+    whose substitutions come to the same lowered values – the names the same,
+    the nodes the same – enter one context, not two of one meaning. What is
+    kept under a context is then kept for every use of that content: the
+    nullary members' lowered forms (`InstanceCtx::lowered`), and the key a
+    recursive operator's body is lowered under (`Lowerer::rec_key`), so that
+    a body is lowered once per content and not once per use. A context that
+    substitutes an operator is its use's own, as every context was; the most
+    kept is 16,384, and past it each is its use's own. A key by a context's
+    address is a key by its content, since a context is held while any key
+    names it.
+13. **An application is lowered once under one set of values**
+    (`Lowerer::app_key`, with shared terms alone: an encoder types a node by
+    where it stands): what an inlined body comes to is a function of the body
+    and of the lowered values its names are bound to – its arguments, the
+    `LET` values of its lexical environment, the substitutions of the
+    contexts in force – and an application whose key (the body, the contexts
+    by identity, each name in scope bound to a value with the node it is
+    bound to) was met before is taken as that one came to. A hash of a name
+    is a hash: a hit is confirmed by the names. What cannot be keyed is
+    lowered as before: a context substituting an operator, a name in scope
+    bound to an operator, an argument bound as a `LET` (its body's binder
+    names are the first application's), and a body whose lowering has not
+    been seen to take more than a few frames, its key costing what its
+    lowering does. A taken application is **a node of its own**: its body's
+    root is made again over the same children, carrying the mark the root
+    had before the application's own, so that each application is marked as
+    the application it is (the names of steps, 14). The frames its lowering
+    took are charged to the budget as if it were lowered again: the budget
+    bounds the work, and the nodes it stands for are kept. The most kept is
+    131,072 applications; what is kept is gone with the lowerer.
 
 ## 4. Bounded model checking
 

@@ -721,3 +721,60 @@ fn a_call_of_another_modules_operator_of_the_same_name_is_not_a_recursion() {
         defs.keys().collect::<Vec<_>>()
     );
 }
+
+/// A member applied again under one substitution is taken as that application
+/// came to, and a member read under another substitution is another: the
+/// instance contexts of one content are one, so `I!F(1)` a third time is the
+/// first's lowering, and `J!F(1)` – `c <- 7` and `v <- w * 2` – never `I`'s.
+#[test]
+fn a_member_applied_again_under_one_substitution_is_that_application() {
+    let s = Scratch::new(
+        "applied-again",
+        &[
+            (
+                "Inner.tla",
+                "---- MODULE Inner ----\nVARIABLE v, w\nCONSTANT c\n\
+                 F(t) == v * c + t + w\nG(t) == F(t) * 10 + F(t)\n====\n",
+            ),
+            (
+                "Outer.tla",
+                "---- MODULE Outer ----\nVARIABLE v, w\nCONSTANT c\n\
+                 I == INSTANCE Inner WITH c <- 5\n\
+                 J == INSTANCE Inner WITH c <- 7, v <- w * 2\n\
+                 K == <<I!F(1), J!F(1), I!F(1), J!F(1), I!F(2), J!F(1), I!F(1), J!G(1), I!G(1)>>\n====\n",
+            ),
+        ],
+    );
+    let spec = Loader::new().load(&s.path("Outer.tla")).expect("loads");
+    let root = spec.root_module().expect("root module");
+    let mut low = Lowerer::new().with_shared_terms();
+    low.add_spec(&spec);
+    let mut env = nixie_tla::Env::default();
+    env.insert("v".into(), nixie_tla::Value::Int(4));
+    env.insert("w".into(), nixie_tla::Value::Int(3));
+    let vars = std::sync::Arc::new(
+        ["v", "w"]
+            .into_iter()
+            .map(nixie_tla::Name::from)
+            .collect::<nixie_tla::Set<_>>(),
+    );
+    let k = low
+        .lower_named(root, "K")
+        .unwrap_or_else(|e| panic!("K lowers: {e}"));
+    let got = nixie_tla::Evaluator::new()
+        .eval_in(&k, &mut env, None, &vars)
+        .unwrap_or_else(|e| panic!("K evaluates: {e}"));
+    // I!F(t) = 4 * 5 + t + 3; J!F(t) = 6 * 7 + t + 3; G(t) = F(t) * 10 + F(t).
+    let want = vec![24, 46, 24, 46, 25, 46, 24, 506, 264];
+    let nixie_tla::Value::Tuple(xs) = got else {
+        panic!("a tuple")
+    };
+    let got: Vec<i128> = xs
+        .iter()
+        .map(|x| match x {
+            nixie_tla::Value::Int(i) => *i,
+            _ => panic!("an integer"),
+        })
+        .collect();
+    assert_eq!(got, want);
+}

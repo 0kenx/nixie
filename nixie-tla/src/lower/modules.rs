@@ -533,8 +533,10 @@ impl<'a> Lowerer<'a> {
         stack: &mut Vec<Frame<'a>>,
     ) -> Result<()> {
         let (subst_names, subst_ops, subst_sources) = self.instance_substitutions(inst, span)?;
+        // The body once the context is pushed ([`Frame::MemberBody`]): an
+        // application taken by its values, or lowered and kept.
         stack.push(Frame::PopInstanceCtx);
-        stack.push(Frame::Expand(body));
+        stack.push(Frame::MemberBody(body));
         self.push_instance_context(
             inst,
             subst_names,

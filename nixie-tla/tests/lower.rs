@@ -1,6 +1,6 @@
 //! Lowering the surface tree to the KerA kernel.
 
-use nixie_tla::kera::{ArithOp, Kera, SetOp};
+use nixie_tla::kera::{ArithOp, Kera, KeraRef, SetOp};
 use nixie_tla::{LowerErrorKind, Lowerer};
 use nixie_tla_syntax::parse_file;
 
@@ -893,4 +893,95 @@ fn an_except_whose_updates_read_at_binds_each_accumulator() {
         "[[x EXCEPT ![\"a\"] = 1] EXCEPT ![\"b\"] = [x EXCEPT ![\"a\"] = 1][\"b\"] + 1]",
         "without the bindings `@` is the updates replayed"
     );
+}
+
+/// Lower `name` with the terms shared and the actions marked, as the
+/// explicit-state engine's lowerer does, and give the term with its marks.
+fn lowered_shared(
+    src: &str,
+    name: &str,
+    read: impl FnOnce(&KeraRef, &nixie_tla::lower::ActionMarks<'_>),
+) {
+    let parsed = parse_file(src).expect("parses");
+    let module = parsed.module;
+    let mut low = Lowerer::new().with_shared_terms().with_action_names();
+    low.add_module(&module);
+    let k = low
+        .lower_named(&module, name)
+        .unwrap_or_else(|e| panic!("lowering {name} failed: {e}"));
+    read(&k, &low.take_action_marks(&k));
+}
+
+/// Inlining lowers a definition's body at every application of it. Where the
+/// terms are shared, an application under values a lowering before bound is
+/// taken as that one came to – and a node made again for it, since the
+/// explicit-state engine names a step by the mark on a node of the
+/// application's own. `Next == Act(1) \/ Act(1) \/ Act(1) \/ Act(2)`: the
+/// third `Act(1)` is taken from the first's lowering; each operand is a node
+/// of its own, marked as an application of `Act`, and says what its argument
+/// says.
+#[test]
+fn an_action_applied_again_under_the_same_values_is_a_node_of_its_own_with_its_mark() {
+    let src = module(
+        "Act(n) == x' = x + n /\\ y' = y + n\nNext == Act(1) \\/ Act(1) \\/ Act(1) \\/ Act(2)",
+    );
+    lowered_shared(&src, "Next", |next, marks| {
+        // The disjunctions as written, their operands: nested or not.
+        let mut ops: Vec<&KeraRef> = Vec::new();
+        let mut stack = vec![next];
+        while let Some(t) = stack.pop() {
+            match t.as_ref() {
+                Kera::Or(xs) => stack.extend(xs.iter().rev()),
+                _ => ops.push(t),
+            }
+        }
+        assert_eq!(ops.len(), 4, "{}", show(next));
+        for (i, a) in ops.iter().enumerate() {
+            for b in &ops[i + 1..] {
+                assert!(
+                    !std::sync::Arc::ptr_eq(a, b),
+                    "each application is a node of its own: {}",
+                    show(next)
+                );
+            }
+            let mark = marks
+                .get(&std::sync::Arc::as_ptr(a))
+                .expect("marked as an application");
+            assert!(
+                matches!(
+                    &mark.inlined,
+                    Some(nixie_tla::lower::ActionInlined::Applied { name, .. })
+                        if name.as_str() == "Act"
+                ),
+                "{mark:?}"
+            );
+        }
+        for op in &ops[..3] {
+            assert_eq!(show(op), "(x' = x + 1 /\\ y' = y + 1)");
+        }
+        assert_eq!(show(ops[3]), "(x' = x + 2 /\\ y' = y + 2)");
+    });
+}
+
+/// An application under other values is no application of the ones before:
+/// `F` applied to `1`, to `2` and to `1` again, and to `y` and to `x`.
+#[test]
+fn an_application_under_other_values_is_lowered_again() {
+    let src = module(
+        "F(a, b) == <<a + 1, b + 2, a * b>>\n\
+         G == <<F(1, 2), F(2, 1), F(1, 2), F(y, x), F(x, y), F(y, x), F(1, 2)>>",
+    );
+    lowered_shared(&src, "G", |g, _| {
+        let Kera::Tuple(items) = g.as_ref() else {
+            panic!("a tuple: {}", show(g))
+        };
+        assert_eq!(items.len(), 7);
+        assert_eq!(show(&items[0]), "<<1 + 1, 2 + 2, 1 * 2>>");
+        assert_eq!(show(&items[1]), "<<2 + 1, 1 + 2, 2 * 1>>");
+        assert_eq!(show(&items[2]), show(&items[0]));
+        assert_eq!(show(&items[3]), "<<y + 1, x + 2, y * x>>");
+        assert_eq!(show(&items[4]), "<<x + 1, y + 2, x * y>>");
+        assert_eq!(show(&items[5]), show(&items[3]));
+        assert_eq!(show(&items[6]), show(&items[0]));
+    });
 }
