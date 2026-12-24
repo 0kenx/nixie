@@ -472,9 +472,27 @@ pub fn assumed(instances: &[Instance], state: &State) -> Result<Vec<bool>, Strin
 ///
 /// The first step the evaluator cannot decide.
 pub fn taken_on(instances: &[Instance], a: &State, b: &State) -> Result<Vec<bool>, String> {
+    taken_where(instances, &vec![true; instances.len()], a, b)
+}
+
+/// [`taken_on`] of the instances `assumed` marks; `false` of the others, whose
+/// actions are not evaluated. An instance that is not assumed is of a value
+/// outside its quantifier's domain (`\A t \in IF Third THEN {"a", "b"} ELSE
+/// {"a"}`, instantiated at `"b"` with `Third` false), and its action need not
+/// have a value there: `st["b"]` is outside `st`'s domain.
+fn taken_where(
+    instances: &[Instance],
+    assumed: &[bool],
+    a: &State,
+    b: &State,
+) -> Result<Vec<bool>, String> {
     let mut ev = Evaluator::new();
     let mut out = Vec::with_capacity(instances.len());
-    for inst in instances {
+    for (inst, assumed) in instances.iter().zip(assumed) {
+        if !assumed {
+            out.push(false);
+            continue;
+        }
         let mut env = a.clone();
         for (name, value) in &inst.bindings {
             env.insert(name.clone(), value.clone());
@@ -514,13 +532,18 @@ pub fn examine(
     let assumed = assumed(instances, &cycle[0])?;
     let mut taken = vec![false; instances.len()];
     for pair in cycle.windows(2) {
-        let here = taken_on(instances, &pair[0], &pair[1])?;
+        let here = taken_where(instances, &assumed, &pair[0], &pair[1])?;
         for (t, h) in taken.iter_mut().zip(here) {
             *t |= h;
         }
     }
     // The closing step: the last state's successor is the first.
-    let closing = taken_on(instances, cycle.last().expect("non-empty"), &cycle[0])?;
+    let closing = taken_where(
+        instances,
+        &assumed,
+        cycle.last().expect("non-empty"),
+        &cycle[0],
+    )?;
     for (t, h) in taken.iter_mut().zip(closing) {
         *t |= h;
     }

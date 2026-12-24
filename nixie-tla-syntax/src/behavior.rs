@@ -1242,7 +1242,10 @@ impl<'s> Walk<'s, '_> {
             })
         };
         match bare_name(e) {
-            Some(name) if member(name) => RoleSource::Name {
+            // `TRUE` and `FALSE` are names to the parser and definitions of
+            // no module: formulas, as `Fairness <- MutTrue` with `MutTrue ==
+            // TRUE` leaves one.
+            Some(name) if !matches!(name, "TRUE" | "FALSE") && member(name) => RoleSource::Name {
                 name: name.to_string(),
                 home: module,
                 through,

@@ -95,6 +95,9 @@ pub struct LoadedSpec {
     /// will stay unresolved, and a caller deciding whether to trust a result
     /// needs to know.
     pub missing: Vec<String>,
+    /// Of the missing modules, those a file was found for that does not
+    /// parse: the module, its file, and what is wrong with it.
+    pub broken: Vec<BrokenModule>,
     /// Modules involved in an `EXTENDS` cycle, which TLA+ forbids. Reported
     /// rather than looped on.
     pub cycles: Vec<String>,
@@ -106,6 +109,29 @@ pub struct LoadedSpec {
     /// and in source order. A `@type:` annotation naming `NAME` resolves to
     /// the aliased type at seeding time.
     pub type_aliases: Vec<(String, String)>,
+}
+
+/// A module that was found and does not parse.
+#[derive(Debug, Clone)]
+pub struct BrokenModule {
+    /// The name it was asked for by.
+    pub name: String,
+    /// The file.
+    pub path: PathBuf,
+    /// Its first error.
+    pub error: crate::error::SyntaxError,
+}
+
+impl core::fmt::Display for BrokenModule {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "module {} does not parse: {}: {}",
+            self.name,
+            self.path.display(),
+            self.error
+        )
+    }
 }
 
 /// One `@type:` annotation, bound to the declaration that follows it.
@@ -127,6 +153,30 @@ pub struct Annotation {
 }
 
 impl LoadedSpec {
+    /// Why the modules that are missing are, in one line: those that do not
+    /// parse with their error, and those no text was found for; `None` where
+    /// none is missing. `searched` says where the latter were looked for.
+    #[must_use]
+    pub fn why_missing(&self, searched: &str) -> Option<String> {
+        if self.missing.is_empty() {
+            return None;
+        }
+        let mut why: Vec<String> = self.broken.iter().map(ToString::to_string).collect();
+        let absent: Vec<&str> = self
+            .missing
+            .iter()
+            .map(String::as_str)
+            .filter(|n| self.broken.iter().all(|b| b.name != *n))
+            .collect();
+        if !absent.is_empty() {
+            why.push(format!(
+                "no text found for module(s) {}{searched}",
+                absent.join(", ")
+            ));
+        }
+        Some(why.join("; "))
+    }
+
     /// A spec consisting of one already-parsed module.
     ///
     /// The single-file case, with nothing to resolve: no `EXTENDS` are
@@ -142,6 +192,7 @@ impl LoadedSpec {
             root: name.clone(),
             modules: vec![(name, parsed.module)],
             missing: Vec::new(),
+            broken: Vec::new(),
             cycles: Vec::new(),
             annotations,
             type_aliases,
@@ -230,6 +281,7 @@ impl Loader {
         let mut loaded: BTreeMap<String, Module> = BTreeMap::new();
         let mut deps: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut missing: BTreeSet<String> = BTreeSet::new();
+        let mut broken: Vec<BrokenModule> = Vec::new();
 
         // Breadth-first over EXTENDS, iteratively: the import graph is
         // user-controlled and may be deep.
@@ -270,7 +322,7 @@ impl Loader {
                 // `I == INSTANCE inner` is exactly this. Collected after
                 // the whole queue drains, so a submodule declared *later*
                 // in the same file is found too.
-                match self.find_and_parse(&dep, &dirs) {
+                match self.find_and_parse(&dep, &dirs, &mut broken) {
                     Some(m) => {
                         // `@type:` annotations travel with the module they
                         // annotate; the file's comments are kept until the
@@ -325,6 +377,9 @@ impl Loader {
             }
         }
 
+        broken.retain(|b| missing.contains(&b.name));
+        broken.sort_by(|a, b| a.name.cmp(&b.name));
+
         let (order, cycles) = topological_order(&root_name, &deps, &loaded);
         let modules: Vec<(String, Module)> = order
             .into_iter()
@@ -349,13 +404,19 @@ impl Loader {
             root: root_name,
             modules,
             missing: missing.into_iter().collect(),
+            broken,
             cycles,
             annotations,
             type_aliases,
         })
     }
 
-    fn find_and_parse(&self, name: &str, dirs: &[PathBuf]) -> Option<Module> {
+    fn find_and_parse(
+        &self,
+        name: &str,
+        dirs: &[PathBuf],
+        broken: &mut Vec<BrokenModule>,
+    ) -> Option<Module> {
         if let Some(src) = self.embedded.get(name) {
             // A carried module that does not parse is a defect of the tool,
             // not of the spec: it is reported as missing all the same, which
@@ -372,8 +433,17 @@ impl Loader {
             };
             // A dependency that does not parse is reported as missing rather
             // than failing the whole load: the root may still be analysable.
-            if let Ok(parsed) = crate::parser::parse_file(&src) {
-                return Some(parsed.module);
+            // What is wrong with it is kept, the first file's first.
+            match crate::parser::parse_file(&src) {
+                Ok(parsed) => return Some(parsed.module),
+                Err(error) if broken.iter().all(|b| b.name != name) => {
+                    broken.push(BrokenModule {
+                        name: name.to_string(),
+                        path: candidate,
+                        error,
+                    });
+                }
+                Err(_) => {}
             }
         }
         None

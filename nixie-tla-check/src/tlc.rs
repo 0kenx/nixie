@@ -557,6 +557,17 @@ impl Run<'_> {
             }
         }
         let missing: Vec<&String> = spec.missing.iter().collect();
+        if let Some(broken) = spec.broken.first() {
+            return self.unparsed(
+                out,
+                &format!(
+                    "Could not parse module {} from file {}: {}",
+                    broken.name,
+                    broken.path.display(),
+                    broken.error
+                ),
+            );
+        }
         if let Some(name) = missing.first() {
             return self.unparsed(
                 out,

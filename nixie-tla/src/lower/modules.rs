@@ -475,14 +475,17 @@ impl<'a> Lowerer<'a> {
             _ => None,
         };
         let Some(def) = found else {
-            return Err(LowerError::unsupported(
-                &format!("`{member}`"),
-                &format!(
-                    "module `{}` has no operator definition with that name",
-                    target.name.name
-                ),
-                span,
-            ));
+            let of = &target.name.name;
+            let why = if declares(target, member) {
+                format!(
+                    "it is declared by module `{of}`, and an instance has the module's \
+                     definitions alone (SANY: unknown operator); write what the instance \
+                     substitutes for it"
+                )
+            } else {
+                format!("module `{of}` has no operator definition with that name")
+            };
+            return Err(LowerError::unsupported(&format!("`{member}`"), &why, span));
         };
         if def.params.len() != args.len() {
             return Err(LowerError::new(
@@ -1273,4 +1276,13 @@ impl<'a> Lowerer<'a> {
             ctx: self.ctx.clone(),
         })
     }
+}
+
+/// Whether `module` declares `name` as a constant or a variable.
+fn declares(module: &Module, name: &str) -> bool {
+    module.units.iter().any(|u| match &u.kind {
+        nixie_tla_syntax::UnitKind::ConstantDecl(ds) => ds.iter().any(|d| d.name.name == name),
+        nixie_tla_syntax::UnitKind::VariableDecl(ns) => ns.iter().any(|n| n.name == name),
+        _ => false,
+    })
 }

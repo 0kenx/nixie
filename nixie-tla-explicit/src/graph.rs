@@ -122,11 +122,11 @@ pub fn state_graph(model: &Model, sink: &mut dyn GraphSink) -> Result<Stats, Str
     let spec = loader
         .load(&model.spec)
         .map_err(|e| format!("could not load {shown}: {e}"))?;
-    if !spec.missing.is_empty() {
-        return Err(format!(
-            "could not load {shown}: no text found for module(s) {}",
-            spec.missing.join(", ")
-        ));
+    if let Some(why) = spec
+        .why_missing("")
+        .or_else(|| nixie_tla_syntax::unbound_in_domain(&spec))
+    {
+        return Err(format!("could not load {shown}: {why}"));
     }
     let module = spec
         .root_module()

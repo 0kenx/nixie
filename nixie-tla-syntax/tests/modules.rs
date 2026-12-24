@@ -174,10 +174,54 @@ fn a_dependency_that_does_not_parse_is_reported_as_missing() {
     );
     let spec = Loader::new().load(&s.path("M.tla")).expect("root loads");
     assert_eq!(spec.missing, vec!["Broken".to_string()]);
+    let why = spec.why_missing("").expect("a module is missing");
+    assert!(why.contains("module Broken does not parse"), "{why}");
+    assert!(why.contains("Broken.tla: 2:"), "{why}");
+    assert!(!why.contains("no text found"), "{why}");
 }
 
 #[test]
 fn loading_a_nonexistent_root_is_an_error() {
     let err = Loader::new().load(Path::new("/definitely/not/here.tla"));
     assert!(err.is_err());
+}
+
+/// `\E t \in S, u \in S \ {t} : P` is no TLA+: a quantifier's domains stand
+/// outside it. SANY 2.19 says of each `bad` `Unknown operator: `t'.`, and
+/// takes each `good`.
+#[test]
+fn a_name_is_not_bound_in_the_domains_of_its_binder() {
+    let unbound = |body: &str| {
+        let src = format!(
+            "---- MODULE M ----\nEXTENDS Naturals\nCONSTANT S\nG(x) == S \\ {{x}}\nD == {body}\n====\n"
+        );
+        let s = Scratch::new("domains", &[("M.tla", &src)]);
+        let spec = Loader::new().load(&s.path("M.tla")).expect("loads");
+        nixie_tla_syntax::unbound_in_domain(&spec)
+    };
+    for bad in [
+        r"\E t \in S, u \in S \ {t} : TRUE",
+        r"\E t \in S, u \in G(t) : TRUE",
+        r"\A u \in S \ {t}, t \in S : TRUE",
+        r"\A t \in {t} : TRUE",
+        r"[t \in S, u \in G(t) |-> 0]",
+        r"{u : t \in S, u \in G(t)}",
+        r"{t \in G(t) : TRUE}",
+        r"CHOOSE t \in G(t) : TRUE",
+        r"LET f[t \in S, u \in G(t)] == 0 IN f",
+        r"\E t \in S, u \in {v \in S : v # t} : TRUE",
+    ] {
+        let why = unbound(bad).unwrap_or_else(|| panic!("{bad} is taken"));
+        assert!(why.contains("unknown operator `t`"), "{bad}: {why}");
+    }
+    for good in [
+        r"\E t \in S : \E u \in S \ {t} : TRUE",
+        r"\E t \in S, u \in {t \in S : t = 1} : TRUE",
+        r"\E t \in S, u \in {G(t) : t \in S} : TRUE",
+        r"\E t, u \in S : t # u",
+        r"\A t \in S : \E u \in G(t), v \in {t} : TRUE",
+        r"LET f[t \in S] == t IN \E t \in S : f[t] = t",
+    ] {
+        assert_eq!(unbound(good), None, "{good}");
+    }
 }

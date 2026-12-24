@@ -88,9 +88,10 @@ pub use config::{
 pub use error::{ErrorKind, SyntaxError};
 pub use level::{
     ExprLevels, Imports, Level, LevelError, LevelReport, check_module, check_spec, levels_of_spec,
+    unbound_in_domain,
 };
 pub use lexer::lex;
-pub use module::{LoadedSpec, Loader};
+pub use module::{BrokenModule, LoadedSpec, Loader};
 pub use parser::{ParsedFile, Parser, parse_expr_str, parse_file};
 pub use span::{Pos, Span};
 pub use token::{Keyword, NumBase, Token, TokenKind};

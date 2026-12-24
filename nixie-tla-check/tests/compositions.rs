@@ -501,3 +501,112 @@ Stuck == Up \\/ Bad",
     );
     assert!(!stuck.contains("never taken"), "{stuck}");
 }
+
+/// A fairness over a set that a constant chooses is instantiated at every
+/// value the set may have, and an instance outside it is assumed of nothing:
+/// its action, which reads a function outside its domain, is not evaluated.
+/// TLC 2.19: `NoneGo` is violated and `AllGo` holds, with 16 distinct states
+/// for two threads and 64 for three.
+#[test]
+fn a_fairness_outside_its_domain_is_not_evaluated() {
+    let m = models(
+        "chosen",
+        &[(
+            "M",
+            r#"EXTENDS Naturals
+CONSTANT Third
+Threads == IF Third THEN {"a", "b", "c"} ELSE {"a", "b"}
+VARIABLE st
+Init == st = [t \in Threads |-> 0]
+Go(t) == st[t] < 3 /\ st' = [st EXCEPT ![t] = @ + 1]
+Next == \E t \in Threads : Go(t)
+Spec == Init /\ [][Next]_st /\ \A t \in Threads : WF_st(Go(t))
+Some == Init /\ [][Next]_st /\ WF_st(Go("a"))
+AllGo == \A t \in Threads : <>[](st[t] >= 1)
+NoneGo == <>[](\A t \in Threads : st[t] = 0)"#,
+        )],
+    );
+    for (third, states) in [("FALSE", 16), ("TRUE", 64)] {
+        let run = |spec: &str, property: &str| {
+            format!(
+                "CONSTANT Third = {third}\nSPECIFICATION {spec}\nPROPERTY {property}\nCHECK_DEADLOCK FALSE\n"
+            )
+        };
+        m.holds("M", &run("Spec", "AllGo"), states);
+        m.fails("M", &run("Spec", "NoneGo"));
+        m.fails("M", &run("Some", "AllGo"));
+    }
+}
+
+/// A configuration that replaces a fairness conjunct by `TRUE` drops it, and
+/// one that replaces it by `FALSE` leaves no behaviour. TLC 2.19: `Grows` is
+/// violated by stuttering under the first.
+#[test]
+fn a_conjunct_replaced_by_true_is_dropped() {
+    let m = models(
+        "true",
+        &[(
+            "M",
+            r"EXTENDS Naturals
+VARIABLE n
+Init == n = 0
+Next == n < 3 /\ n' = n + 1
+Fairness == WF_n(Next)
+MutTrue == TRUE
+Spec == Init /\ [][Next]_n /\ Fairness
+Written == TRUE /\ Init /\ [][Next]_n /\ WF_n(Next)
+Grows == <>(n = 3)
+Small == n <= 3
+Zero == n = 0",
+        )],
+    );
+    let grows = "PROPERTY Grows\nCHECK_DEADLOCK FALSE\n";
+    m.holds("M", &format!("SPECIFICATION Spec\n{grows}"), 4);
+    m.holds("M", &format!("SPECIFICATION Written\n{grows}"), 4);
+    let mutant = "CONSTANT Fairness <- MutTrue\nSPECIFICATION Spec\n";
+    m.fails("M", &format!("{mutant}{grows}"));
+    m.fails(
+        "M",
+        &format!("{mutant}INVARIANT Zero\nCHECK_DEADLOCK FALSE\n"),
+    );
+}
+
+/// What no parser of TLA+ takes is refused, by what is wrong with it: a module
+/// that does not parse, a name outside its binder, a variable asked of an
+/// instance.
+#[test]
+fn what_is_no_specification_is_refused_by_its_cause() {
+    let m = models(
+        "refused",
+        &[
+            ("Bad", "R == [\"k\" |-> 1]"),
+            ("In", "VARIABLE x\nInit == x = 0"),
+            (
+                "Imports",
+                "EXTENDS Bad\nVARIABLE v\nInit == v = 0\nNext == v' = v",
+            ),
+            (
+                "Domain",
+                "VARIABLE v\nInit == v = {1, 2}\nTypeOK == v = {1, 2}\n\
+                 Next == \\E t \\in v, u \\in v \\ {t} : v' = v",
+            ),
+            (
+                "Member",
+                "VARIABLE v\nI == INSTANCE In WITH x <- v\nInit == v = 0\nNext == v' = I!x",
+            ),
+        ],
+    );
+    let cfg = "INIT Init\nNEXT Next\n";
+    for (root, causes) in [
+        ("Imports", &["module Bad does not parse", "Bad.tla: 2:"][..]),
+        ("Domain", &["unknown operator `t`", "of module Domain"]),
+        ("Member", &["is declared by module `In`"]),
+    ] {
+        let out = m.check(root, cfg);
+        for cause in causes {
+            assert!(out.contains(cause), "{root}: {cause}\n{out}");
+        }
+        assert!(!out.contains("no text found"), "{root}\n{out}");
+        assert!(!out.contains("The outcome is: NoError"), "{root}\n{out}");
+    }
+}
