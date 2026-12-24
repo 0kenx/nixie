@@ -55,6 +55,13 @@ Flags:
 - `--baseline <summary.json>` – compare this run to a committed baseline and
   exit `2` on regression (`agree_z3` down, or `disagree_soundness` up).
 - `--logic QF_ANIA,QF_BV` / `--limit N` – slice the sample (fast iteration).
+- `--cells <file>` – the sample's cells named in the file, one path per line
+  (`#` comments), in sample order. The file selects and cannot add: a path
+  outside the pinned sample is refused, because the sample's z3 verdicts are
+  what a verdict is held against. `sample/never_at_10s_2026-12-24.txt` is the
+  76 cells no arm decided at the 10 s cap on 2026-12-24, for running them at
+  a longer one. The model check gets the cap the verdict run got, so a cell
+  that takes 40 s to decide can still have its model validated.
 - `--seeds 1-10` – **the seeded differential**: the sample once unseeded, then
   once per `NIXIE_SAT_SEED`, the row that seeds the SAT core's search. The
   variable is set for the child and removed for the unseeded arm, so a value in
