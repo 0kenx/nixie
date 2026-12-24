@@ -19,6 +19,15 @@ Use:
   python3 bench/differential/bench_diff.py --bin target/release/nixie --label oz --validate-models
   # regress against a committed baseline summary.json (fails on completeness loss / new unsoundness):
   python3 bench/differential/bench_diff.py --bin ... --label pr --baseline bench/differential/results/main/summary.json
+  # the seeded differential: once unseeded and once per seed, NIXIE_SAT_SEED set
+  # for the child (ten cells at a time; verdicts do not depend on --jobs, times do):
+  python3 bench/differential/bench_diff.py --bin target/release/nixie --label seeds --seeds 1-10 --jobs 10
+
+Why seeds: NIXIE_SAT_SEED is the row that seeds the SAT core's search, so an
+SMT cell has one trajectory per seed and an unseeded run checks one of them.
+A seeded run is the soundness gate for a change that touches how the search
+chooses (phase saving, activity bumps, any draw from the core's generator),
+and for a periodic check; the unseeded run stays the gate for everything else.
 
 Outputs (under --out, default bench/differential/results/<label>/):
   results.jsonl   per-instance: path, logic, family, z3 verdict, nixie verdict,
@@ -29,13 +38,31 @@ Outputs (under --out, default bench/differential/results/<label>/):
                   counts (see TRUST MODEL below).
   families.json   per-family rollup (disagreements, sat model status) – the
                   family-neighbour view.
+  summary.json    records the arm's `seed` (null: unseeded), so a --baseline
+                  is compared with the arm it was measured on.
+
+With --seeds the four files are written once per arm under seed_<arm>/ (the
+unseeded arm's directory is seed_none/), and beside them:
+  seeds.json      the cross-arm analysis: per-arm summaries; every (cell, arm)
+                  pair and how many were decided; decisive verdicts that
+                  disagree with z3; cells two arms decided differently; cells
+                  decided by no arm; cells by the number of arms that decided
+                  them; the model counts; and, with the unseeded arm, the cells
+                  it leaves undecided that a seed decides and the reverse.
 
 Exit codes:
   1  if any *soundness* disagreement (nixie sat where z3 unsat, or vice-versa)
      is found – this gates a PR. Timeouts/unknown are not soundness failures.
+     With --seeds, in any arm – and also if two arms decided one cell
+     differently, which is a wrong verdict with no oracle needed (on the
+     pinned sample every cell has a decisive z3 verdict, so a split is a
+     disagreement there too; the check is for a cell z3 leaves open, and for
+     a run without z3).
   2  if --baseline is given and a regression is detected relative to it
      (agree_z3 down, or disagree_soundness up, or a previously-agreeing
-     instance now disagrees). Reported in addition to the soundness exit.
+     instance now disagrees). With --seeds the baseline is compared with the
+     arm of its own seed (a summary.json without `seed` is an unseeded run).
+     Reported in addition to the soundness exit.
   Note: the instances pinned in nixie-solver/tests/known_unsound_regressions.rs
   are regressions held by tests, not open bugs: four of them are in the sample
   and answer correctly (unsat, or unknown at the cap), so they do not trip
@@ -70,7 +97,8 @@ only when the corpus changes). z3 itself is re-run ONLY under
 """
 from __future__ import annotations
 import argparse, json, os, re, signal, subprocess, sys, tempfile, time
-from collections import defaultdict
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -78,6 +106,11 @@ SAMPLE = HERE / "sample" / "selected.json"
 REPO = HERE.parent.parent  # nixie/ repo root (bench/differential/ -> repo)
 
 VERDICTS = ("sat", "unsat", "unknown")
+DECISIVE = ("sat", "unsat")
+
+# The environment row that seeds the SAT core's search (agent/memory/guides/
+# environment.md): an SMT cell's trajectory is a function of it.
+SEED_VAR = "NIXIE_SAT_SEED"
 
 
 def parse_status(text: str, rc: int, dt: float, timeout: float) -> str:
@@ -94,16 +127,19 @@ def parse_status(text: str, rc: int, dt: float, timeout: float) -> str:
     return res
 
 
-def run_one(cmd, path, timeout, stdin_text=None):
-    """Run cmd[+path] (or cmd with stdin_text if given). Returns (dt, status, rc)."""
+def run_one(cmd, path, timeout, stdin_text=None, env=None):
+    """Run cmd[+path] (or cmd with stdin_text if given) under `env` (None: the
+    caller's). Returns (dt, status, rc)."""
     t0 = time.perf_counter()
     try:
         if stdin_text is not None:
             p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True, start_new_session=True)
+                                 stderr=subprocess.PIPE, text=True, start_new_session=True,
+                                 env=env)
         else:
             p = subprocess.Popen(cmd + [str(path)], stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, text=True, start_new_session=True)
+                                 stderr=subprocess.PIPE, text=True, start_new_session=True,
+                                 env=env)
         try:
             out, err = p.communicate(input=stdin_text, timeout=timeout + 1.0)
         except subprocess.TimeoutExpired:
@@ -237,9 +273,10 @@ def z3_eval_model(z3_bin, script, timeout):
     return "ERR:" + (r.stdout or r.stderr or "").strip().replace("\n", " ")[:160]
 
 
-def validate_model(z3_bin, nixie_bin, nixie_extra, path, orig_text, timeout):
-    """Re-run oziz to emit a model, then ask z3 if asserts∧model is consistent.
-    Returns (model_status, detail):
+def validate_model(z3_bin, nixie_bin, nixie_extra, path, orig_text, timeout, env=None):
+    """Re-run oziz under `env` (the arm's seed: the model must come from the
+    trajectory that answered) to emit a model, then ask z3 if asserts∧model
+    is consistent. Returns (model_status, detail):
       model_status ∈ {valid, invalid, emit_failed, z3_err}
     """
     probe = build_model_probe_script(orig_text)
@@ -250,7 +287,7 @@ def validate_model(z3_bin, nixie_bin, nixie_extra, path, orig_text, timeout):
     t0 = time.perf_counter()
     try:
         r = subprocess.run(cmd + [tmp], capture_output=True, text=True,
-                           timeout=timeout + 1.0)
+                           timeout=timeout + 1.0, env=env)
         out = r.stdout or ""
         dt2 = time.perf_counter() - t0
         st2 = parse_status(out + "\n" + (r.stderr or ""), r.returncode, dt2, timeout)
@@ -286,13 +323,247 @@ def validate_model(z3_bin, nixie_bin, nixie_extra, path, orig_text, timeout):
     return "z3_err", zr
 
 
+# ────────────────────────────── seeds ────────────────────────────────────────
+def parse_seeds(text):
+    """'1-10', '1,2,5', '1-3 7' -> [1, ..., 10]; '' or 'none' -> []. 0 is
+    refused: it is xorshift64's fixed point, every draw the same, and the
+    guide says seeds start at 1. So is anything past a u64, which the row
+    would not parse."""
+    seeds, seen = [], set()
+    for tok in re.split(r"[,\s]+", text.strip()):
+        if not tok or tok.lower() == "none":
+            continue
+        m = re.fullmatch(r"([0-9]+)-([0-9]+)", tok)
+        if m:
+            lo, hi = int(m.group(1)), int(m.group(2))
+            if hi < lo:
+                sys.exit(f"error: --seeds range {tok!r} runs backwards")
+            part = range(lo, hi + 1)
+        elif re.fullmatch(r"[0-9]+", tok):
+            part = [int(tok)]
+        else:
+            sys.exit(f"error: --seeds {tok!r} is neither a seed nor a range")
+        for k in part:
+            if k == 0:
+                sys.exit(f"error: --seeds 0: 0 is xorshift64's fixed point, every draw "
+                         f"the same; seeds start at 1")
+            if k >= 2 ** 64:
+                sys.exit(f"error: --seeds {k}: past u64, which the {SEED_VAR} row parses")
+            if k not in seen:
+                seen.add(k)
+                seeds.append(k)
+    return seeds
+
+
+def arm_env(seed):
+    """The child's environment for one arm: the caller's, with the row set to
+    the seed or removed – so a `NIXIE_SAT_SEED` in the shell is overridden and
+    the unseeded arm is unseeded."""
+    env = dict(os.environ)
+    if seed is None:
+        env.pop(SEED_VAR, None)
+    else:
+        env[SEED_VAR] = str(seed)
+    return env
+
+
+def arm_name(seed):
+    return "none" if seed is None else str(seed)
+
+
 # ────────────────────────────── main ────────────────────────────────────────
+def bench_instance(args, cmd, env, seed, it):
+    """One cell: the timed run, its verdict, and – under --validate-models and
+    a sat – the model check, under the same seed as the run that answered."""
+    path = REPO / it["path"]
+    orig = path.read_text()
+    dt, res, rc = run_one(cmd, path, args.timeout, env=env)
+    gold = it["z3_res"]
+    row = {"path": it["path"], "logic": it["logic"],
+           "family": family_key(it["logic"], it["path"]),
+           "file": path.name, "z3_res": gold, "z3_s": it["z3_s"],
+           "res": res, "s": round(dt, 6), "rc": rc, "model_status": None,
+           "seed": seed}
+    soundness_bad = res in DECISIVE and gold in DECISIVE and res != gold
+    row["soundness_bad"] = soundness_bad
+    if args.validate_models and res == "sat":
+        ms, detail = validate_model(args.z3, args.bin, args.extra, path, orig,
+                                    min(args.timeout, 10.0), env=env)
+        row["model_status"] = ms
+        row["model_detail"] = detail
+    return row
+
+
+def _print_row(it, r):
+    name = r["file"]
+    short = name if len(name) <= 40 else name[:37] + "..."
+    mtag = ""
+    if r["model_status"]:
+        mtag = {"valid": "ok", "invalid": "BAD-MODEL",
+                "emit_failed": "no-model", "z3_err": "z3-err"}.get(r["model_status"], r["model_status"])
+    flag = "  *UNSAFE*" if r["soundness_bad"] else ""
+    print(f"{it['logic']:<10} {short:<40} {r['z3_res']:>5} {r['res']:>6} {r['s']:8.3f}{flag}  {mtag}",
+          flush=True)
+
+
+def _families(rows):
+    """The family-neighbour analysis (needs all rows): per-family counts, and
+    which families carry a disagreement or an invalid-model sat – which marks
+    every row of that family. Returns (fam_bad, fam_counts)."""
+    fam_bad = defaultdict(bool)
+    fam_counts = defaultdict(lambda: {"n": 0, "disagree": 0, "sat": 0,
+                                      "sat_valid": 0, "sat_invalid": 0})
+    for r in rows:
+        f = r["family"]; fc = fam_counts[f]; fc["n"] += 1
+        if r["res"] in DECISIVE: fc[r["res"]] = fc.get(r["res"], 0) + 1
+        if r["soundness_bad"]: fc["disagree"] += 1
+        if r["model_status"] == "invalid": fc["sat_invalid"] += 1
+        if r["model_status"] == "valid": fc["sat_valid"] += 1
+        if r["soundness_bad"] or r["model_status"] == "invalid":
+            fam_bad[f] = True
+    for r in rows:
+        r["family_suspect"] = fam_bad.get(r["family"], False)
+    return fam_bad, fam_counts
+
+
+def run_arm(args, cmd, insts, seed, outdir):
+    """One arm over every instance: the cells `args.jobs` at a time, printed
+    and written in sample order (at --jobs 1 this is the sequential loop the
+    script always ran); then the family analysis, the four files and the
+    per-arm summary. Returns (rows, summary)."""
+    outdir.mkdir(parents=True, exist_ok=True)
+    env = arm_env(seed)
+    print(f"# label={args.label} arm={arm_name(seed)} {SEED_VAR}={env.get(SEED_VAR, '<unset>')} "
+          f"bin={args.bin} timeout={args.timeout}s n={len(insts)} "
+          f"validate_models={args.validate_models} jobs={args.jobs}", flush=True)
+    hdr = f"{'logic':<10} {'file':<40} {'z3':>5} {'nixie':>6} {'nixie_s':>8}  model"
+    print(hdr); print("-" * len(hdr))
+    rows = []
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
+        futs = [ex.submit(bench_instance, args, cmd, env, seed, it) for it in insts]
+        for i, f in enumerate(futs, 1):
+            r = f.result()
+            rows.append(r)
+            _print_row(insts[i - 1], r)
+            if i % 20 == 0:
+                _flush(outdir, rows)
+
+    fam_bad, fam_counts = _families(rows)
+    _flush(outdir, rows)
+    unsound = [r for r in rows if r["soundness_bad"]]
+    (outdir / "unsound.json").write_text(json.dumps(unsound, indent=2))
+    (outdir / "families.json").write_text(json.dumps(fam_counts, indent=2, default=dict))
+    summary = _summary(rows, args, fam_counts)
+    (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
+    _print_summary(summary, unsound, fam_counts, outdir)
+    return rows, summary
+
+
+def _cross_seed(arms):
+    """Across arms. A cell's decisive verdicts over the arms must be one value:
+    two is a wrong verdict with no oracle needed. Where z3's verdict is
+    decisive a split is a disagreement as well; the check is for a cell z3
+    left open, and for a run that never calls z3. `arms` is an ordered list of
+    (seed, rows, summary)."""
+    verdict = defaultdict(dict)      # path -> {arm: res}
+    meta = {}                        # path -> a row: logic, z3_res
+    model = {}                       # (path, arm) -> model_status
+    for seed, rows, _ in arms:
+        for r in rows:
+            a = arm_name(seed)
+            verdict[r["path"]][a] = r["res"]
+            meta[r["path"]] = r
+            if r["model_status"]:
+                model[(r["path"], a)] = r["model_status"]
+    by_cell = defaultdict(dict)      # path -> {arm: decisive res}
+    for p, by in verdict.items():
+        for a, v in by.items():
+            if v in DECISIVE:
+                by_cell[p][a] = v
+    wrong = sorted(({"path": p, "logic": meta[p]["logic"], "arm": a, "res": v,
+                     "z3_res": meta[p]["z3_res"]}
+                    for p, by in by_cell.items() for a, v in by.items()
+                    if meta[p]["z3_res"] in DECISIVE and v != meta[p]["z3_res"]),
+                   key=lambda w: (w["path"], w["arm"]))
+    split = {p: dict(by) for p, by in sorted(by_cell.items()) if len(set(by.values())) > 1}
+    never = sorted(p for p in verdict if p not in by_cell)
+    coverage = defaultdict(lambda: [0, 0])   # logic -> [decided once at least, cells]
+    for p in verdict:
+        coverage[meta[p]["logic"]][1] += 1
+        coverage[meta[p]["logic"]][0] += p in by_cell
+    c = {
+        "seeds": [arm_name(s) for s, _, _ in arms],
+        "n": len(verdict),
+        "arms": {arm_name(s): summ for s, _, summ in arms},
+        "pairs": sum(len(by) for by in verdict.values()),
+        "decisive": sum(len(by) for by in by_cell.values()),
+        "disagree_z3": wrong,
+        "split_cells": split,
+        "decided_by_any": len(by_cell),
+        "never_decided": never,
+        "decided_by_k_arms": {str(k): n for k, n in
+                              sorted(Counter(len(by) for by in by_cell.values()).items())},
+        "models_valid": sum(1 for m in model.values() if m == "valid"),
+        "model_invalid": sorted({"path": p, "arm": a} for (p, a), m in model.items()
+                                if m == "invalid"),
+        "emit_failed": sum(1 for m in model.values() if m in ("emit_failed", "z3_err")),
+        "by_logic": {l: v for l, v in sorted(coverage.items(), key=lambda kv: -kv[1][1])},
+    }
+    if any(s is None for s, _, _ in arms):
+        c["unseeded"] = {
+            "decided": sum("none" in by for by in by_cell.values()),
+            "left_undecided_that_a_seed_decides":
+                sorted(p for p, by in by_cell.items() if "none" not in by),
+            "only_the_unseeded_arm_decides":
+                sorted(p for p, by in by_cell.items() if set(by) == {"none"}),
+        }
+    return c
+
+
+def _print_cross(c, root):
+    print(f"\n{'=' * 78}\n# ACROSS ARMS  ({len(c['seeds'])} arms: {', '.join(c['seeds'])})")
+    print("arm    solved agree disagree unknown  models valid/total  invalid")
+    for a, s in c["arms"].items():
+        line = (f"{a:<6} {s['solved']:>6} {s['agree_z3']:>5} "
+                f"{s['disagree_soundness']:>9} {s['timeout_or_unknown']:>7}")
+        if "sat_model_valid" in s:
+            line += f"  {s['sat_model_valid']:>9}/{s['sat_total']:<6}  {s['sat_model_invalid']}"
+        print(line)
+    print(f"\n(cell, arm) pairs: {c['pairs']}; decided: {c['decisive']}; "
+          f"decisive verdicts disagreeing with z3: {len(c['disagree_z3'])}")
+    for w in c["disagree_z3"][:10]:
+        print(f"   DISAGREES  arm {w['arm']}: {w['res']} (z3 {w['z3_res']})  {w['path']}")
+    print(f"cells with two decisive verdicts across arms: {len(c['split_cells'])}")
+    for p, by in list(c["split_cells"].items())[:10]:
+        print(f"   TWO VERDICTS  {by}  {p}")
+    print(f"cells decided by at least one arm: {c['decided_by_any']} of {c['n']}; "
+          f"never decided: {len(c['never_decided'])}")
+    print("cells by the number of arms that decided them:", c["decided_by_k_arms"])
+    print(f"models: valid {c['models_valid']}, invalid {len(c['model_invalid'])}, "
+          f"none emitted {c['emit_failed']}")
+    if "unseeded" in c:
+        u = c["unseeded"]
+        print(f"the unseeded arm decides {u['decided']}; cells it leaves undecided that a seed "
+              f"decides: {len(u['left_undecided_that_a_seed_decides'])}; "
+              f"cells only it decides: {len(u['only_the_unseeded_arm_decides'])}")
+    print("logic: decided at least once / cells")
+    for l, (k, n) in c["by_logic"].items():
+        print(f"  {l:<10} {k:>3} / {n}")
+    if c["never_decided"]:
+        print("never decided (first 12):")
+        for p in c["never_decided"][:12]:
+            print("  ", p)
+    print(f"# wrote {root / 'seeds.json'}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", required=True, help="nixie binary to test")
     ap.add_argument("--label", default="nixie", help="label for the results dir")
     ap.add_argument("--timeout", type=float, default=10.0)
-    ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--jobs", type=int, default=1,
+                    help="cells at a time within an arm (default 1: sequential). "
+                         "Verdicts do not depend on it; the per-cell times do")
     ap.add_argument("--out", default=None)
     ap.add_argument("--extra", default="-q", help="extra args to the nixie binary")
     ap.add_argument("--validate-models", action="store_true",
@@ -304,7 +575,12 @@ def main():
                     help="run only the first N instances (0 = all; for fast slicing)")
     ap.add_argument("--logic", default="",
                     help="comma-separated logic filter, e.g. QF_ANIA,QF_BV (empty = all)")
+    ap.add_argument("--seeds", default=None,
+                    help="also run once per seed, after the unseeded arm: '1-10', '1,2,5'. "
+                         "One directory per arm and seeds.json; exit 1 also on a cell "
+                         "two arms decided differently")
     args = ap.parse_args()
+    seeds = parse_seeds(args.seeds) if args.seeds is not None else []
 
     sample = json.loads(SAMPLE.read_text())
     insts = sample["instances"]
@@ -328,72 +604,42 @@ def main():
                      f"not found: {z3chk.stderr.strip()}")
 
     cmd = [args.bin] + (args.extra.split() if args.extra else [])
-    print(f"# label={args.label} bin={args.bin} timeout={args.timeout}s "
-          f"n={len(insts)} validate_models={args.validate_models}", flush=True)
-    rows = []
-    hdr = f"{'logic':<10} {'file':<40} {'z3':>5} {'nixie':>6} {'nixie_s':>8}  model"
-    print(hdr); print("-" * len(hdr))
-    for i, it in enumerate(insts, 1):
-        path = REPO / it["path"]
-        name = path.name
-        short = name if len(name) <= 40 else name[:37] + "..."
-        orig = path.read_text()
-        dt, res, rc = run_one(cmd, path, args.timeout)
-        gold = it["z3_res"]
-        row = {"path": it["path"], "logic": it["logic"],
-               "family": family_key(it["logic"], it["path"]),
-               "file": name, "z3_res": gold, "z3_s": it["z3_s"],
-               "res": res, "s": round(dt, 6), "rc": rc, "model_status": None}
-        soundness_bad = res in ("sat", "unsat") and gold in ("sat", "unsat") and res != gold
-        row["soundness_bad"] = soundness_bad
-        mtag = ""
-        if args.validate_models and res == "sat":
-            ms, detail = validate_model(args.z3, args.bin, args.extra, path, orig,
-                                        min(args.timeout, 10.0))
-            row["model_status"] = ms
-            row["model_detail"] = detail
-            mtag = {"valid": "ok", "invalid": "BAD-MODEL",
-                    "emit_failed": "no-model", "z3_err": "z3-err"}.get(ms, ms)
-        rows.append(row)
-        flag = "  *UNSAFE*" if soundness_bad else ""
-        print(f"{it['logic']:<10} {short:<40} {gold:>5} {res:>6} {dt:8.3f}{flag}  {mtag}", flush=True)
-        if i % 20 == 0:
-            _flush(outdir, rows)
 
-    # family-neighbour analysis (needs all rows)
-    fam_bad = defaultdict(bool)   # family -> has any disagreement or invalid-model sat?
-    fam_counts = defaultdict(lambda: {"n": 0, "disagree": 0, "sat": 0,
-                                      "sat_valid": 0, "sat_invalid": 0})
-    for r in rows:
-        f = r["family"]; fc = fam_counts[f]; fc["n"] += 1
-        if r["res"] in ("sat", "unsat"): fc[r["res"]] = fc.get(r["res"], 0) + 1
-        if r["soundness_bad"]: fc["disagree"] += 1
-        if r["model_status"] == "invalid": fc["sat_invalid"] += 1
-        if r["model_status"] == "valid": fc["sat_valid"] += 1
-        if r["soundness_bad"] or r["model_status"] == "invalid":
-            fam_bad[f] = True
-    for r in rows:
-        r["family_suspect"] = fam_bad.get(r["family"], False)
+    if not seeds:
+        rows, summary = run_arm(args, cmd, insts, None, outdir)
+        exit_code = 1 if summary["disagree_soundness"] else 0
+        if args.baseline:
+            if (reg := _regression(args.baseline, summary, rows)):
+                _print_regression(reg)
+                exit_code = max(exit_code, 2)
+        sys.exit(exit_code)
 
-    _flush(outdir, rows)
-    unsound = [r for r in rows if r["soundness_bad"]]
-    (outdir / "unsound.json").write_text(json.dumps(unsound, indent=2))
-    (outdir / "families.json").write_text(json.dumps(fam_counts, indent=2, default=dict))
-
-    summary = _summary(rows, args, fam_counts)
-    (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
-
-    _print_summary(summary, unsound, fam_counts, outdir)
-
-    exit_code = 1 if summary["disagree_soundness"] else 0
+    # the seeded differential: the unseeded arm first, then one per seed
+    arms = []
+    for n, seed in enumerate([None] + seeds, 1):
+        print(f"\n{'=' * 78}\n# arm {n}/{len(seeds) + 1}: {arm_name(seed)}", flush=True)
+        arms.append((seed,) + run_arm(args, cmd, insts, seed, outdir / f"seed_{arm_name(seed)}"))
+    cross = _cross_seed(arms)
+    (outdir / "seeds.json").write_text(json.dumps(cross, indent=2))
+    _print_cross(cross, outdir)
+    exit_code = 1 if cross["disagree_z3"] or cross["split_cells"] else 0
     if args.baseline:
-        reg = _regression(args.baseline, summary, rows)
-        if reg:
-            print("\n# REGRESSION vs baseline:")
-            for line in reg:
-                print(f"  {line}")
+        bl = json.loads(Path(args.baseline).read_text())
+        want = bl.get("seed")   # absent or null: an unseeded run
+        same = [a for a in arms if a[0] == want]
+        if not same:
+            print(f"\n# --baseline: its summary was measured with seed={want}; this run has no "
+                  f"such arm, so there is no regression check")
+        elif (reg := _regression(args.baseline, same[0][2], same[0][1])):
+            _print_regression(reg)
             exit_code = max(exit_code, 2)
     sys.exit(exit_code)
+
+
+def _print_regression(reg):
+    print("\n# REGRESSION vs baseline:")
+    for line in reg:
+        print(f"  {line}")
 
 
 def _flush(outdir, rows):
@@ -409,7 +655,8 @@ def _summary(rows, args, fam_counts):
     par2 = sum(r["s"] if r["res"] in ("sat", "unsat") else 2 * args.timeout for r in rows)
     s = {"label": args.label, "n": len(rows), "solved": solved,
          "agree_z3": agree, "disagree_soundness": disagree,
-         "timeout_or_unknown": to, "par2": round(par2, 2)}
+         "timeout_or_unknown": to, "par2": round(par2, 2),
+         "seed": rows[0]["seed"] if rows else None}
     # sat-direction trust breakdown (only meaningful with model validation)
     sat_rows = [r for r in rows if r["res"] == "sat"]
     s["sat_total"] = len(sat_rows)

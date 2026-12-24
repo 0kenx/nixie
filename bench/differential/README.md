@@ -55,19 +55,46 @@ Flags:
 - `--baseline <summary.json>` – compare this run to a committed baseline and
   exit `2` on regression (`agree_z3` down, or `disagree_soundness` up).
 - `--logic QF_ANIA,QF_BV` / `--limit N` – slice the sample (fast iteration).
-- `--timeout`, `--jobs`, `--out`, `--label`, `--extra` – as before.
+- `--seeds 1-10` – **the seeded differential**: the sample once unseeded, then
+  once per `NIXIE_SAT_SEED`, the row that seeds the SAT core's search. The
+  variable is set for the child and removed for the unseeded arm, so a value in
+  your shell is overridden. Accepts ranges and lists (`1-10`, `1,2,5`); `0` is
+  refused (xorshift64's fixed point). See *As a PR gate*.
+- `--jobs N` – cells at a time within an arm (default `1`: sequential). The
+  flag existed and did nothing until 2026-12-24. Verdicts do not depend on it;
+  per-cell times do, so compare times only between runs at the same `--jobs`
+  on a similarly loaded box. A cell near the cap can fall on either side.
+- `--timeout`, `--out`, `--label`, `--extra` – as before.
 
 Outputs land in `bench/differential/results/<label>/`:
 
-- `results.jsonl` – per instance: path, logic, family, z3 verdict, nixie verdict, time, and (with `--validate-models`) `model_status`.
+- `results.jsonl` – per instance: path, logic, family, z3 verdict, nixie verdict, time, seed, and (with `--validate-models`) `model_status`.
 - `unsound.json` – every instance where nixie disagrees with z3 on a sat/unsat.
 - `families.json` – per-family rollup (disagreements, sat model-status counts); the family-neighbour view.
-- `summary.json` – solved / agree_z3 / disagree_soundness / timeout / PAR-2, plus (with `--validate-models`) the **trust breakdown** below.
+- `summary.json` – solved / agree_z3 / disagree_soundness / timeout / PAR-2, the arm's `seed` (null: unseeded), plus (with `--validate-models`) the **trust breakdown** below.
+- `seeds.json` – (with `--seeds`; the four files above once per arm under
+  `seed_<arm>/`, the unseeded arm's being `seed_none/`) the cross-arm analysis:
+  every (cell, arm) pair, the decisive ones, those that disagree with z3, the
+  cells two arms decided differently, the cells no arm decides, the cells by
+  the number of arms that decide them, the model counts, and the cells the
+  unseeded arm leaves undecided that a seed decides, and the reverse.
 
 The script exits **non-zero on any soundness disagreement** (nixie `sat` where z3
 `unsat`, or vice-versa). Timeouts / `unknown` are not soundness failures and do
-not fail the gate. With `--baseline`, it also exits `2` on a completeness
-regression.
+not fail the gate. With `--seeds`, a disagreement in any arm fails it, and so
+does **a cell two arms decided differently** – a wrong verdict that needs no
+oracle. (On the pinned sample every cell has a decisive z3 verdict, so a split
+is a disagreement there too; the check is for a sample with an open cell, and
+for a run without z3.) With `--baseline`, it also exits `2` on a completeness
+regression – against the arm of the baseline's own seed.
+
+The harness has unit checks that need neither the corpus nor z3 – the seed
+list, an arm's environment, the cross-arm analysis, and both run paths against
+a solver script whose verdict is a function of the seed:
+
+```bash
+python3 -m unittest discover -s bench/differential -p 'test_*.py'
+```
 
 ## Trust model (what `--validate-models` adds)
 
@@ -119,6 +146,34 @@ A non-zero exit means the PR introduced or kept a wrong-verdict instance and
 must not merge until that instance is either fixed or added as a documented
 `#[ignore]`d guard in `nixie-solver/tests/known_unsound_regressions.rs`.
 
+For a PR that touches **how the search chooses** – phase saving, activity
+bumps, restarts, anything that draws from the core's generator – and for a
+periodic check, the gate is the seeded differential: an SMT cell has one
+trajectory per `NIXIE_SAT_SEED`, and the unseeded run checks one of them.
+
+```bash
+cargo build --release -p nixie-cli && \
+  python3 bench/differential/bench_diff.py --bin target/release/nixie --label seeds \
+      --seeds 1-10 --validate-models --jobs 10
+```
+
+Eleven arms over the sample in about 20 minutes at `--jobs 10` on a box at
+load 50–80 (3.5 h sequential). Measured 2026-12-24 at `d0d17ecb` (nixie
+0.4.9), ten cells at a time, 10 s cap: **2,970 (cell, arm) pairs, 1,995
+decided, 0 disagreeing with z3, no cell decided differently by two arms;
+986 models valid, 0 invalid, 9 `sat` with no model emitted** (995 `sat`
+answers). Each arm decides 173–188 cells and agrees with z3 on every one; the
+union decides 194 of 270 (165 by all eleven arms, 5 by one), and 76 are never
+decided at the cap – QF_NIA 5/30 and QF_UFIDL 17/30. The seeds decide 9 cells
+the unseeded arm leaves undecided; the unseeded arm alone decides 1 – and that
+one is the caveat of a wall-clock cap: `bench_8480.smt2` answers `unsat` in
+0.6 s on both builds whenever it is run alone, and stalled past 10 s once in
+eleven arms, on a box whose disk saturates (its input is 3.3 MB; the sample's
+median is 22 KB). The gate's word is in the verdicts it decides; a count at
+the cap measures the box as much as the solver. Against the same seeds run
+sequentially the day before on the previous build: 1,986 pairs decided in
+both runs, verdicts identical on every one.
+
 ## Regenerating the sample
 
 Only when the corpus or the sampling changes (not per-PR). Requires `z3`:
@@ -169,7 +224,8 @@ The 4 disagreements on `main` at the time (`storecomm_t3`, `bench_679`,
 `ext_con_064`, `xs_8_13`) are long fixed: the guards in
 `nixie-solver/tests/known_unsound_regressions.rs` are live tests that fail
 on a `sat`, and all four answer `unsat` on every run since (measured on
-2026-12-23, unseeded and under ten seeds). A non-zero exit is therefore
+2026-12-23 and 2026-12-24, unseeded and under ten seeds, `--seeds 1-10`). A
+non-zero exit is therefore
 acceptable for merge no longer: it is a wrong verdict, whatever the
 instance.
 
