@@ -160,6 +160,10 @@ pub(crate) fn run_files(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
         inprocessing_ns: sat_stats.inprocessing_ns,
         conflicts: sat_stats.conflicts,
         restarts: sat_stats.restarts,
+        embedded_conflicts: sat_stats.embedded_conflicts,
+        embedded_decisions: sat_stats.embedded_decisions,
+        embedded_propagations: sat_stats.embedded_propagations,
+        embedded_restarts: sat_stats.embedded_restarts,
     };
 
     // Save benchmark data if requested
@@ -418,6 +422,10 @@ fn accumulate_sat_stats(
     total.inprocessing_ns += file_stats.inprocessing_ns;
     total.conflicts += file_stats.conflicts;
     total.restarts += file_stats.restarts;
+    total.embedded_conflicts += file_stats.embedded_conflicts;
+    total.embedded_decisions += file_stats.embedded_decisions;
+    total.embedded_propagations += file_stats.embedded_propagations;
+    total.embedded_restarts += file_stats.embedded_restarts;
 }
 
 /// Process files sequentially with optional progress bar
@@ -1300,6 +1308,10 @@ pub(crate) fn run_stdin(ctx: &mut Context, args: &Args, verbosity: Verbosity) {
         inprocessing_ns: sat_stats.inprocessing_ns,
         conflicts: sat_stats.conflicts,
         restarts: sat_stats.restarts,
+        embedded_conflicts: sat_stats.embedded_conflicts,
+        embedded_decisions: sat_stats.embedded_decisions,
+        embedded_propagations: sat_stats.embedded_propagations,
+        embedded_restarts: sat_stats.embedded_restarts,
     };
 
     output_results(&[solver_result], args, &stats);

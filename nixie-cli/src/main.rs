@@ -2030,6 +2030,19 @@ fn execute_and_format_inner(ctx: &mut Context, script: &str, args: &Args) -> Str
                     ctx.mbqi_rounds(),
                     stats.theory_propagations
                 );
+                // The embedded bit-vector search's own counters, on a line of
+                // their own: on the lazy route and the eager dispatch that
+                // engine alone searches a bit-vector goal, and the line above
+                // reads zero over a search of a hundred. A/B scripts grep
+                // `conflicts=` off `^; stats:` alone, so this line's keys are
+                // never theirs; they are for the ones that ask for both.
+                eprintln!(
+                    "; bv-stats: conflicts={} decisions={} propagations={} restarts={}",
+                    stats.embedded_conflicts,
+                    stats.embedded_decisions,
+                    stats.embedded_propagations,
+                    stats.embedded_restarts
+                );
                 {
                     let (i, root_props) = ctx.incremental_stats();
                     eprintln!(

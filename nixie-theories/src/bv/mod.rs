@@ -19,4 +19,4 @@ pub use word_level::{
 };
 
 pub use propagator::{Constraint, Interval, WordLevelPropagator};
-pub use solver::{AbstractionKind, BvAbstraction, BvSolver};
+pub use solver::{AbstractionKind, BvAbstraction, BvSolver, EmbeddedStats};

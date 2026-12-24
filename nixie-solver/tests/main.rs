@@ -143,6 +143,8 @@ mod dl_equality_bounds;
 mod dl_model_anchor;
 #[path = "dl_route_undeclared.rs"]
 mod dl_route_undeclared;
+#[path = "embedded_bv_stats.rs"]
+mod embedded_bv_stats;
 #[path = "equality_forest_peeling.rs"]
 mod equality_forest_peeling;
 #[path = "equality_only_array_self_read.rs"]

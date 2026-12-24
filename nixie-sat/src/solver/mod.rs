@@ -1286,6 +1286,19 @@ pub struct SolverStats {
     pub conflicts: u64,
     /// Number of restarts
     pub restarts: u64,
+    /// Conflicts of a second SAT solver embedded in a theory – the
+    /// bit-vector engine's, which alone searches a bit-vector goal on the
+    /// lazy route and the eager dispatch – summed over its solves by its
+    /// owner and carried beside this solver's counters so that one record
+    /// reports a whole run's search.
+    /// Zero for a plain solve, and for every solver that owns no engine.
+    pub embedded_conflicts: u64,
+    /// `embedded_conflicts`' decisions.
+    pub embedded_decisions: u64,
+    /// `embedded_conflicts`' propagations.
+    pub embedded_propagations: u64,
+    /// `embedded_conflicts`' restarts.
+    pub embedded_restarts: u64,
     /// Number of learned clauses
     pub learned_clauses: u64,
     /// Number of deleted clauses

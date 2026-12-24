@@ -19,6 +19,10 @@ pub(super) struct Budget {
     /// deadline is; `None` until the owning solver hands one over.
     pub(super) interrupt: Option<Arc<core::sync::atomic::AtomicBool>>,
     pub(super) conflicts_spent: u64,
+    /// The embedded search's counters over the solver's life, charged per
+    /// solve beside the allowance and never re-armed
+    /// ([`super::BvSolver::embedded_stats`]).
+    pub(super) search: super::EmbeddedStats,
 }
 
 /// The interning caches: one SAT variable per equality, per signed and

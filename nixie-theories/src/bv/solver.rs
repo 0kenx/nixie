@@ -16,6 +16,8 @@ mod budget;
 mod state;
 
 use state::{Budget, Caches, ExternalBuild, GateHashes, ModelSnapshot};
+
+pub use budget::EmbeddedStats;
 /// Division / remainder encodings (`bvudiv`, `bvurem`, `bvsdiv`, `bvsrem`).
 mod division;
 mod order;

@@ -41,6 +41,50 @@
 use super::BvSolver;
 use crate::prelude::Arc;
 
+/// The embedded bit-vector search's own counters, summed over every embedded
+/// `solve()` this solver has run.
+///
+/// On two routes the embedded engine alone searches a bit-vector goal – the
+/// lazy one, and the eager dispatch's one bit-blast and one SAT run – and
+/// the counters of that search were in no report: the main core's
+/// `SolverStats` is another solver's, and `--stats` read `Conflicts: 0` over
+/// a search of a hundred. These four travel beside them
+/// (`nixie_sat::SolverStats::embedded_conflicts` and siblings), summed the
+/// same way the budget's allowance is: charged per solve against a snapshot
+/// taken just before it, because [`crate::theory::Theory::reset`] zeroes the
+/// embedded solver's own statistics once per check and again on every repair
+/// round, and never reset – a total for the solver's life.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct EmbeddedStats {
+    /// Conflicts of every embedded solve.
+    pub conflicts: u64,
+    /// Decisions of every embedded solve.
+    pub decisions: u64,
+    /// Propagations of every embedded solve.
+    pub propagations: u64,
+    /// Restarts of every embedded solve.
+    pub restarts: u64,
+}
+
+impl EmbeddedStats {
+    /// Add what the embedded solver counted between two snapshots of its
+    /// statistics (saturating: a reset between them can only lower `after`).
+    fn charge(&mut self, before: &nixie_sat::SolverStats, after: &nixie_sat::SolverStats) {
+        self.conflicts = self
+            .conflicts
+            .saturating_add(after.conflicts.saturating_sub(before.conflicts));
+        self.decisions = self
+            .decisions
+            .saturating_add(after.decisions.saturating_sub(before.decisions));
+        self.propagations = self
+            .propagations
+            .saturating_add(after.propagations.saturating_sub(before.propagations));
+        self.restarts = self
+            .restarts
+            .saturating_add(after.restarts.saturating_sub(before.restarts));
+    }
+}
+
 impl BvSolver {
     /// Bound every embedded `solve()` this solver runs.
     ///
@@ -96,6 +140,17 @@ impl BvSolver {
         self.budget.conflicts_spent
     }
 
+    /// The embedded search's counters over this solver's life: conflicts,
+    /// decisions, propagations and restarts of every embedded `solve()`,
+    /// summed across the resets that zero the embedded solver's own
+    /// statistics. The budget's `conflicts_spent` above is re-armed by
+    /// [`Self::set_budget`]; this one is not, so that a report of a whole
+    /// run can show the work a bit-vector cell cost.
+    #[must_use]
+    pub fn embedded_stats(&self) -> EmbeddedStats {
+        self.budget.search
+    }
+
     /// The conflict allowance still unspent (`None` = unbounded).
     pub(crate) fn remaining_conflict_budget(&self) -> Option<u64> {
         self.budget
@@ -119,11 +174,16 @@ impl BvSolver {
         self.sat.set_max_conflicts(ceiling);
     }
 
-    /// Charge the conflicts the embedded solver accumulated since
-    /// `conflicts_before` (read from `sat.stats().conflicts` immediately before
-    /// the `solve()`) against the total allowance.
-    pub(crate) fn charge_embedded_conflicts(&mut self, conflicts_before: u64) {
-        let spent = self.sat.stats().conflicts.saturating_sub(conflicts_before);
-        self.budget.conflicts_spent = self.budget.conflicts_spent.saturating_add(spent);
+    /// Charge the conflicts the embedded solver accumulated since `before`
+    /// (a snapshot of `sat.stats()` taken immediately before the `solve()`)
+    /// against the total allowance, and its decisions, propagations and
+    /// restarts over the same span into [`Self::embedded_stats`].
+    pub(crate) fn charge_embedded_conflicts(&mut self, before: &nixie_sat::SolverStats) {
+        let after = self.sat.stats();
+        self.budget.conflicts_spent = self
+            .budget
+            .conflicts_spent
+            .saturating_add(after.conflicts.saturating_sub(before.conflicts));
+        self.budget.search.charge(before, after);
     }
 }
