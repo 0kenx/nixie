@@ -1,7 +1,7 @@
 # The explicit search: a journal is folded from where it was folded to
 
 **Date:** 2026-12-24
-**Branch:** `perf/tla-left-folds`, on `main` at `4377313b`
+**Branch:** `perf/tla-left-folds`, on `main` at `87abbd7d`
 **Engine:** `--engine=explicit`
 
 ## The question
@@ -38,18 +38,18 @@ Spec: `spec/system/tla.md` §3 item 14.
 
 ## The numbers
 
-`perf` profile, one thread pinned to a P-core, `instructions:u`; outputs the
+Release code, one thread pinned to a P-core, `instructions:u`; outputs the
 same but for their timings.
 
 | | `main` | this | |
 |---|---:|---:|---|
-| the model, 150,000 states, safety | 59.5 G | **36.7 G** | −38 % |
-| … 300,000 states | 128.7 G | **73.9 G** | −43 % |
-| … 800,000 states | 420.2 G | **222.5 G** | −47 % |
-| the model as mended, whole: 100,066 states, liveness too | 53.0 G | **32.9 G** | −38 % |
+| the model, 150,000 states, safety | 59.0 G | **36.0 G** | −39 % |
+| … 300,000 states | 127.8 G | **72.7 G** | −43 % |
+| … 800,000 states | 417.8 G | **219.6 G** | −47 % |
+| the model as mended, whole: 100,066 states, liveness too | 52.3 G | **32.2 G** | −38 % |
 
-(The two middle rows are of a build before the last edits, which moved the
-others by 0.2 % at most.)
+`main` is the branch of #330 as built before it was merged; on the `main`
+before it the ratios were the same within a point.
 
 The corpus, 804 configurations at 2,000 states: 2,798.1 G → 2,796.3 G, median
 1.000, worst +0.8 %, best −15 %; every output and exit code the same. It has
