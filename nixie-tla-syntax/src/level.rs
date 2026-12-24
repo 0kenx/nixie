@@ -211,6 +211,11 @@ pub struct LevelReport {
     /// Not an error: it is the reason some violations go unreported, and it
     /// disappears once module resolution lands.
     pub unresolved: Vec<String>,
+    /// Names a binder binds that one of its own domains uses, where nothing
+    /// else of the name is in scope: `u \in S \ {t}` in `\E t \in S, u \in S \
+    /// {t} : P`. The domains stand outside the binder, so the name is no
+    /// variable there, and SANY refuses the module.
+    pub unbound: Vec<(String, Span)>,
     /// Violations that do **not** depend on any unresolved name.
     pub errors: Vec<LevelError>,
     /// What this module makes visible to a module that `EXTENDS` it: its own
@@ -403,6 +408,24 @@ pub fn check_spec(spec: &crate::module::LoadedSpec) -> Vec<(String, LevelReport)
         .collect()
 }
 
+/// The first name a binder of `spec` binds and uses in its own domains, where
+/// nothing else of the name is in scope ([`LevelReport::unbound`]), said as a
+/// diagnostic. A specification with one is no TLA+: read on, the name is a
+/// free variable of whatever the domain is part of, and what is decided of
+/// that is decided of nothing.
+#[must_use]
+pub fn unbound_in_domain(spec: &crate::module::LoadedSpec) -> Option<String> {
+    check_spec(spec).into_iter().find_map(|(module, report)| {
+        report.unbound.first().map(|(name, at)| {
+            format!(
+                "{at} of module {module}: unknown operator `{name}`: the quantifier that binds \
+                 `{name}` does not bind it in its own domains; nest the quantifiers, `\\E {name} \
+                 \\in S : \\E u \\in T({name}) : P`"
+            )
+        })
+    })
+}
+
 /// The level checker of every module of `spec`, kept: [`ExprLevels`] answers
 /// the level of any expression written in a module, with the module's names
 /// bound – what a consumer needs to apply a rule of SANY's outside a
@@ -493,6 +516,7 @@ impl ExprLevels {
         LevelReport {
             definitions: self.checker.definitions.clone(),
             unresolved,
+            unbound: self.checker.unbound.clone(),
             errors: self.checker.errors.clone(),
             exports: self.checker.exports.clone(),
         }
@@ -560,6 +584,9 @@ struct Checker {
     scopes: Vec<HashMap<String, Binding>>,
     definitions: Vec<(String, Lvl)>,
     unresolved: std::collections::BTreeSet<String>,
+    /// What each binder whose domains are being read binds, innermost last.
+    binding: Vec<Vec<String>>,
+    unbound: Vec<(String, Span)>,
     errors: Vec<LevelError>,
     exports: Imports,
 }
@@ -577,6 +604,9 @@ enum Frame<'a> {
     Combine(&'a Expr, usize),
     PushScope(Vec<(String, Lvl)>),
     PopScope,
+    /// A binder's domains follow: these are the names it binds.
+    EnterDomains(Vec<(String, Lvl)>),
+    LeaveDomains,
     /// Pop `nvals` values, join them, and bind the result under `name` in the
     /// enclosing scope. Owns the name: a frame outlives the borrow of the
     /// definition it came from.
@@ -686,9 +716,12 @@ impl Checker {
     /// constant level and bound domains folded in.
     fn level_of_definition(&mut self, params: &[OpDecl], bodies: &[Expr], bounds: &[Bound]) -> Lvl {
         let mut acc = Lvl::known(Level::Constant);
+        self.binding
+            .push(bound_names(bounds).into_iter().map(|(n, _)| n).collect());
         for b in bounds {
             acc = acc.join(self.eval(&b.domain));
         }
+        self.binding.pop();
         let mut scope = Vec::new();
         for p in params {
             scope.push((p.name.name.clone(), Lvl::known(Level::Constant)));
@@ -801,7 +834,17 @@ impl Checker {
     /// unresolved "names", which is noise rather than information.
     fn lookup_qual(&mut self, q: &QualName) -> Lvl {
         if !q.is_qualified() {
-            return self.lookup(name_key(q));
+            let name = name_key(q);
+            if let Some(lvl) = self.resolve(name) {
+                return lvl;
+            }
+            if let Some(id) = q.base()
+                && self.binding.iter().flatten().any(|n| n == name)
+                && !self.unbound.iter().any(|(_, at)| *at == id.span)
+            {
+                self.unbound.push((name.to_string(), id.span));
+            }
+            return self.lookup(name);
         }
         let key = name_key(q);
         if let Some(b) = self.lookup_binding(key) {
@@ -818,18 +861,25 @@ impl Checker {
         Lvl::tainted(Level::Constant)
     }
 
-    fn lookup(&mut self, name: &str) -> Lvl {
+    /// The level of an unqualified name, where something defines it.
+    fn resolve(&self, name: &str) -> Option<Lvl> {
         if let Some(b) = self.lookup_binding(name) {
-            return b.lvl;
+            return Some(b.lvl);
         }
         if let Some(lvl) = self.imports.get(name) {
-            return lvl;
+            return Some(lvl);
         }
         if let Some(b) = builtin_operator_binding(name) {
-            return b.lvl;
+            return Some(b.lvl);
         }
-        if STANDARD_CONSTANT_OPERATORS.contains(&name) {
-            return Lvl::known(Level::Constant);
+        STANDARD_CONSTANT_OPERATORS
+            .contains(&name)
+            .then(|| Lvl::known(Level::Constant))
+    }
+
+    fn lookup(&mut self, name: &str) -> Lvl {
+        if let Some(lvl) = self.resolve(name) {
+            return lvl;
         }
         self.unresolved.insert(name.to_string());
         Lvl::tainted(Level::Constant)
@@ -858,6 +908,13 @@ impl Checker {
                 }
                 Frame::PopScope => {
                     self.scopes.pop();
+                }
+                Frame::EnterDomains(names) => {
+                    self.binding
+                        .push(names.into_iter().map(|(n, _)| n).collect());
+                }
+                Frame::LeaveDomains => {
+                    self.binding.pop();
                 }
                 Frame::BindDef(name, nvals, taint) => {
                     let mut lvl = join_pop(&mut values, nvals);
@@ -907,9 +964,11 @@ impl Checker {
                 stack.push(Frame::PopScope);
                 stack.push(Frame::Expand(body));
                 stack.push(Frame::PushScope(scope));
+                stack.push(Frame::LeaveDomains);
                 for b in bounds.iter().rev() {
                     stack.push(Frame::Expand(&b.domain));
                 }
+                stack.push(Frame::EnterDomains(bound_names(bounds)));
             }
             ExprKind::UnboundedQuant { vars, body, .. } => {
                 let scope = vars
@@ -934,7 +993,11 @@ impl Checker {
                 stack.push(Frame::Expand(body));
                 stack.push(Frame::PushScope(scope));
                 if let Some(d) = domain {
+                    let mut names = Vec::new();
+                    push_pattern(pattern, &mut names);
+                    stack.push(Frame::LeaveDomains);
                     stack.push(Frame::Expand(d));
+                    stack.push(Frame::EnterDomains(names));
                 }
             }
             ExprKind::SetFilter {
@@ -948,7 +1011,11 @@ impl Checker {
                 stack.push(Frame::PopScope);
                 stack.push(Frame::Expand(pred));
                 stack.push(Frame::PushScope(scope));
+                let mut names = Vec::new();
+                push_pattern(pattern, &mut names);
+                stack.push(Frame::LeaveDomains);
                 stack.push(Frame::Expand(domain));
+                stack.push(Frame::EnterDomains(names));
             }
             ExprKind::SetMap {
                 expr: mapped,
@@ -964,9 +1031,11 @@ impl Checker {
                 stack.push(Frame::PopScope);
                 stack.push(Frame::Expand(mapped));
                 stack.push(Frame::PushScope(scope));
+                stack.push(Frame::LeaveDomains);
                 for b in bounds.iter().rev() {
                     stack.push(Frame::Expand(&b.domain));
                 }
+                stack.push(Frame::EnterDomains(bound_names(bounds)));
             }
             ExprKind::FnConstruct { bounds, body } => {
                 let mut scope = Vec::new();
@@ -979,9 +1048,11 @@ impl Checker {
                 stack.push(Frame::PopScope);
                 stack.push(Frame::Expand(body));
                 stack.push(Frame::PushScope(scope));
+                stack.push(Frame::LeaveDomains);
                 for b in bounds.iter().rev() {
                     stack.push(Frame::Expand(&b.domain));
                 }
+                stack.push(Frame::EnterDomains(bound_names(bounds)));
             }
             // `ASSUME NEW T, NEW s \in Seq(T), P PROVE Q` declares names that
             // the later assumptions and the goal can use. Without binding
@@ -1072,9 +1143,11 @@ impl Checker {
                             stack.push(Frame::PopScope);
                             stack.push(Frame::Expand(body));
                             stack.push(Frame::PushScope(scope));
+                            stack.push(Frame::LeaveDomains);
                             for b in bounds.iter().rev() {
                                 stack.push(Frame::Expand(&b.domain));
                             }
+                            stack.push(Frame::EnterDomains(bound_names(bounds)));
                         }
                         UnitKind::Recursive(decls) => {
                             // A recursive operator's level is a fixpoint we do
@@ -1538,6 +1611,15 @@ const fn level_of_new(kind: NewKind) -> Level {
         NewKind::Action => Level::Action,
         NewKind::Temporal => Level::Temporal,
     }
+}
+
+/// The names `bounds` bind.
+fn bound_names(bounds: &[Bound]) -> Vec<(String, Lvl)> {
+    let mut out = Vec::new();
+    for p in bounds.iter().flat_map(|b| &b.patterns) {
+        push_pattern(p, &mut out);
+    }
+    out
 }
 
 fn push_pattern(p: &Pattern, out: &mut Vec<(String, Lvl)>) {

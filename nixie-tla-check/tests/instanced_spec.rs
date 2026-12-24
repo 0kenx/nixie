@@ -63,6 +63,7 @@ fn check(modules: &[(&str, &str)], cfg: &str) -> (String, usize) {
             .collect(),
         root: modules.last().expect("a root").0.to_string(),
         missing: Vec::new(),
+        broken: Vec::new(),
         cycles: Vec::new(),
         annotations: Vec::new(),
         type_aliases: Vec::new(),

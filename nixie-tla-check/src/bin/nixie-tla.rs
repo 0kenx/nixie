@@ -357,7 +357,8 @@ OPTIONS:
     --coverage          with --engine=explicit: report, per action of `Next`, the
                         distinct states it was first to reach and the steps it
                         generated, as TLC's `-coverage` heads each action; one that
-                        took no step is said to be never taken. Not with --reduce
+                        took no step is said to be never taken, where the search
+                        was complete. Not with --reduce
     --output-traces     write example<k>.itf.json (simulate)
     --no-cfg            accepted, no effect (a .cfg is not read by default)
     -h, --help          this text
@@ -824,7 +825,7 @@ fn front_end_mode(mode: &str, it: &mut impl Iterator<Item = String>) -> u8 {
             return EXIT_SYNTAX;
         }
     };
-    if let Some(why) = missing_modules(&loaded, &spec) {
+    if let Some(why) = unsound_modules(&loaded, &spec) {
         eprintln!("could not load {}: {why}", spec.display());
         println!("Parser has found an error");
         println!("EXITCODE: ERROR ({EXIT_SYNTAX})");
@@ -1099,7 +1100,7 @@ fn run(args: &Args) -> u8 {
             return EXIT_SYNTAX;
         }
     };
-    if let Some(why) = missing_modules(&spec, &args.spec) {
+    if let Some(why) = unsound_modules(&spec, &args.spec) {
         eprintln!("could not load {}: {why}", args.spec.display());
         return EXIT_SYNTAX;
     }
@@ -2208,28 +2209,30 @@ fn root_levels(spec: &nixie_tla_syntax::LoadedSpec) -> nixie_tla_syntax::LevelRe
         .unwrap_or_default()
 }
 
-/// The modules an `EXTENDS` or `INSTANCE` names that no text was found for:
+/// Why `spec`, whose root parses, is no specification: a module an `EXTENDS`
+/// or `INSTANCE` names that does not parse, or that no text was found for –
 /// the specification's own directory, `NIXIE_TLA_LIB`, and the carried
-/// library were all searched. A missing module is an error, as SANY's: the
-/// alternative – its operators as opaque names – declined or mis-answered
-/// downstream with a message about the symptom (`OptionTests.tla`'s
-/// `OptionMap` was "no encoding yet", its `LAMBDA` "a bare `LAMBDA`").
-fn missing_modules(spec: &nixie_tla_syntax::LoadedSpec, path: &Path) -> Option<String> {
-    if spec.missing.is_empty() {
-        return None;
-    }
+/// library were all searched – or a name used outside the binder that binds
+/// it. Each is an error, as SANY's: the alternative – a missing module's
+/// operators as opaque names – declined or mis-answered downstream with a
+/// message about the symptom (`OptionTests.tla`'s `OptionMap` was "no encoding
+/// yet", its `LAMBDA` "a bare `LAMBDA`").
+fn unsound_modules(spec: &nixie_tla_syntax::LoadedSpec, path: &Path) -> Option<String> {
     let dirs = std::env::var("NIXIE_TLA_LIB").unwrap_or_default();
     let dirs = if dirs.is_empty() {
         String::new()
     } else {
         format!(" (`{dirs}`)")
     };
-    Some(format!(
-        "no text found for module(s) {} (searched `{}`, the directories of \
-         `NIXIE_TLA_LIB`{dirs} and the carried library)",
-        spec.missing.join(", "),
-        path.parent().unwrap_or(Path::new(".")).display(),
+    let beside = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    spec.why_missing(&format!(
+        " (searched `{}`, the directories of `NIXIE_TLA_LIB`{dirs} and the carried library)",
+        beside.display(),
     ))
+    .or_else(|| nixie_tla_syntax::unbound_in_domain(spec))
 }
 
 /// `--engine=explicit`: the whole check by explicit-state search.
@@ -2494,6 +2497,13 @@ fn run_explicit(
     }
     if !stats.coverage.is_empty() {
         println!("  the actions of `Next`, states first reached : steps generated");
+        // Only a search that saw every state knows of an action that it is
+        // never taken: one that stopped may have stopped at that action.
+        let untaken = if matches!(verdict, Verdict::NoError { .. }) {
+            " – never taken"
+        } else {
+            " – not taken before the search ended"
+        };
         for c in &stats.coverage {
             let at = c.at.as_ref().map_or_else(String::new, |at| {
                 format!(
@@ -2506,11 +2516,7 @@ fn run_explicit(
                 c.name,
                 c.distinct,
                 c.generated,
-                if c.generated == 0 {
-                    " – never taken"
-                } else {
-                    ""
-                }
+                if c.generated == 0 { untaken } else { "" }
             );
         }
     }

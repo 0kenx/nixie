@@ -405,3 +405,208 @@ I_Lambda == \A k \in {5} : LET Z == INSTANCE Op WITH Good <- LAMBDA i : i + k IN
         m.holds("Top", &format!("SPECIFICATION Spec\nINVARIANT I_{i}\n"), 1);
     }
 }
+
+/// `UNCHANGED <<kept, c>>` with `kept` a tuple, through an instance that
+/// replaces a variable of `kept` by an expression: the variables beside it
+/// are assigned, as TLC 2.19 assigns them. Read as one equation of `kept`, it
+/// assigned none of them and the search stopped, undecided.
+#[test]
+fn a_tuple_in_an_unchanged_is_taken_apart_under_a_substitution() {
+    let inner = "EXTENDS Naturals
+VARIABLES n, a, b, c
+kept == <<a, b>>
+Step == n < 2 /\\ n' = n + 1 /\\ UNCHANGED <<kept, c>>";
+    for b in ["0", "y + 1", "<<y, z>>", "x - x", "x"] {
+        let top = format!(
+            "EXTENDS Naturals
+VARIABLES x, y, z
+vars == <<x, y, z>>
+I == INSTANCE Inner WITH n <- x, a <- y, b <- {b}, c <- z
+Init == x = 0 /\\ y = 0 /\\ z = 0
+Next == I!Step
+Spec == Init /\\ [][Next]_vars
+Fair == Spec /\\ WF_vars(I!Step)
+On == x < 2 <=> ENABLED I!Step
+Still == y = 0 /\\ z = 0
+Below == x < 2
+Ends == <>(x = 2)"
+        );
+        let m = models("unchanged", &[("Inner", inner), ("Top", &top)]);
+        let run = |spec: &str, rest: &str| {
+            format!("SPECIFICATION {spec}\nCHECK_DEADLOCK FALSE\n{rest}\n")
+        };
+        if b == "x" {
+            // `b` moves with the step, which its `UNCHANGED` then forbids:
+            // TLC finds the initial state alone.
+            let out = m.check("Top", &run("Spec", "INVARIANTS Still Below"));
+            assert!(out.contains("The outcome is: NoError"), "{out}");
+            m.fails("Top", &run("Spec", "INVARIANT On"));
+            m.fails("Top", &run("Fair", "PROPERTY Ends"));
+            continue;
+        }
+        m.holds("Top", &run("Spec", "INVARIANTS On Still"), 3);
+        m.holds("Top", &run("Fair", "PROPERTY Ends"), 3);
+        m.fails("Top", &run("Spec", "INVARIANT Below"));
+        m.fails("Top", &run("Spec", "PROPERTY Ends"));
+    }
+}
+
+/// An action is said to be never taken only by a search that saw every
+/// state: one that stopped may have stopped at that very action.
+#[test]
+fn an_action_is_never_taken_only_where_the_search_was_complete() {
+    let m = models(
+        "coverage",
+        &[(
+            "M",
+            "EXTENDS Naturals
+VARIABLES x, y
+Init == x = 0 /\\ y = 0
+Up == x < 2 /\\ x' = x + 1 /\\ y' = y
+Off == x > 5 /\\ UNCHANGED <<x, y>>
+Bad == x = 1 /\\ x' = y' /\\ y' = x'
+Small == x <= 2
+Fine == Up \\/ Off
+Stuck == Up \\/ Bad",
+        )],
+    );
+    let run = |next: &str| {
+        std::fs::write(
+            m.0.join("run.cfg"),
+            format!("INIT Init\nNEXT {next}\nINVARIANT Small\nCHECK_DEADLOCK FALSE\n"),
+        )
+        .expect("a configuration is written");
+        let out = Command::new(env!("CARGO_BIN_EXE_nixie-tla"))
+            .current_dir(&m.0)
+            .args([
+                "check",
+                "--engine=explicit",
+                "--coverage",
+                "--no-values",
+                "--config=run.cfg",
+                "M.tla",
+            ])
+            .output()
+            .expect("runs");
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    let fine = run("Fine");
+    assert!(fine.contains("The outcome is: NoError"), "{fine}");
+    assert!(fine.contains("– never taken"), "{fine}");
+    let stuck = run("Stuck");
+    assert!(stuck.contains("The outcome is: Unknown"), "{stuck}");
+    assert!(
+        stuck.contains("– not taken before the search ended"),
+        "{stuck}"
+    );
+    assert!(!stuck.contains("never taken"), "{stuck}");
+}
+
+/// A fairness over a set that a constant chooses is instantiated at every
+/// value the set may have, and an instance outside it is assumed of nothing:
+/// its action, which reads a function outside its domain, is not evaluated.
+/// TLC 2.19: `NoneGo` is violated and `AllGo` holds, with 16 distinct states
+/// for two threads and 64 for three.
+#[test]
+fn a_fairness_outside_its_domain_is_not_evaluated() {
+    let m = models(
+        "chosen",
+        &[(
+            "M",
+            r#"EXTENDS Naturals
+CONSTANT Third
+Threads == IF Third THEN {"a", "b", "c"} ELSE {"a", "b"}
+VARIABLE st
+Init == st = [t \in Threads |-> 0]
+Go(t) == st[t] < 3 /\ st' = [st EXCEPT ![t] = @ + 1]
+Next == \E t \in Threads : Go(t)
+Spec == Init /\ [][Next]_st /\ \A t \in Threads : WF_st(Go(t))
+Some == Init /\ [][Next]_st /\ WF_st(Go("a"))
+AllGo == \A t \in Threads : <>[](st[t] >= 1)
+NoneGo == <>[](\A t \in Threads : st[t] = 0)"#,
+        )],
+    );
+    for (third, states) in [("FALSE", 16), ("TRUE", 64)] {
+        let run = |spec: &str, property: &str| {
+            format!(
+                "CONSTANT Third = {third}\nSPECIFICATION {spec}\nPROPERTY {property}\nCHECK_DEADLOCK FALSE\n"
+            )
+        };
+        m.holds("M", &run("Spec", "AllGo"), states);
+        m.fails("M", &run("Spec", "NoneGo"));
+        m.fails("M", &run("Some", "AllGo"));
+    }
+}
+
+/// A configuration that replaces a fairness conjunct by `TRUE` drops it, and
+/// one that replaces it by `FALSE` leaves no behaviour. TLC 2.19: `Grows` is
+/// violated by stuttering under the first.
+#[test]
+fn a_conjunct_replaced_by_true_is_dropped() {
+    let m = models(
+        "true",
+        &[(
+            "M",
+            r"EXTENDS Naturals
+VARIABLE n
+Init == n = 0
+Next == n < 3 /\ n' = n + 1
+Fairness == WF_n(Next)
+MutTrue == TRUE
+Spec == Init /\ [][Next]_n /\ Fairness
+Written == TRUE /\ Init /\ [][Next]_n /\ WF_n(Next)
+Grows == <>(n = 3)
+Small == n <= 3
+Zero == n = 0",
+        )],
+    );
+    let grows = "PROPERTY Grows\nCHECK_DEADLOCK FALSE\n";
+    m.holds("M", &format!("SPECIFICATION Spec\n{grows}"), 4);
+    m.holds("M", &format!("SPECIFICATION Written\n{grows}"), 4);
+    let mutant = "CONSTANT Fairness <- MutTrue\nSPECIFICATION Spec\n";
+    m.fails("M", &format!("{mutant}{grows}"));
+    m.fails(
+        "M",
+        &format!("{mutant}INVARIANT Zero\nCHECK_DEADLOCK FALSE\n"),
+    );
+}
+
+/// What no parser of TLA+ takes is refused, by what is wrong with it: a module
+/// that does not parse, a name outside its binder, a variable asked of an
+/// instance.
+#[test]
+fn what_is_no_specification_is_refused_by_its_cause() {
+    let m = models(
+        "refused",
+        &[
+            ("Bad", "R == [\"k\" |-> 1]"),
+            ("In", "VARIABLE x\nInit == x = 0"),
+            (
+                "Imports",
+                "EXTENDS Bad\nVARIABLE v\nInit == v = 0\nNext == v' = v",
+            ),
+            (
+                "Domain",
+                "VARIABLE v\nInit == v = {1, 2}\nTypeOK == v = {1, 2}\n\
+                 Next == \\E t \\in v, u \\in v \\ {t} : v' = v",
+            ),
+            (
+                "Member",
+                "VARIABLE v\nI == INSTANCE In WITH x <- v\nInit == v = 0\nNext == v' = I!x",
+            ),
+        ],
+    );
+    let cfg = "INIT Init\nNEXT Next\n";
+    for (root, causes) in [
+        ("Imports", &["module Bad does not parse", "Bad.tla: 2:"][..]),
+        ("Domain", &["unknown operator `t`", "of module Domain"]),
+        ("Member", &["is declared by module `In`"]),
+    ] {
+        let out = m.check(root, cfg);
+        for cause in causes {
+            assert!(out.contains(cause), "{root}: {cause}\n{out}");
+        }
+        assert!(!out.contains("no text found"), "{root}\n{out}");
+        assert!(!out.contains("The outcome is: NoError"), "{root}\n{out}");
+    }
+}

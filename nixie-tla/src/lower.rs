@@ -3174,16 +3174,43 @@ fn build_prefix(op: &str, operand: KeraRef, span: Span) -> Result<KeraRef> {
     Ok(k.rc())
 }
 
-/// `UNCHANGED e` is `e' = e`, componentwise for a tuple.
+/// `UNCHANGED e` is `e' = e`, componentwise for a tuple, however deep.
 fn unchanged(e: KeraRef) -> KeraRef {
-    if let Kera::Tuple(items) = e.as_ref() {
-        let conjuncts = items
-            .iter()
-            .map(|i| Kera::Eq(Kera::Prime(Arc::clone(i)).rc(), Arc::clone(i)).rc())
-            .collect();
-        return Kera::And(conjuncts).rc();
+    let same = |x: &KeraRef| Kera::Eq(Kera::Prime(Arc::clone(x)).rc(), Arc::clone(x)).rc();
+    match tuple_leaves(&e) {
+        Some(leaves) => Kera::And(leaves.into_iter().map(same).collect()).rc(),
+        None => same(&e),
     }
-    Kera::Eq(Kera::Prime(Arc::clone(&e)).rc(), e).rc()
+}
+
+/// The components of a tuple, those of a tuple in it in its place, in
+/// order; `None` for a term that is no tuple.
+///
+/// Two tuples of one shape are equal exactly when these are, pairwise. One
+/// level is not enough for `UNCHANGED <<kept, x>>` with `kept == <<a, b>>`:
+/// through an instance that replaces `b` by an expression, `<<a, e>>' = <<a,
+/// e>>` assigns `a'` to no reader that looks for a variable or a tuple of
+/// them, while TLC takes the tuple apart. A tuple met again is not walked
+/// again: what is asked of the components is a conjunction or a disjunction,
+/// and a shared one may be reached by exponentially many paths.
+fn tuple_leaves(e: &KeraRef) -> Option<Vec<&KeraRef>> {
+    let Kera::Tuple(items) = e.as_ref() else {
+        return None;
+    };
+    let mut leaves = Vec::with_capacity(items.len());
+    let mut walked = std::collections::HashSet::new();
+    let mut stack: Vec<&KeraRef> = items.iter().rev().collect();
+    while let Some(x) = stack.pop() {
+        match x.as_ref() {
+            Kera::Tuple(inner) => {
+                if walked.insert(Arc::as_ptr(x)) {
+                    stack.extend(inner.iter().rev());
+                }
+            }
+            _ => leaves.push(x),
+        }
+    }
+    Some(leaves)
 }
 
 fn mk_fresh(counter: &mut usize, base: &str) -> Name {

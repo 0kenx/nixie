@@ -229,6 +229,16 @@ fn unchanged_expands_componentwise() {
         show(&lower(&module("A == UNCHANGED <<x, y>>"), "A")),
         "(x' = x /\\ y' = y)"
     );
+    // A tuple in the tuple is taken apart in its place.
+    for a in [
+        "A == UNCHANGED <<<<x, 1>>, y>>",
+        "K == <<x, 1>>\nA == UNCHANGED <<K, y>>",
+    ] {
+        assert_eq!(
+            show(&lower(&module(a), "A")),
+            "(x' = x /\\ 1' = 1 /\\ y' = y)"
+        );
+    }
 }
 
 #[test]
