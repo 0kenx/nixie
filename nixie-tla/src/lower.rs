@@ -217,6 +217,65 @@ pub(crate) struct InstanceCtx<'a> {
     /// lower to under this context, by their bodies' addresses: what the root's cache
     /// ([`Lowerer::cache`]) is outside of every instance.
     lowered: std::sync::Mutex<HashMap<usize, KeraRef>>,
+    /// The hash of what the context is ([`InstanceCtx::same`]), by which the
+    /// lowerer finds the context shared by every use of one content
+    /// ([`Lowerer::context`]).
+    hash: u64,
+}
+
+impl InstanceCtx<'_> {
+    /// The hash of a context of `module` read as itself when `identity`,
+    /// substituting `subst` and `ops`: over the names with the addresses of
+    /// their values. Two of one content hash alike, and are told apart by
+    /// [`Self::same`].
+    fn hash_of(
+        module: &Module,
+        identity: bool,
+        subst: &HashMap<String, KeraRef>,
+        ops: &HashMap<String, OpSubst<'_>>,
+    ) -> u64 {
+        use std::hash::{BuildHasher as _, Hasher as _};
+        let mut h = BuildHasher::default().build_hasher();
+        h.write_usize(std::ptr::from_ref(module).addr());
+        h.write_u8(u8::from(identity));
+        let mut entries: Vec<(&str, usize)> = subst
+            .iter()
+            .map(|(n, v)| (n.as_str(), Arc::as_ptr(v) as usize))
+            .collect();
+        entries.extend(
+            ops.iter()
+                .map(|(n, o)| (n.as_str(), std::ptr::from_ref(o.def.body).addr())),
+        );
+        entries.sort_unstable();
+        for (n, at) in entries {
+            h.write(n.as_bytes());
+            h.write_usize(at);
+        }
+        h.finish()
+    }
+
+    /// Whether this is `other` as a context: the module, its identity, and
+    /// every substitution by name and by the node it holds.
+    fn same(
+        &self,
+        module: &Module,
+        identity: bool,
+        subst: &HashMap<String, KeraRef>,
+        ops: &HashMap<String, OpSubst<'_>>,
+    ) -> bool {
+        std::ptr::eq(self.module, module)
+            && self.identity == identity
+            && self.subst.len() == subst.len()
+            && self.ops.len() == ops.len()
+            && subst
+                .iter()
+                .all(|(n, v)| self.subst.get(n).is_some_and(|w| Arc::ptr_eq(w, v)))
+            && ops.iter().all(|(n, o)| {
+                self.ops.get(n).is_some_and(|p| {
+                    std::ptr::eq(p.def.body, o.def.body) && Arc::ptr_eq(&p.env, &o.env)
+                })
+            })
+    }
 }
 
 /// The key that marks a scope as the first of an instanced module: a name
@@ -1726,7 +1785,55 @@ pub struct Lowerer<'a> {
     /// Whether a `LET` of plain definitions lowers to [`Kera::Let`]
     /// bindings ([`Lowerer::with_let_bindings`]) instead of being inlined.
     let_bindings: bool,
+    /// The instance contexts by their content: a use of an instance finds
+    /// the context every use of that content shares ([`Self::context`]), so
+    /// what is kept under a context is kept for all of them.
+    contexts: hashbrown::HashTable<Arc<InstanceCtx<'a>>>,
+    /// What an application of a body came to, by the values its names are
+    /// bound to ([`AppKey`]): a body inlined at many uses under one set of
+    /// values is lowered once ([`Self::app_key`]).
+    apps: HashMap<AppKey, AppMemo<'a>>,
+    /// How many applications are kept; the most is [`MOST_APPS`].
+    apps_kept: usize,
+    /// The steps a body's lowering took, by the body: one of few is not
+    /// kept, its key costing what its lowering does ([`LEAST_STEPS`]).
+    body_steps: HashMap<usize, u64>,
+    /// The steps of the walk a kept application saves the next that takes
+    /// it, charged to the budget as if made ([`Self::app_hit`]).
+    app_charge: usize,
+    /// The frames every walk of this lowerer has run, for the steps a body
+    /// took.
+    frames: u64,
 }
+
+/// An application of a body by the values its names are bound to: the
+/// body's address, the contexts in force by identity, and per name of the
+/// scopes in force bound to a lowered value, the hash of the name and the
+/// value's address, in order. Equal keys are told apart by their names
+/// ([`AppMemo::names`]), a hash being a hash.
+type AppKey = (usize, Box<[usize]>, Box<[(u64, usize)]>);
+
+/// A kept application: what it came to, with the mark its body's root
+/// carried before the application's own, the steps it took, and its names.
+struct AppMemo<'a> {
+    names: Box<[String]>,
+    value: KeraRef,
+    mark: Option<ActionMark<'a>>,
+    steps: u64,
+}
+
+/// The most applications kept: each holds its body's root and its key, and
+/// the largest model of the corpus has a hundred and ten thousand.
+const MOST_APPS: usize = 1 << 17;
+
+/// The steps under which a body is not kept by its values: the first
+/// application of a body is lowered before its steps are known, and one of
+/// a few is cheaper lowered again than keyed.
+const LEAST_STEPS: u64 = 8;
+
+/// The most instance contexts kept by content; past it a context is its
+/// use's own, as every one was.
+const MOST_CONTEXTS: usize = 1 << 14;
 
 /// A step of the lowering walk.
 pub(crate) enum Frame<'a> {
@@ -1999,6 +2106,13 @@ pub(crate) enum Frame<'a> {
     /// Remember it for the instance context it was lowered under, by its
     /// body ([`InstanceCtx::lowered`]).
     KeepInCtx(Arc<InstanceCtx<'a>>, usize),
+    /// A member's body under the instance context just pushed
+    /// ([`Frame::PushInstanceCtx`]): what an application of it under these
+    /// values came to ([`Lowerer::app_key`]), or the body lowered and kept.
+    MemberBody(&'a Expr),
+    /// The application of `body` whose key is `key` is lowered: keep what it
+    /// came to, which took `since` frames ([`Lowerer::keep_app`]).
+    AppKept(Option<(AppKey, Box<[String]>)>, &'a Expr, u64),
 }
 
 impl<'a> Lowerer<'a> {
@@ -2055,6 +2169,12 @@ impl<'a> Lowerer<'a> {
             rec_defs: std::collections::BTreeMap::new(),
             enabled_nodes: false,
             let_bindings: false,
+            contexts: hashbrown::HashTable::new(),
+            apps: HashMap::default(),
+            apps_kept: 0,
+            body_steps: HashMap::default(),
+            app_charge: 0,
+            frames: 0,
         }
     }
 
@@ -2395,6 +2515,182 @@ impl<'a> Lowerer<'a> {
 
     /// Restore the scopes [`Self::enter_scoped`] set aside, or pop the frame
     /// it pushed.
+    /// The context every use of this content shares, this one made if there
+    /// is none ([`InstanceCtx::same`]): what is kept under it is kept for
+    /// all of them, and a chain of contexts is an application's by identity.
+    pub(crate) fn context(&mut self, ctx: InstanceCtx<'a>) -> Arc<InstanceCtx<'a>> {
+        let hash = InstanceCtx::hash_of(ctx.module, ctx.identity, &ctx.subst, &ctx.ops);
+        let same =
+            |c: &Arc<InstanceCtx<'a>>| c.same(ctx.module, ctx.identity, &ctx.subst, &ctx.ops);
+        if let Some(c) = self.contexts.find(hash, same) {
+            return Arc::clone(c);
+        }
+        let ctx = Arc::new(InstanceCtx { hash, ..ctx });
+        if self.contexts.len() < MOST_CONTEXTS {
+            self.contexts
+                .insert_unique(hash, Arc::clone(&ctx), |c| c.hash);
+        }
+        ctx
+    }
+
+    /// The key an application of `body` has under the values `bound` binds:
+    /// the contexts in force, and each name of the scopes in force bound to
+    /// a lowered value. `None` where the application cannot be kept by its
+    /// values: no shared terms (an encoder types a node by where it stands),
+    /// a context substituting an operator, or a name in scope bound to one;
+    /// or a body whose lowering has not been seen to be worth it
+    /// ([`LEAST_STEPS`]). A name bound as a `LET` argument is taken by the
+    /// value the `LET` binds it to where that is known (`lets`), and by its
+    /// own name otherwise: two entries of one `LET` bind two names, and are
+    /// two applications.
+    pub(crate) fn app_key<'s>(
+        &'s self,
+        body: &'s Expr,
+        bound: impl Iterator<Item = (&'s String, &'s Binding<'a>)>,
+        lets: &[(Name, KeraRef)],
+    ) -> Option<(AppKey, Box<[String]>)> {
+        use std::hash::BuildHasher as _;
+        if self.shared.is_none()
+            || !self
+                .body_steps
+                .get(&std::ptr::from_ref(body).addr())
+                .is_some_and(|s| *s >= LEAST_STEPS)
+        {
+            return None;
+        }
+        let mut key: Vec<(u64, usize, &str)> = Vec::new();
+        for (n, b) in bound {
+            let at = match b {
+                Binding::Value(v) => Arc::as_ptr(v) as usize,
+                Binding::Bound(fresh) => match lets.iter().find(|(f, _)| f == fresh) {
+                    Some((_, v)) => Arc::as_ptr(v) as usize,
+                    None => fresh.index() as usize,
+                },
+                Binding::Op { .. } | Binding::BuiltinOp(_) => return None,
+            };
+            key.push((BuildHasher::default().hash_one(n.as_str()), at, n.as_str()));
+        }
+        key.sort_unstable();
+        let names: Box<[String]> = key.iter().map(|(_, _, n)| (*n).to_string()).collect();
+        let of = std::ptr::from_ref(body).addr();
+        Some((
+            (
+                of,
+                self.ctx
+                    .iter()
+                    .map(|c| Arc::as_ptr(c) as usize)
+                    .collect::<Box<[usize]>>(),
+                key.into_iter()
+                    .map(|(h, at, _)| (h, at))
+                    .collect::<Box<[(u64, usize)]>>(),
+            ),
+            names,
+        ))
+    }
+
+    /// What the application of `key` came to, where that is kept and its
+    /// names are `names`: what it came to, and the mark its body's root
+    /// carried before the application's own. The steps it took are charged
+    /// to the budget, as if the application were lowered again.
+    pub(crate) fn app_hit(
+        &mut self,
+        key: &AppKey,
+        names: &[String],
+    ) -> Option<(KeraRef, Option<ActionMark<'a>>)> {
+        let kept = self.apps.get(key)?;
+        if kept.names.iter().ne(names.iter()) {
+            return None;
+        }
+        self.app_charge += usize::try_from(kept.steps).unwrap_or(usize::MAX);
+        Some((Arc::clone(&kept.value), kept.mark.clone()))
+    }
+
+    /// A copy of what an application came to: its body's root made again
+    /// over the same children, so that it is a node of this application's
+    /// own for the marks read by identity, carrying `mark` as the lowering
+    /// left it before the application's own.
+    pub(crate) fn applied_again(
+        &mut self,
+        value: &KeraRef,
+        mark: Option<ActionMark<'a>>,
+    ) -> KeraRef {
+        let root: KeraRef = Arc::new(Kera::clone(value));
+        if let Some(mark) = mark
+            && let Some(marks) = self.action_marks.as_mut()
+        {
+            marks.insert(Arc::as_ptr(&root), (Arc::clone(&root), mark));
+        }
+        root
+    }
+
+    /// Keep that the application of `body`, whose key is `key` and names
+    /// `names`, came to `value` in `steps` frames: what the next application
+    /// under these values takes, with the mark the root carries now, before
+    /// the application's own is written over it.
+    pub(crate) fn keep_app(
+        &mut self,
+        key: Option<(AppKey, Box<[String]>)>,
+        body: &'a Expr,
+        value: &KeraRef,
+        steps: u64,
+    ) {
+        let of = std::ptr::from_ref(body).addr();
+        let known = self.body_steps.get(&of).copied().unwrap_or(0);
+        self.body_steps.insert(of, known.max(steps));
+        let Some((key, names)) = key else {
+            return;
+        };
+        if self.apps.contains_key(&key) || self.apps_kept >= MOST_APPS {
+            return;
+        }
+        let mark = self
+            .action_marks
+            .as_ref()
+            .and_then(|m| m.get(&Arc::as_ptr(value)).map(|(_, mark)| mark.clone()));
+        self.apps_kept += 1;
+        self.apps.insert(
+            key,
+            AppMemo {
+                names,
+                value: Arc::clone(value),
+                mark,
+                steps,
+            },
+        );
+    }
+
+    /// The frames every walk of this lowerer has run.
+    pub(crate) fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    /// What TLC's walk of `Next` makes of the lowered body of an application
+    /// of `name`'s definition `body`, written `applied`: for the mark the
+    /// body's root carries as an application ([`Self::mark_inlined`]).
+    pub(crate) fn application_mark(
+        &mut self,
+        name: &str,
+        body: &'a Expr,
+        applied: &(&'a [Expr], Option<&'a Module>),
+    ) -> Option<ActionInlined<'a>> {
+        self.action_marks.as_ref()?;
+        let replaced = self.replacing.get(&std::ptr::from_ref(body)).cloned();
+        applied.1.map(|module| ActionInlined::Applied {
+            name: Name::from(replaced.as_deref().unwrap_or(name)),
+            args: applied.0.iter().collect(),
+            module,
+            bound: if applied.0.is_empty() {
+                Arc::from([])
+            } else {
+                self.bound_surface_names()
+            },
+            body: self
+                .current_module()
+                .map(|home| (body, actions::Written::inside(home, body))),
+            at: None,
+        })
+    }
+
     pub(crate) fn leave_scoped(&mut self) {
         match self.scope_saves.pop() {
             Some(Some(saved)) => {

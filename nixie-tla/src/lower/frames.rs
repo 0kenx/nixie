@@ -32,7 +32,11 @@ impl<'a> Lowerer<'a> {
             // can be enormous without being deep. The budget bounds total work
             // and exists only to keep a pathological input from exhausting
             // memory.
-            steps += 1;
+            self.frames += 1;
+            // An application taken from those kept is charged the frames its
+            // lowering took: the budget bounds the work, and what the work
+            // came to is shared, not gone ([`Lowerer::app_hit`]).
+            steps += 1 + std::mem::take(&mut self.app_charge);
             if steps > self.step_budget {
                 return Err(LowerError::new(
                     LowerErrorKind::BudgetExhausted {
@@ -290,35 +294,42 @@ impl<'a> Lowerer<'a> {
                             scope.insert(k, v);
                         }
                     }
+                    // An application under these values was lowered before:
+                    // its body stands as it came to, in a node of this
+                    // application's own with its mark, and the application's
+                    // mark on it as `Frame::PopInline` writes it.
+                    let key = if bound.is_empty() {
+                        self.app_key(
+                            body,
+                            scope.iter().chain(
+                                env.iter()
+                                    .flat_map(|e| e.scopes.iter().flat_map(|f| f.iter())),
+                            ),
+                            &[],
+                        )
+                    } else {
+                        None
+                    };
+                    if let Some((at, names)) = key.as_ref()
+                        && let Some((v, mark)) = self.app_hit(at, names)
+                    {
+                        let root = self.applied_again(&v, mark);
+                        if let Some(inlined) = self.application_mark(&name, body, &applied) {
+                            self.mark_inlined(&root, inlined);
+                        }
+                        if let Some(key) = cache_as {
+                            stack.push(Frame::CacheStore(key));
+                        }
+                        values.push(root);
+                        continue;
+                    }
                     self.inline_depth += 1;
                     self.enter_scoped(&env, scope);
                     // The body's root is marked with the application once the
                     // body is lowered (`Frame::PopInline`): what the
                     // explicit-state engine names a step by. A lowerer not
                     // built to mark collects nothing.
-                    let inlined = if self.action_marks.is_some() {
-                        applied.1.map(|module| ActionInlined::Applied {
-                            name: Name::from(
-                                self.replacing
-                                    .get(&std::ptr::from_ref(body))
-                                    .unwrap_or(&name)
-                                    .as_str(),
-                            ),
-                            args: applied.0.iter().collect(),
-                            module,
-                            bound: if applied.0.is_empty() {
-                                Arc::from([])
-                            } else {
-                                self.bound_surface_names()
-                            },
-                            body: self
-                                .current_module()
-                                .map(|home| (body, actions::Written::inside(home, body))),
-                            at: None,
-                        })
-                    } else {
-                        None
-                    };
+                    let inlined = self.application_mark(&name, body, &applied);
                     self.inline_open.push(inlined);
                     // After the mark and the share cache, which read the
                     // body's root as it stands.
@@ -329,7 +340,36 @@ impl<'a> Lowerer<'a> {
                         stack.push(Frame::CacheStore(key));
                     }
                     stack.push(Frame::PopInline);
+                    stack.push(Frame::AppKept(key, body, self.frames()));
                     stack.push(Frame::Expand(body));
+                }
+                Frame::MemberBody(body) => {
+                    // The context is pushed: the member's body is applied to
+                    // its parameters' values under the substitutions in
+                    // force, and is taken or kept by those. What is bound
+                    // around the use is no application's, unless the module
+                    // is read in its own scope.
+                    let from = if self.ctx.last().is_some_and(|c| c.identity) {
+                        0
+                    } else {
+                        self.scopes.len() - 1
+                    };
+                    let key =
+                        self.app_key(body, self.scopes[from..].iter().flat_map(|f| f.iter()), &[]);
+                    if let Some((at, names)) = key.as_ref()
+                        && let Some((v, mark)) = self.app_hit(at, names)
+                    {
+                        let root = self.applied_again(&v, mark);
+                        values.push(root);
+                    } else {
+                        stack.push(Frame::AppKept(key, body, self.frames()));
+                        stack.push(Frame::Expand(body));
+                    }
+                }
+                Frame::AppKept(key, body, since) => {
+                    if let Some(v) = values.last() {
+                        self.keep_app(key, body, v, self.frames() - since);
+                    }
                 }
                 Frame::PopInline => {
                     self.leave_scoped();
@@ -430,13 +470,15 @@ impl<'a> Lowerer<'a> {
                             Binding::Bound(Name::from(INSTANCE_BOUNDARY)),
                         );
                     }
-                    self.ctx.push(Arc::new(InstanceCtx {
+                    let shared = self.context(InstanceCtx {
                         module,
                         subst,
                         ops,
                         identity,
                         lowered: std::sync::Mutex::default(),
-                    }));
+                        hash: 0,
+                    });
+                    self.ctx.push(shared);
                     self.scopes.push(scope);
                     self.instance_action.push(action);
                 }
