@@ -708,6 +708,7 @@ impl Evaluator {
     /// back as it branches (an `Init`); then the value is never kept.
     pub fn bind_lazy(&mut self, var: &Name, value: &KeraRef, env: &mut Env, stable: bool) {
         env.remove(var);
+        self.reads.bind(var, None);
         let keep = stable && !self.let_mentions_prime(value);
         self.lets.insert(
             var.clone(),
@@ -743,18 +744,19 @@ impl Evaluator {
 
     /// The value of a `LET` binding not yet in the environment: evaluated
     /// as it is written – primed or not – and kept there when it may be.
-    fn force_let(&mut self, n: &Name, env: &mut Env) -> Result<Option<Value>> {
+    fn force_let(&mut self, n: &Name, env: &mut Env) -> Result<Option<Handed>> {
         let Some(entry) = self.lets.get(n).cloned() else {
             return Ok(None);
         };
         let saved = core::mem::replace(&mut self.primed, entry.primed);
-        let v = self.go(&entry.value, env);
+        let v = self.go_unread(&entry.value, env);
         self.primed = saved;
-        let v = v?;
+        let (v, of) = v?;
         if entry.keep {
             env.insert(n.clone(), v.clone());
+            self.reads.bind(n, of.clone());
         }
-        Ok(Some(v))
+        Ok(Some((v, of)))
     }
 
     /// A memoised subterm ([`crate::memo`]): its kept value for the
@@ -769,26 +771,369 @@ impl Evaluator {
         body: &KeraRef,
         node: crate::memo::MemoId,
         env: &mut Env,
-    ) -> Result<Value> {
+        unread: bool,
+    ) -> Result<Handed> {
         if self.primed {
-            return self.go(body, env);
+            return Ok((self.go(body, env)?, None));
         }
         let Some(key) = crate::memo::Key::of(node, vars, env) else {
-            return self.go(body, env);
+            return self.go_as(body, env, unread);
         };
+        // Handed a value that is unread, what it reads of it is of a place
+        // in this walk's state, which its identity does not tell.
+        // One handed none, and that reads no variable, has none to hand on.
+        if self.reads.tracks()
+            && vars
+                .iter()
+                .any(|n| self.reads.names.contains_key(n) || (unread && self.is_state(n)))
+        {
+            let (at, ids) = key.parts();
+            if !self.reads.reads_whole(at) {
+                let near = (at, None, ids.to_vec(), unread);
+                let inputs = vars
+                    .iter()
+                    .filter_map(|n| Some((env.get(n)?.clone(), self.reads.names.get(n).cloned())))
+                    .collect();
+                return self.near(near, inputs, |e| {
+                    let out = e.go_as(body, env, unread)?;
+                    e.reads.judge(at, vars, out.1.is_some());
+                    Ok(out)
+                });
+            }
+            // It would read them whole: they are read here, and from then on
+            // are no one's place, so that what it comes to is any walk's.
+            for n in vars {
+                if let Some(of) = self.reads.bind(n, None) {
+                    self.reads.settle(&of);
+                }
+            }
+        }
         let recording = self.reads.on();
         if let Some((v, log)) = crate::memo::get(&key, recording) {
             if recording {
                 self.reads.replay(&log);
             }
-            return Ok(v);
+            return Ok((v, None));
         }
         let outer = self.reads.enter();
         let v = self.go(body, env);
         let log = self.reads.leave(outer);
         let v = v?;
         crate::memo::put(&key, crate::memo::entry(vars, env, &v), log);
-        Ok(v)
+        Ok((v, None))
+    }
+
+    /// A call of a recursive operator.
+    fn call(
+        &mut self,
+        name: &str,
+        args: &[KeraRef],
+        env: &mut Env,
+        unread: bool,
+    ) -> Result<Handed> {
+        let Some(def) = self.recursive.as_ref().and_then(|t| t.get(name)).cloned() else {
+            return Err(EvalErrorKind::Unsupported(format!(
+                "a call of the recursive operator `{name}` with no definition to run"
+            )));
+        };
+        if def.params.len() != args.len() {
+            return Err(EvalErrorKind::Unsupported(format!(
+                "`{name}` takes {} argument(s), given {}",
+                def.params.len(),
+                args.len()
+            )));
+        }
+        let mut vals = Vec::with_capacity(args.len());
+        // Empty where nothing is handed on unread.
+        let mut ofs = Vec::new();
+        let tracks = self.reads.tracks() && !self.primed;
+        for a in args {
+            if tracks {
+                let (v, of) = self.go_unread(a, env)?;
+                vals.push(v);
+                ofs.push(of);
+            } else {
+                vals.push(self.go(a, env)?);
+            }
+        }
+        let handed = tracks && self.reads.tracks() && ofs.iter().any(Option::is_some);
+        let memo = self.call_memo.is_some() && !self.primed && def.closed && {
+            let primed = match self.body_primed.get(name) {
+                Some(&b) => b,
+                None => {
+                    let b = mentions_prime(&def.body);
+                    self.body_primed.insert(name.to_string(), b);
+                    b
+                }
+            };
+            !primed
+        };
+        let ids: Option<Vec<_>> = (memo && handed)
+            .then(|| vals.iter().map(crate::memo::Ident::of).collect())
+            .flatten();
+        if let Some(ids) = ids {
+            let at = (0, Some(name.to_string()), ids, unread);
+            let inputs = vals.iter().cloned().zip(ofs.iter().cloned()).collect();
+            return self.near(at, inputs, |e| e.run(&def, vals, ofs, env, unread));
+        }
+        if handed {
+            return self.run(&def, vals, ofs, env, unread);
+        }
+        let key = memo.then(|| (name.to_string(), vals.clone()));
+        let recording = self.reads.on();
+        if let Some(k) = &key
+            && let Some((v, log)) = self.call_memo.as_ref().and_then(|m| m.get(k))
+            && !(recording && matches!(log, crate::reads::Log::Unknown))
+        {
+            if recording {
+                self.reads.replay(log);
+            }
+            return Ok((v.clone(), None));
+        }
+        let outer = key.is_some().then(|| self.reads.enter());
+        let out = self.run(&def, vals, ofs, env, unread);
+        let log = outer.map(|o| self.reads.leave(o)).unwrap_or_default();
+        if let (Some(k), Ok((v, _))) = (key, &out)
+            && let Some(m) = self.call_memo.as_mut()
+        {
+            m.insert(k, (v.clone(), log));
+        }
+        out
+    }
+
+    /// The body of `def`, its parameters bound.
+    fn run(
+        &mut self,
+        def: &crate::kera::RecDef,
+        vals: Vec<Value>,
+        ofs: Vec<Option<std::sync::Arc<crate::reads::Of>>>,
+        env: &mut Env,
+        unread: bool,
+    ) -> Result<Handed> {
+        let mut saved = Vec::with_capacity(vals.len());
+        let mut ofs = ofs.into_iter();
+        for (p, v) in def.params.iter().zip(vals) {
+            let of = ofs.next().flatten();
+            saved.push((p, env.insert(p.clone(), v), self.reads.bind(p, of)));
+        }
+        let out = self.go_as(&def.body, env, unread);
+        for (p, prev, of) in saved.into_iter().rev() {
+            match prev {
+                Some(v) => env.insert(p.clone(), v),
+                None => env.remove(p),
+            };
+            self.reads.bind(p, of);
+        }
+        out
+    }
+
+    fn go_let(
+        &mut self,
+        var: &Name,
+        value: &KeraRef,
+        body: &KeraRef,
+        env: &mut Env,
+        unread: bool,
+    ) -> Result<Handed> {
+        let entry = LetEntry {
+            value: std::sync::Arc::clone(value),
+            primed: self.primed,
+            keep: true,
+        };
+        let prev_entry = self.lets.insert(var.clone(), entry);
+        let prev_value = env.remove(var);
+        let prev_of = self.reads.bind(var, None);
+        let out = self.go_as(body, env, unread);
+        env.remove(var);
+        if let Some(v) = prev_value {
+            env.insert(var.clone(), v);
+        }
+        self.reads.bind(var, prev_of);
+        match prev_entry {
+            Some(e) => {
+                self.lets.insert(var.clone(), e);
+            }
+            None => {
+                self.lets.remove(var);
+            }
+        }
+        out
+    }
+
+    /// `make`, once a walk for the same `inputs`.
+    fn near(
+        &mut self,
+        at: crate::reads::Near,
+        inputs: Vec<(Value, Option<std::sync::Arc<crate::reads::Of>>)>,
+        make: impl FnOnce(&mut Self) -> Result<Handed>,
+    ) -> Result<Handed> {
+        if let Some(k) = self.reads.near.get(&at)
+            && k.inputs
+                .iter()
+                .map(|(_, of)| of)
+                .eq(inputs.iter().map(|(_, of)| of))
+        {
+            let (out, log) = ((k.value.clone(), k.of.clone()), k.log.clone());
+            self.reads.replay(&log);
+            return Ok(out);
+        }
+        let outer = self.reads.enter();
+        let out = make(self);
+        let log = self.reads.leave(outer);
+        let (value, of) = out?;
+        let kept = crate::reads::Kept {
+            value: value.clone(),
+            of: of.clone(),
+            log,
+            inputs,
+        };
+        self.reads.near.insert(at, kept);
+        Ok((value, of))
+    }
+
+    /// [`Self::go_unread`] for one who can take it, [`Self::go`] otherwise.
+    fn go_as(&mut self, term: &KeraRef, env: &mut Env, unread: bool) -> Result<Handed> {
+        if unread {
+            self.go_unread(term, env)
+        } else {
+            Ok((self.go(term, env)?, None))
+        }
+    }
+
+    /// [`Self::go`], for one who hands the value on, updates it or goes into
+    /// it: a part of the state may be given with its reads not recorded, and
+    /// where it came from ([`crate::reads::Of`]). Whoever uses it otherwise
+    /// records them.
+    fn go_unread(&mut self, term: &KeraRef, env: &mut Env) -> Result<Handed> {
+        if self.primed || !self.reads.tracks() {
+            return Ok((self.go(term, env)?, None));
+        }
+        nixie_base::stack_guard!(Err(EvalErrorKind::StackBudgetExhausted));
+        self.depth += 1;
+        self.work += 1;
+        if self.depth > self.max_depth {
+            self.depth -= 1;
+            return Err(EvalErrorKind::DepthLimit {
+                limit: self.max_depth,
+            });
+        }
+        let out = self.go_unread_inner(term, env);
+        self.depth -= 1;
+        out
+    }
+
+    #[inline(never)]
+    fn go_unread_inner(&mut self, term: &KeraRef, env: &mut Env) -> Result<Handed> {
+        use crate::reads::{Of, Recorder};
+        use std::sync::Arc;
+        match term.as_ref() {
+            Kera::Var(_) | Kera::FunApp(..) => {
+                let mut indices: SmallVec<[&KeraRef; 4]> = SmallVec::new();
+                let mut head = term;
+                while let Kera::FunApp(f, a) = head.as_ref() {
+                    indices.push(a);
+                    head = f;
+                }
+                let Kera::Var(n) = head.as_ref() else {
+                    return Ok((self.go(term, env)?, None));
+                };
+                let mut args: SmallVec<[Value; 3]> = SmallVec::new();
+                for a in indices.iter().rev() {
+                    args.push(self.go(a, env)?);
+                }
+                if self.is_state(n)
+                    && let Some(mut at) = env.get(n)
+                {
+                    for a in &args {
+                        match apply_ref(at, a) {
+                            Ok(v) => at = v,
+                            Err(e) => {
+                                // Nothing there: the value's shape says so.
+                                self.reads.whole(n, false, &[]);
+                                return Err(e);
+                            }
+                        }
+                    }
+                    if !Recorder::has_parts(at) {
+                        self.reads.whole(n, false, &args);
+                        return Ok((at.clone(), None));
+                    }
+                    let of = Of::State(n.clone(), args.into_vec());
+                    return Ok((at.clone(), Some(Arc::new(of))));
+                }
+                let (whole, of) = match env.get(n) {
+                    Some(v) => (v.clone(), self.reads.names.get(n).cloned()),
+                    None => self
+                        .force_let(n, env)?
+                        .ok_or_else(|| EvalErrorKind::FreeName(n.to_string()))?,
+                };
+                let mut at = &whole;
+                for a in &args {
+                    match apply_ref(at, a) {
+                        Ok(v) => at = v,
+                        Err(e) => {
+                            // Nothing there: the value's shape says so.
+                            if let Some(of) = of {
+                                self.reads.settle(&of);
+                            }
+                            return Err(e);
+                        }
+                    }
+                }
+                let of = of.and_then(|of| Recorder::at(&of, &args));
+                let of = of.and_then(|of| self.reads.unread(at, of));
+                Ok((at.clone(), of))
+            }
+            Kera::Except { fun, index, value } => {
+                let (base, of) = self.go_unread(fun, env)?;
+                let at = self.go(index, env)?;
+                let (to, to_of) = self.go_unread(value, env)?;
+                let Some(of) = of else {
+                    if let Some(of) = to_of {
+                        self.reads.settle(&of);
+                    }
+                    return Ok((update(base, at, to)?, None));
+                };
+                // Whether there is an entry to replace.
+                if !Recorder::has_key(&of, &at) {
+                    self.reads.domain_of(&of);
+                }
+                match update(base, at.clone(), to.clone()) {
+                    Ok(out) => Ok((out, Some(Arc::new(Of::Over(of, at, to, to_of))))),
+                    Err(e) => {
+                        self.reads.settle(&of);
+                        Err(e)
+                    }
+                }
+            }
+            Kera::Ite(c, t, e) => {
+                if self.boolean(c, env)? {
+                    self.go_unread(t, env)
+                } else {
+                    self.go_unread(e, env)
+                }
+            }
+            Kera::Let { var, value, body } => self.go_let(var, value, body, env, true),
+            Kera::Memo { vars, body, node } => self.memo(vars, body, *node, env, true),
+            Kera::RecCall { name, args } => self.call(name.as_str(), args, env, true),
+            _ => Ok((self.go(term, env)?, None)),
+        }
+    }
+
+    /// Where the value of `n` came from, if that is not recorded: of a name
+    /// that is not the state's, or of a variable the walk has assigned.
+    #[inline]
+    fn unread(&self, n: &Name, primed: bool) -> Option<std::sync::Arc<crate::reads::Of>> {
+        if !self.reads.tracks() {
+            return None;
+        }
+        if !self.is_state(n) {
+            self.reads.names.get(n).cloned()
+        } else if primed && !self.reads.left(n) {
+            self.reads.assigned.get(n).cloned()
+        } else {
+            None
+        }
     }
 
     /// Keep (or stop keeping) the values of recursive calls. The owner
@@ -825,6 +1170,41 @@ impl Evaluator {
         next: Option<&mut Env>,
         state_vars: &std::sync::Arc<Set<Name>>,
     ) -> Result<Value> {
+        self.set_up(next, state_vars, |e| e.go(term, env))
+    }
+
+    /// [`Self::eval_in`], of a value to be assigned to the variable `n` whole:
+    /// of a walk that is recorded, its reads may be left unrecorded, for
+    /// [`Self::updates`] to ask.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::eval_in`].
+    pub fn eval_to_assign(
+        &mut self,
+        n: &Name,
+        term: &KeraRef,
+        env: &mut Env,
+        next: Option<&mut Env>,
+        state_vars: &std::sync::Arc<Set<Name>>,
+    ) -> Result<Value> {
+        if !self.reads.tracks() {
+            return self.eval_in(term, env, next, state_vars);
+        }
+        let (v, of) = self.set_up(next, state_vars, |e| e.go_unread(term, env))?;
+        if let Some(of) = of {
+            self.reads.assigned.insert(n.clone(), of);
+        }
+        Ok(v)
+    }
+
+    /// `go`, as [`Self::eval_in`] has the evaluator set up for it.
+    fn set_up<T>(
+        &mut self,
+        next: Option<&mut Env>,
+        state_vars: &std::sync::Arc<Set<Name>>,
+        go: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
         self.depth = 0;
         self.primed = false;
         self.strict_next = Some(std::sync::Arc::clone(state_vars));
@@ -834,7 +1214,7 @@ impl Evaluator {
         let out = match next {
             Some(n) => {
                 self.next = Some(std::mem::take(n));
-                let out = self.go(term, env);
+                let out = go(self);
                 if let Some(back) = self.next.take() {
                     *n = back;
                 }
@@ -842,7 +1222,7 @@ impl Evaluator {
             }
             None => {
                 self.next = None;
-                self.go(term, env)
+                go(self)
             }
         };
         self.strict_next = None;
@@ -939,6 +1319,42 @@ impl Evaluator {
         if self.reads.on() && self.is_state(n) {
             self.reads.whole(n, primed, path);
         }
+    }
+
+    /// The value of `n` was read whole.
+    #[inline]
+    fn took(&mut self, n: &Name, primed: bool) {
+        if self.reads.on() {
+            self.took_recorded(n, primed);
+        }
+    }
+
+    #[inline(never)]
+    fn took_recorded(&mut self, n: &Name, primed: bool) {
+        if let Some(of) = self.unread(n, primed) {
+            self.reads.settle(&of);
+        }
+        self.saw(n, primed, &[]);
+    }
+
+    /// `n` is bound to a value that is nobody's but its own, by a consumer
+    /// that enters the binder itself; what to hand [`Self::unshadow`] when it
+    /// is bound again to what it was.
+    #[inline]
+    pub fn shadow(&mut self, n: &Name) -> crate::reads::Shadowed {
+        crate::reads::Shadowed(self.reads.bind(n, None))
+    }
+
+    /// `n` is bound again to what it was before [`Self::shadow`].
+    #[inline]
+    pub fn unshadow(&mut self, n: &Name, of: crate::reads::Shadowed) {
+        self.reads.bind(n, of.0);
+    }
+
+    /// What the value assigned to `n` in the walk being recorded changes of
+    /// `n`'s: `None` where it is no update of it.
+    pub fn updates(&mut self, n: &Name) -> Option<crate::reads::Updates> {
+        self.reads.updates(n)
     }
 
     fn is_state(&self, n: &Name) -> bool {
@@ -1090,6 +1506,9 @@ impl Evaluator {
         }
         let same = self.next.as_ref()?.get(n)? == env.get(n)?;
         if self.reads.on() {
+            if let Some(of) = self.unread(n, true) {
+                self.reads.settle(&of);
+            }
             self.reads.same(n);
         }
         Some(same)
@@ -1147,7 +1566,7 @@ impl Evaluator {
                 {
                     if let Some(v) = next.get(n) {
                         let v = v.clone();
-                        self.saw(n, true, &[]);
+                        self.took(n, true);
                         return Ok(v);
                     }
                     if self
@@ -1169,11 +1588,17 @@ impl Evaluator {
                     return self.go(&entry.value, env);
                 }
                 if let Some(v) = env.get(n) {
-                    self.saw(n, false, &[]);
-                    return Ok(v.clone());
+                    let v = v.clone();
+                    self.took(n, false);
+                    return Ok(v);
                 }
-                self.force_let(n, env)?
-                    .ok_or_else(|| EvalErrorKind::FreeName(n.to_string()))
+                let (v, of) = self
+                    .force_let(n, env)?
+                    .ok_or_else(|| EvalErrorKind::FreeName(n.to_string()))?;
+                if let Some(of) = of {
+                    self.reads.settle(&of);
+                }
+                Ok(v)
             }
             Kera::Prime(a) => {
                 if self.next.is_none() {
@@ -1254,70 +1679,7 @@ impl Evaluator {
             // successor state, which is what `F(a)'` means. Each binding is
             // restored on the way out: a recursive call rebinds the
             // parameters (and the body's binders) of the call it is inside.
-            Kera::RecCall { name, args } => {
-                let Some(def) = self
-                    .recursive
-                    .as_ref()
-                    .and_then(|t| t.get(name.as_str()))
-                    .cloned()
-                else {
-                    return Err(EvalErrorKind::Unsupported(format!(
-                        "a call of the recursive operator `{name}` with no definition to run"
-                    )));
-                };
-                if def.params.len() != args.len() {
-                    return Err(EvalErrorKind::Unsupported(format!(
-                        "`{name}` takes {} argument(s), given {}",
-                        def.params.len(),
-                        args.len()
-                    )));
-                }
-                let mut vals = Vec::with_capacity(args.len());
-                for a in args {
-                    vals.push(self.go(a, env)?);
-                }
-                let memo = self.call_memo.is_some() && !self.primed && def.closed && {
-                    let primed = match self.body_primed.get(name.as_str()) {
-                        Some(&b) => b,
-                        None => {
-                            let b = mentions_prime(&def.body);
-                            self.body_primed.insert(name.as_str().to_string(), b);
-                            b
-                        }
-                    };
-                    !primed
-                };
-                let key = memo.then(|| (name.as_str().to_string(), vals.clone()));
-                let recording = self.reads.on();
-                if let Some(k) = &key
-                    && let Some((v, log)) = self.call_memo.as_ref().and_then(|m| m.get(k))
-                    && !(recording && matches!(log, crate::reads::Log::Unknown))
-                {
-                    if recording {
-                        self.reads.replay(log);
-                    }
-                    return Ok(v.clone());
-                }
-                let mut saved = Vec::with_capacity(vals.len());
-                for (p, v) in def.params.iter().zip(vals) {
-                    saved.push((p, env.insert(p.clone(), v)));
-                }
-                let outer = key.is_some().then(|| self.reads.enter());
-                let out = self.go(&def.body, env);
-                let log = outer.map(|o| self.reads.leave(o)).unwrap_or_default();
-                for (p, prev) in saved.into_iter().rev() {
-                    match prev {
-                        Some(v) => env.insert(p.clone(), v),
-                        None => env.remove(p),
-                    };
-                }
-                if let (Some(k), Ok(v)) = (key, &out)
-                    && let Some(m) = self.call_memo.as_mut()
-                {
-                    m.insert(k, (v.clone(), log));
-                }
-                out
-            }
+            Kera::RecCall { name, args } => Ok(self.call(name.as_str(), args, env, false)?.0),
             // `LET var == value IN body`: the binding in scope for the body,
             // forced on its first use and kept – a call inside the body
             // that enters the same `LET` again shadows it, and is undone.
@@ -1325,29 +1687,7 @@ impl Evaluator {
             // value, its scope is this one evaluation, and the successor is
             // fixed for that (the enumeration, which changes it as it
             // branches, walks a conjunct-level `LET` by `bind_lazy`).
-            Kera::Let { var, value, body } => {
-                let entry = LetEntry {
-                    value: std::sync::Arc::clone(value),
-                    primed: self.primed,
-                    keep: true,
-                };
-                let prev_entry = self.lets.insert(var.clone(), entry);
-                let prev_value = env.remove(var);
-                let out = self.go(body, env);
-                env.remove(var);
-                if let Some(v) = prev_value {
-                    env.insert(var.clone(), v);
-                }
-                match prev_entry {
-                    Some(e) => {
-                        self.lets.insert(var.clone(), e);
-                    }
-                    None => {
-                        self.lets.remove(var);
-                    }
-                }
-                out
-            }
+            Kera::Let { var, value, body } => Ok(self.go_let(var, value, body, env, false)?.0),
             Kera::Value(v) => Ok(Value::clone(v)),
             // `ENABLED A`: a state predicate – read in the current state,
             // never under a `'` – answered by the oracle in force.
@@ -1364,6 +1704,7 @@ impl Evaluator {
                 // The oracle evaluates with evaluators of its own: it may
                 // have read any variable the action names.
                 if self.reads.on() {
+                    self.reads.settle_all();
                     for n in self.state_names(&a).iter() {
                         self.reads.whole(n, false, &[]);
                     }
@@ -1934,7 +2275,25 @@ impl Evaluator {
                     self.reads.domain(n, primed);
                 }
                 let forced;
-                let v = if let Some(v) = self.var_ref(f, env)? {
+                let v = if self.reads.tracks()
+                    && let Kera::Var(n) = f.as_ref()
+                    && !self.primed
+                    && !self.is_state(n)
+                {
+                    let (v, of) = self.go_unread(f, env)?;
+                    if let Some(of) = of {
+                        self.reads.domain_of(&of);
+                    }
+                    forced = v;
+                    &forced
+                } else if let Some((n, true)) = self.root_of(f)
+                    && let Some(of) = self.unread(n, true)
+                    && let Some(v) = self.var_ref(f, env)?.cloned()
+                {
+                    self.reads.domain_of(&of);
+                    forced = v;
+                    &forced
+                } else if let Some(v) = self.var_ref(f, env)? {
                     v
                 } else {
                     forced = self.go(f, env)?;
@@ -1961,7 +2320,7 @@ impl Evaluator {
                     found: other.kind().into(),
                 }),
             },
-            Kera::Memo { vars, body, node } => self.memo(vars, body, *node, env),
+            Kera::Memo { vars, body, node } => Ok(self.memo(vars, body, *node, env, false)?.0),
             Kera::Except { fun, index, value } => {
                 let base = self.go(fun, env)?;
                 let at = self.go(index, env)?;
@@ -2132,11 +2491,17 @@ impl Evaluator {
         };
         if self.reads.on()
             && let Some((n, primed)) = self.root_of(head)
-            && self.is_state(n)
         {
-            match (member, &out) {
-                (Some(x), Ok((_, true))) => self.reads.has(n, primed, &args, x),
-                _ => self.reads.whole(n, primed, &args),
+            let member = member.filter(|_| matches!(out, Ok((_, true))));
+            // The value of a name that is not the state's, or of a variable
+            // the walk has assigned, may be unread.
+            if let Some(of) = self.unread(n, primed) {
+                self.reads.read_at(&of, &args, member);
+            } else if self.is_state(n) {
+                match member {
+                    Some(x) => self.reads.has(n, primed, &args, x),
+                    None => self.reads.whole(n, primed, &args),
+                }
             }
         }
         out.map(|(v, _)| Some(v))
@@ -2181,6 +2546,7 @@ impl Evaluator {
             return Ok(false);
         };
         let previous = env.insert(var.clone(), first);
+        let of = self.shadow(var);
         let mut out = self.boolean(body, env).map(|b| b == wanted);
         while matches!(out, Ok(false)) {
             let Some(v) = members.next() else { break };
@@ -2191,6 +2557,7 @@ impl Evaluator {
             Some(p) => env.insert(var.clone(), p),
             None => env.remove(var),
         };
+        self.unshadow(var, of);
         out
     }
 
@@ -2205,7 +2572,9 @@ impl Evaluator {
         // never shadow one that is still live; restoring the previous value is
         // belt and braces.
         let prev = env.insert(var.clone(), v);
+        let of = self.shadow(var);
         let out = f(self, env);
+        self.unshadow(var, of);
         match prev {
             Some(p) => env.insert(var.clone(), p),
             None => env.remove(var),
@@ -2818,6 +3187,33 @@ fn apply(func: &Value, arg: &Value) -> Result<Value> {
         }),
     }
 }
+
+/// `v` with its entry at `path` replaced.
+///
+/// # Errors
+///
+/// Where there is nothing at the path.
+pub fn update_at(v: &mut Value, path: &[Value], mut to: Value) -> Result<()> {
+    let Some((mut at, above)) = path.split_last() else {
+        *v = to;
+        return Ok(());
+    };
+    let mut inners: Vec<Value> = Vec::with_capacity(above.len());
+    for at in above {
+        let inner = apply_ref(inners.last().unwrap_or(v), at)?.clone();
+        inners.push(inner);
+    }
+    while let Some(inner) = inners.pop() {
+        to = update(inner, at.clone(), to)?;
+        at = &above[inners.len()];
+    }
+    let base = std::mem::replace(v, Value::Bool(false));
+    *v = update(base, at.clone(), to)?;
+    Ok(())
+}
+
+/// A value, and where it came from if its reads are not recorded.
+type Handed = (Value, Option<std::sync::Arc<crate::reads::Of>>);
 
 fn update(base: Value, at: Value, to: Value) -> Result<Value> {
     match base {

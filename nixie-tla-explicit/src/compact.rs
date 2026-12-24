@@ -433,18 +433,133 @@ impl Echo {
 
 /// The hash a value is found by, in 32 bits: what a table keeps of it, so
 /// that growing hashes no value again.
+///
+/// A hash of the hashes of the value's parts: a value made from another by
+/// replacing an entry shares the rest with it, whose hashes are then known
+/// ([`Parts`]).
 pub fn hash_value(v: &Value) -> u32 {
-    let h = BuildHasher::default().hash_one(v);
-    (h ^ (h >> 32)) as u32
+    folded(hash_whole(v, None, TALLEST))
+}
+
+/// How deep in one another the parts of a value are that is hashed by them.
+/// All that are taller have one hash, and are told apart by comparing them: a
+/// value has the same hash wherever it is asked for, which one that depended
+/// on the stack left would not have.
+const TALLEST: u32 = 64;
+
+/// A value's hash, and how deep in one another its parts are.
+type Hashed = (u64, u32);
+
+fn folded(h: Option<Hashed>) -> u32 {
+    h.map_or(0, |(h, _)| (h ^ (h >> 32)) as u32)
+}
+
+/// The hashes of the parts of values met last, by their addresses.
+pub struct Parts(Box<[Option<(Value, Hashed)>]>);
+
+/// How many [`Parts`] are held.
+const PARTS: usize = 1 << 12;
+
+impl Default for Parts {
+    fn default() -> Self {
+        Self((0..PARTS).map(|_| None).collect())
+    }
+}
+
+impl Parts {
+    /// [`hash_value`] of `v`.
+    pub fn hash_value(&mut self, v: &Value) -> u32 {
+        folded(hash_whole(v, Some(self), TALLEST))
+    }
+
+    /// `None` where `v` is taller than `most`.
+    fn hash(&mut self, v: &Value, most: u32) -> Option<Hashed> {
+        let Some(id @ Ident::At(_)) = Ident::of(v) else {
+            return hash_whole(v, Some(self), most);
+        };
+        let slot = (id.hash64() >> 32) as usize % PARTS;
+        if let Some((held, h)) = &self.0[slot]
+            && Ident::of(held) == Some(id)
+        {
+            return (h.1 <= most).then_some(*h);
+        }
+        let h = hash_whole(v, Some(self), most)?;
+        self.0[slot] = Some((v.clone(), h));
+        Some(h)
+    }
+}
+
+/// A record and a function that are equal hash alike, a string key as its
+/// name alone. `None` where `v` is taller than `most`.
+fn hash_whole(v: &Value, mut parts: Option<&mut Parts>, most: u32) -> Option<Hashed> {
+    use std::hash::Hash as _;
+    let mut h = BuildHasher::default().build_hasher();
+    if matches!(v, Value::Bool(_) | Value::Int(_) | Value::Str(_)) {
+        v.hash(&mut h);
+        return Some((h.finish(), 0));
+    }
+    let most = most.checked_sub(1)?;
+    let mut tallest = 0;
+    let mut part = |v: &Value, h: &mut foldhash::fast::FoldHasher<'_>| {
+        if matches!(v, Value::Bool(_) | Value::Int(_) | Value::Str(_)) {
+            v.hash(h);
+            return Some(());
+        }
+        let (of, tall) = match &mut parts {
+            Some(parts) => parts.hash(v, most)?,
+            None => hash_whole(v, None, most)?,
+        };
+        h.write_u64(of);
+        tallest = tallest.max(tall);
+        Some(())
+    };
+    match v {
+        Value::Bool(_) | Value::Int(_) | Value::Str(_) => {}
+        Value::Set(xs) => {
+            h.write_u8(3);
+            h.write_usize(xs.len());
+            for x in xs.iter() {
+                part(x, &mut h)?;
+            }
+        }
+        Value::Tuple(xs) => {
+            h.write_u8(4);
+            h.write_usize(xs.len());
+            for x in xs.iter() {
+                part(x, &mut h)?;
+            }
+        }
+        Value::Record(fs) => {
+            h.write_u8(5);
+            h.write_usize(fs.len());
+            for (k, x) in fs.iter() {
+                k.hash(&mut h);
+                part(x, &mut h)?;
+            }
+        }
+        Value::Fun(m) => {
+            h.write_u8(5);
+            h.write_usize(m.len());
+            for (k, x) in m.iter() {
+                match k {
+                    Value::Str(k) => k.hash(&mut h),
+                    _ => part(k, &mut h)?,
+                }
+                part(x, &mut h)?;
+            }
+        }
+        Value::Variant(tag, x) => {
+            h.write_u8(6);
+            tag.hash(&mut h);
+            part(x, &mut h)?;
+        }
+    }
+    Some((h.finish(), tallest + 1))
 }
 
 /// The table reads a hash at both its ends: the 32 bits at each.
 fn spread(h: u32) -> u64 {
     u64::from(h) << 32 | u64::from(h)
-}
-
-fn hash_ident(id: &Ident) -> u64 {
-    BuildHasher::default().hash_one(id)
 }
 
 /// Distinct values, each held once and found by what it is.
@@ -502,7 +617,7 @@ pub struct Idents(HashTable<u32>);
 impl Idents {
     pub fn find(&self, values: &Values, id: &Ident) -> Option<u32> {
         self.0
-            .find(hash_ident(id), |&i| {
+            .find(id.hash64(), |&i| {
                 Ident::of(values.get(i)).as_ref() == Some(id)
             })
             .copied()
@@ -510,9 +625,9 @@ impl Idents {
 
     /// Number `i` of `values`, whose identity is `id`.
     pub fn insert(&mut self, values: &Values, id: &Ident, i: u32) {
-        self.0.insert_unique(hash_ident(id), i, |&j| {
+        self.0.insert_unique(id.hash64(), i, |&j| {
             // A value here has an identity: it was found by it.
-            Ident::of(values.get(j)).map_or(0, |id| hash_ident(&id))
+            Ident::of(values.get(j)).map_or(0, |id| id.hash64())
         });
     }
 
@@ -830,5 +945,64 @@ mod tests {
         );
         assert!(!Bits::zeros(70).any());
         assert!(b.any());
+    }
+
+    /// Put together from the hashes of its parts, remembered or not, and of a
+    /// function as of the record it equals.
+    #[test]
+    fn a_value_has_one_hash_however_it_is_taken() {
+        let name = nixie_tla::Name::from;
+        let set = |n: i128| Value::set((0..n).map(Value::Int));
+        let inner = |n: i128| {
+            let fs = [
+                ("a", set(n)),
+                ("b", Value::tuple(vec![set(1), Value::Int(n)])),
+            ];
+            fs.map(|(k, v)| (name(k), v))
+        };
+        let mut parts = Parts::default();
+        let mut hashes = std::collections::BTreeSet::new();
+        for n in 0..50 {
+            let record = Value::Record(std::sync::Arc::new(inner(n).into_iter().collect()));
+            let fun = Value::fun(
+                inner(n)
+                    .into_iter()
+                    .map(|(k, v)| (Value::Str(k), v))
+                    .collect(),
+            );
+            assert_eq!(record, fun);
+            for v in [
+                &record,
+                &fun,
+                &Value::tuple(vec![record.clone(), fun.clone()]),
+            ] {
+                let h = hash_value(v);
+                assert_eq!(parts.hash_value(v), h);
+                assert_eq!(parts.hash_value(v), h);
+                hashes.insert(h);
+            }
+        }
+        assert_eq!(hashes.len(), 100);
+    }
+
+    /// Whichever of its parts was hashed first.
+    #[test]
+    fn a_tall_value_has_one_hash_too() {
+        let mut tower = vec![Value::Int(1)];
+        for n in 0..200 {
+            tower.push(Value::tuple(vec![tower[n].clone(), Value::Int(1)]));
+        }
+        let (mut up, mut down) = (Parts::default(), Parts::default());
+        let ups: Vec<u32> = tower.iter().map(|v| up.hash_value(v)).collect();
+        for (v, h) in tower.iter().zip(&ups).rev() {
+            assert_eq!((down.hash_value(v), hash_value(v)), (*h, *h));
+        }
+        let distinct: std::collections::BTreeSet<_> = ups.iter().collect();
+        assert_eq!(distinct.len(), TALLEST as usize + 2);
+        // Under another: a part that is known is as tall as before.
+        for v in &tower {
+            let over = Value::set([v.clone()]);
+            assert_eq!(up.hash_value(&over), hash_value(&over));
+        }
     }
 }

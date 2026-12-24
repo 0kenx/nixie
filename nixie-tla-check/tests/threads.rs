@@ -687,6 +687,85 @@ fn the_sets_choices_are_made_from_are_those_of_the_state_and_of_the_choices_arou
     }
 }
 
+/// Steps that are updates of what was there: of an entry of an entry, by a part
+/// of another variable, through names and operators that call themselves. Each
+/// is an action of its own, for no other to read what it should have.
+const CHANGES: &str = r#"
+---- MODULE Changes ----
+EXTENDS Naturals, FiniteSets
+VARIABLES r, p, q, x
+vars == <<r, p, q, x>>
+Two == {1, 2}
+Part == [u |-> 0, v |-> [j \in Two |-> 0]]
+Init == r = [a |-> Part, b |-> Part, e |-> [j \in {1} |-> 0]] /\ p = Part /\ q = Part /\ x = 0
+RECURSIVE Sum(_, _)
+Sum(z, i) == IF i = 0 THEN 0 ELSE z.v[i] + Sum(z, i - 1)
+RECURSIVE Each(_, _)
+Each(z, T) == IF T = {} THEN z
+              ELSE LET i == CHOOSE i \in T : \A j \in T : i <= j
+                   IN Each([z EXCEPT !.v[i] = 1 - @], T \ {i})
+\* An entry of an entry, and what the update made read again.
+Step(i) == /\ r' = (LET s == [r EXCEPT !.a.v[i] = 1 - @] IN IF s.a.v[i] = 0 THEN [s EXCEPT !.b.v[1] = 0] ELSE s)
+           /\ x' = 0 /\ UNCHANGED <<p, q>>
+\* One part put for another, which it may be equal to or the same as.
+Copy == r' = [r EXCEPT !.b = r.a] /\ x' = 0 /\ UNCHANGED <<p, q>>
+\* Another variable's value, with an entry replaced.
+Take == q' = [p EXCEPT !.u = 1 - @] /\ x' = 0 /\ UNCHANGED <<r, p>>
+\* An update by what is another's, compared whole.
+Same == LET s == [p EXCEPT !.v = q.v] IN x' = (IF s = p THEN 1 ELSE 2) /\ UNCHANGED <<r, p, q>>
+Give == p' = [p EXCEPT !.v = r.a.v] /\ p' # p /\ x' = 0 /\ UNCHANGED <<r, q>>
+\* An update of what is no part of the state.
+Fresh == LET s == [[u |-> 0, v |-> 0] EXCEPT !.v = p.v] IN x' = 1 + s.v[1] /\ UNCHANGED <<r, p, q>>
+\* A part by a name, compared whole.
+Whole == LET s == r.b IN s.u = 0 /\ x' = (IF s = r.a THEN 3 ELSE 2) /\ UNCHANGED <<r, p, q>>
+\* An operator that calls itself, of two parts that may be the same one.
+Both == x' = (Sum(r.a, 2) + 2 * Sum(r.b, 2)) % 4 /\ UNCHANGED <<r, p, q>>
+\* The same over a set made for it.
+Flip == q' = Each(q, {i \in Two : p.v[i] = 0}) /\ x' = q'.v[1] /\ UNCHANGED <<r, p>>
+\* A function read for its domain alone.
+Grow == LET f == r.e IN /\ Cardinality(DOMAIN f) + Cardinality(DOMAIN f \cap {2}) < 2
+                        /\ x = 0 /\ r' = [r EXCEPT !.e = [j \in Two |-> 0]] /\ UNCHANGED <<p, q, x>>
+Shrink == x = 3 /\ r' = [r EXCEPT !.e = [j \in {1} |-> 0]] /\ x' = 0 /\ UNCHANGED <<p, q>>
+Next == (\E i \in Two : Step(i)) \/ Copy \/ Take \/ Same \/ Give \/ Fresh \/ Whole \/ Both
+        \/ Flip \/ Grow \/ Shrink
+Spec == Init /\ [][Next]_vars
+TypeOK == x \in 0..3 /\ q.u \in {0, 1} /\ r.b.v[2] \in {0, 1}
+Far == ~(x = 3 /\ q.u = 1 /\ q.v[2] = 1 /\ p.v[1] = 1 /\ 2 \in DOMAIN r.e)
+Shown == [][q'.v = q.v \/ q'.u = 0 \/ r.a = r.b]_vars
+====
+"#;
+
+#[test]
+fn a_step_kept_as_what_it_changes_changes_that_of_every_state_it_is_taken_from() {
+    // TLC: `22761 states generated, 2264 distinct states found`, `The depth
+    // of the complete state graph search is 11.`
+    let cfg = |checks: &str| -> &'static str {
+        format!("SPECIFICATION Spec\n{checks}\nCHECK_DEADLOCK FALSE\n").leak()
+    };
+    let runs = everywhere(CHANGES, cfg("INVARIANT TypeOK"));
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("NoError"), "{}", reports[0]);
+    assert!(
+        reports[0].contains("; states 2264 generated 22761 depth 11"),
+        "{}",
+        reports[0]
+    );
+    // TLC: `Invariant Far is violated.`, by a behaviour of 8 states, and
+    // `Action property Shown is violated.`, by one of 4.
+    for (checks, said_first, last) in [
+        ("INVARIANTS TypeOK Far", "Invariant Far\n", 7),
+        ("PROPERTY Shown", "Safety Shown on a step true\n", 3),
+    ] {
+        let runs = everywhere(CHANGES, cfg(checks));
+        agree(&runs);
+        let reports = said(&runs);
+        assert!(reports[0].starts_with(said_first), "{}", reports[0]);
+        let has = |n: usize| reports[0].contains(&format!("State {n}:\n"));
+        assert!(has(last) && !has(last + 1), "{}", reports[0]);
+    }
+}
+
 /// One module through three instances, whose definitions without parameters
 /// are each read more than once: what one means is its instance's.
 const PARTS: &str = r#"

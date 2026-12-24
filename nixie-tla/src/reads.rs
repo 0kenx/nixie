@@ -25,6 +25,20 @@
 //! another order (its memoised parts replay their reads, `Log`) is laid
 //! along the tests already there, and what is left of it goes below.
 //!
+//! # What a step makes
+//!
+//! `[r EXCEPT !.a = x]` hands on all of `r` but reads none of it. A value a
+//! walk is given for such a use is **unread**, and goes with where it came
+//! from (`Of`): the state's at a path, or an update of such a one. A read
+//! through it is a read of the state at the path it leads to; whatever else is
+//! done with it reads it whole. What is assigned at the end is then what it
+//! changes ([`Updates`]), which a state that answers the reads alike changes
+//! too.
+//!
+//! Where a value came from is known by the name or the term that gave it, and
+//! never by the value: two places may hold one allocation, and in the next
+//! state not.
+//!
 //! # Threads
 //!
 //! The threads of a search share one tree per check. It only grows, each
@@ -550,6 +564,294 @@ pub(crate) struct Recorder {
     walk: bool,
     /// The variables the walk has left as they were, where it stands.
     same: Vec<Name>,
+    /// The names of a walk whose values are unread: where each came from.
+    /// That goes with the value, from the term that gave it to the name it is
+    /// bound to: it is not told by the value, which may be found elsewhere.
+    pub(crate) names: Map<Name, Arc<Of>>,
+    /// The same of the variables the walk has assigned.
+    pub(crate) assigned: Map<Name, Arc<Of>>,
+    /// What the walk's memoised parts that were handed such values came to:
+    /// for this walk alone, whose places the logs name.
+    pub(crate) near: Map<Near, Kept>,
+    /// Of each memoised part handed such values, whatever the walk: how many
+    /// evaluations of it all read them whole ([`READS_WHOLE`] settle it), or
+    /// [`GOES_INTO`].
+    whole: Map<u64, u8>,
+}
+
+/// How many evaluations of a memoised part are looked at for whether it reads
+/// the values it is handed whole. One that does gains nothing from being told
+/// where they came from, and is kept for every walk where it is not.
+const READS_WHOLE: u8 = 8;
+
+/// A part that went into a value it was handed, or handed one on.
+const GOES_INTO: u8 = u8::MAX;
+
+/// A memoised part of one walk: its node or the operator called, the
+/// identities of its inputs, and whether its value is given unread.
+pub(crate) type Near = (u64, Option<String>, Vec<crate::memo::Ident>, bool);
+
+/// What such a part came to, where that came from, and what it read; with its
+/// inputs, held for their addresses to stay theirs, and where they came from.
+#[derive(Debug)]
+pub(crate) struct Kept {
+    pub(crate) value: Value,
+    pub(crate) of: Option<Arc<Of>>,
+    pub(crate) log: Log,
+    pub(crate) inputs: Vec<(Value, Option<Arc<Of>>)>,
+}
+
+/// Where a value of a walk came from, whose reads are not recorded yet: they
+/// are when it is used for more than to be handed on, updated, or gone into.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Of {
+    /// The state's, of a variable at a path.
+    State(Name, Vec<Value>),
+    /// `[base EXCEPT ![key] = to]`, and where `to` came from if that is unread.
+    Over(Arc<Of>, Value, Value, Option<Arc<Of>>),
+}
+
+/// Where what a name stood for came from, while it stands for another value
+/// ([`crate::Evaluator::shadow`]).
+#[derive(Debug)]
+pub struct Shadowed(pub(crate) Option<Arc<Of>>);
+
+/// The entries of a variable's value that a step replaces, by their paths.
+pub type Updates = Vec<(Vec<Value>, Value)>;
+
+impl Recorder {
+    /// Whether values may be handed on unread.
+    pub(crate) fn tracks(&self) -> bool {
+        self.walk && self.on()
+    }
+
+    /// Whether the walk has left `n` as it was.
+    pub(crate) fn left(&self, n: &Name) -> bool {
+        self.same.contains(n)
+    }
+
+    /// Whether there is anything to read of `v` but the whole of it.
+    pub(crate) fn has_parts(v: &Value) -> bool {
+        matches!(
+            v,
+            Value::Record(_) | Value::Fun(_) | Value::Tuple(_) | Value::Set(_)
+        )
+    }
+
+    /// `v` came from `of`; one with nothing to go into is read at once.
+    pub(crate) fn unread(&mut self, v: &Value, of: Arc<Of>) -> Option<Arc<Of>> {
+        if Self::has_parts(v) {
+            return Some(of);
+        }
+        self.settle(&of);
+        None
+    }
+
+    /// Bind `n` to a value that came from `of`; what it was bound to before.
+    #[inline]
+    pub(crate) fn bind(&mut self, n: &Name, of: Option<Arc<Of>>) -> Option<Arc<Of>> {
+        if of.is_none() && self.names.is_empty() {
+            return None;
+        }
+        self.rebind(n, of)
+    }
+
+    #[inline(never)]
+    fn rebind(&mut self, n: &Name, of: Option<Arc<Of>>) -> Option<Arc<Of>> {
+        match of {
+            Some(of) => self.names.insert(n.clone(), of),
+            None => self.names.remove(n),
+        }
+    }
+
+    /// Whether the memoised part `node` reads what it is handed whole, as far
+    /// as was seen. Taken for one that does it reads more than it must, which
+    /// is no less right.
+    pub(crate) fn reads_whole(&self, node: u64) -> bool {
+        self.whole.get(&node) == Some(&READS_WHOLE)
+    }
+
+    /// The memoised part `node` of inputs `vars` was just evaluated, and is
+    /// still being recorded; whether it hands an unread value on.
+    pub(crate) fn judge(&mut self, node: u64, vars: &[Name], hands_on: bool) {
+        let seen = self.whole.get(&node).copied().unwrap_or(0);
+        if seen >= READS_WHOLE {
+            return;
+        }
+        let whole = !hands_on
+            && vars
+                .iter()
+                .filter_map(|n| self.names.get(n))
+                .all(|of| self.has_read(of));
+        let seen = if whole { seen + 1 } else { GOES_INTO };
+        self.whole.insert(node, seen);
+    }
+
+    /// Whether all of what came from `of` was read by the innermost memoised
+    /// part.
+    fn has_read(&self, of: &Arc<Of>) -> bool {
+        nixie_base::stack_guard!(false);
+        let mut of = of;
+        loop {
+            match &**of {
+                Of::State(n, path) => {
+                    let from = self.mark.min(self.trace.len());
+                    return self.trace[from..].iter().any(|i| {
+                        let r = &self.known[*i as usize].read;
+                        r.var == *n
+                            && !r.primed
+                            && matches!(r.part, Part::Whole)
+                            && path.starts_with(&r.path)
+                    });
+                }
+                Of::Over(base, _, _, to) => {
+                    if to.as_ref().is_some_and(|to| !self.has_read(to)) {
+                        return false;
+                    }
+                    of = base;
+                }
+            }
+        }
+    }
+
+    /// Every value a name stands for is read whole.
+    pub(crate) fn settle_all(&mut self) {
+        let all: Vec<_> = self
+            .names
+            .values()
+            .chain(self.assigned.values())
+            .cloned()
+            .collect();
+        for of in all {
+            self.settle(&of);
+        }
+    }
+
+    /// What came from `of` is read whole.
+    pub(crate) fn settle(&mut self, of: &Arc<Of>) {
+        nixie_base::stack_guard!(self.over = true);
+        let mut of = of;
+        loop {
+            match &**of {
+                Of::State(n, path) => return self.note(n, false, path, Part::Whole),
+                Of::Over(base, _, _, to) => {
+                    if let Some(to) = to {
+                        self.settle(to);
+                    }
+                    of = base;
+                }
+            }
+        }
+    }
+
+    /// Where the entry of `of` at `path` came from; `None` where what gave
+    /// it has been recorded.
+    pub(crate) fn at(of: &Arc<Of>, path: &[Value]) -> Option<Arc<Of>> {
+        let mut of = of;
+        let mut path = path;
+        while let Some((first, rest)) = path.split_first() {
+            match &**of {
+                Of::State(n, p) => {
+                    let p = p.iter().chain(path).cloned().collect();
+                    return Some(Arc::new(Of::State(n.clone(), p)));
+                }
+                Of::Over(_, key, _, to) if key == first => {
+                    path = rest;
+                    of = to.as_ref()?;
+                }
+                Of::Over(base, ..) => of = base,
+            }
+        }
+        Some(Arc::clone(of))
+    }
+
+    /// The entry of `of` at `path` was read; `member`: asked for this member
+    /// alone.
+    pub(crate) fn read_at(&mut self, of: &Arc<Of>, path: &[Value], member: Option<&Value>) {
+        let Some(of) = Self::at(of, path) else {
+            return;
+        };
+        match (&*of, member) {
+            (Of::State(n, p), Some(x)) => self.note(n, false, p, Part::Has(x.clone())),
+            _ => self.settle(&of),
+        }
+    }
+
+    /// The domain of `of` was read, which no update changes.
+    pub(crate) fn domain_of(&mut self, mut of: &Arc<Of>) {
+        loop {
+            match &**of {
+                Of::State(n, path) => return self.note(n, false, path, Part::Domain),
+                Of::Over(base, ..) => of = base,
+            }
+        }
+    }
+
+    /// Whether `key` is one that `of` was updated at, and so has.
+    pub(crate) fn has_key(of: &Arc<Of>, key: &Value) -> bool {
+        let mut of = of;
+        while let Of::Over(base, k, ..) = &**of {
+            if k == key {
+                return true;
+            }
+            of = base;
+        }
+        false
+    }
+
+    /// The value assigned to `n`, as what it changes of `n`'s; otherwise it is
+    /// read whole, and `None`.
+    pub(crate) fn updates(&mut self, n: &Name) -> Option<Updates> {
+        let of = self.assigned.get(n).cloned()?;
+        let mut out = Vec::new();
+        if self.changes(n, &mut Vec::new(), &of, &mut out) {
+            return Some(out);
+        }
+        self.settle(&of);
+        None
+    }
+
+    /// Add to `out` what a value at `path` of `n` changes there, if `of`, from
+    /// where it came, is an update of what was there.
+    fn changes(
+        &mut self,
+        n: &Name,
+        path: &mut Vec<Value>,
+        of: &Arc<Of>,
+        out: &mut Updates,
+    ) -> bool {
+        nixie_base::stack_guard!(false);
+        let mut base = of;
+        while let Of::Over(b, ..) = &**base {
+            base = b;
+        }
+        if !matches!(&**base, Of::State(m, p) if m == n && p == path) {
+            return false;
+        }
+        // The last update of a key is what it is.
+        let mut met: Vec<&Value> = Vec::new();
+        let mut at = of;
+        while let Of::Over(b, key, v, to) = &**at {
+            at = b;
+            if met.contains(&key) {
+                continue;
+            }
+            met.push(key);
+            path.push(key.clone());
+            let inner = to.as_ref().is_some_and(|to| {
+                let inner = self.changes(n, path, to, out);
+                if !inner {
+                    self.settle(to);
+                }
+                inner
+            });
+            if !inner {
+                out.push((path.clone(), v.clone()));
+            }
+            path.pop();
+        }
+        true
+    }
 }
 
 impl Recorder {
@@ -563,6 +865,9 @@ impl Recorder {
         self.on = true;
         self.walk = false;
         self.same.clear();
+        self.names.clear();
+        self.assigned.clear();
+        self.near.clear();
         self.over = false;
         self.trace.clear();
         self.mark = 0;
@@ -1071,6 +1376,9 @@ impl crate::Evaluator {
 
     /// The walk has taken its assignment of `x'` back.
     pub fn unassigned(&mut self, x: &Name) {
+        if !self.reads.assigned.is_empty() {
+            self.reads.assigned.remove(x);
+        }
         if let Some(i) = self.reads.same.iter().rposition(|n| n == x) {
             self.reads.same.swap_remove(i);
         }
@@ -1115,9 +1423,9 @@ pub(crate) type Calls = Map<(String, Vec<Value>), (Value, Log)>;
 
 #[cfg(test)]
 mod tests {
-    use super::{Checks, Hashes};
+    use super::{Checks, Distinct, Hashes, Tree, Trees, Updates};
     use crate::eval::{Env, Evaluator, Set};
-    use crate::kera::{CmpOp, Kera, KeraRef, Name};
+    use crate::kera::{CmpOp, Kera, KeraRef, Name, RecDef};
     use crate::value::Value;
     use std::sync::Arc;
 
@@ -1331,5 +1639,190 @@ mod tests {
         }
         // The first with the entry read after it, the others with theirs.
         assert!(checks.memory() > 0 && checks.memory() < 1 << 10);
+    }
+
+    fn string(s: &str) -> KeraRef {
+        Kera::Str(Name::from(s)).rc()
+    }
+
+    fn entry(f: KeraRef, i: KeraRef) -> KeraRef {
+        Kera::FunApp(f, i).rc()
+    }
+
+    /// `r`, whose parts `a` and `b` are each `[u, v]`: the same allocation
+    /// where they are equal. And `i`, which says what of.
+    fn parts() -> Vec<Env> {
+        let part: Vec<Value> = (0..4)
+            .map(|n| {
+                let fs = [("u", n & 1), ("v", n >> 1)];
+                let fs = fs.map(|(k, n)| (Name::from(k), Value::Int(n)));
+                Value::Record(Arc::new(fs.into_iter().collect()))
+            })
+            .collect();
+        let mut out = Vec::new();
+        for (a, b, i) in (0..32).map(|n| (n & 3, n >> 2 & 3, n >> 4)) {
+            let r = [("a", &part[a]), ("b", &part[b])];
+            let r = r.map(|(k, v)| (Name::from(k), v.clone()));
+            out.push(Env::from_iter([
+                (
+                    Name::from("r"),
+                    Value::Record(Arc::new(r.into_iter().collect())),
+                ),
+                (Name::from("i"), Value::Int(i as i128)),
+            ]));
+        }
+        out
+    }
+
+    /// Walk `r' = term` from every state, or take what a walk that read the
+    /// same found: how many were taken, and how many walks gave a change.
+    fn assigned(term: &KeraRef, calls: &crate::eval::Map<String, RecDef>) -> (usize, usize) {
+        let vars: Arc<Set<Name>> = Arc::new(["r", "i"].map(Name::from).into_iter().collect());
+        let trees: Trees<(Value, Option<Updates>)> = Trees::new(Arc::new(Distinct::new(1 << 25)));
+        let tree = Tree::default();
+        let calls = Arc::new(calls.clone());
+        let mut ev = Evaluator::new().with_recursive(Arc::clone(&calls));
+        let mut hashes = Hashes::default();
+        let r = Name::from("r");
+        let (mut taken, mut changed) = (0, 0);
+        for mut env in parts() {
+            hashes.new_state();
+            ev.set_call_memo(true);
+            let is = Evaluator::new()
+                .with_recursive(Arc::clone(&calls))
+                .eval_in(term, &mut env, Some(&mut Env::default()), &vars)
+                .expect("a value");
+            if let (Some((whole, changes)), _) = trees.find(&tree, &env, None, &mut hashes) {
+                let mut to = whole.clone();
+                if let Some(changes) = changes {
+                    to = env[&r].clone();
+                    for (path, v) in changes {
+                        crate::eval::update_at(&mut to, path, v.clone()).expect("an entry");
+                    }
+                }
+                assert_eq!(to, is, "of {env:?}");
+                taken += 1;
+                continue;
+            }
+            ev.record_walk();
+            let to = ev.eval_to_assign(&r, term, &mut env, Some(&mut Env::default()), &vars);
+            assert_eq!(to.as_ref(), Ok(&is));
+            let changes = ev.updates(&r);
+            changed += usize::from(changes.is_some());
+            let reads = ev.recorded().expect("few reads");
+            trees.keep(&tree, &reads, (is, changes), &env, None, &mut hashes);
+        }
+        (taken, changed)
+    }
+
+    /// A part by a name: which one, `i` says.
+    fn either(body: impl Fn(KeraRef) -> KeraRef) -> KeraRef {
+        let part = |p| entry(var("r"), string(p));
+        Kera::Let {
+            var: Name::from("s"),
+            value: Kera::Ite(eq(var("i"), int(0)), part("a"), part("b")).rc(),
+            body: body(var("s")),
+        }
+        .rc()
+    }
+
+    fn put(f: KeraRef, i: &str, to: KeraRef) -> KeraRef {
+        Kera::Except {
+            fun: f,
+            index: string(i),
+            value: to,
+        }
+        .rc()
+    }
+
+    #[test]
+    fn an_update_reads_what_it_puts_in_and_not_the_rest() {
+        let none = crate::eval::Map::default();
+        // `[r EXCEPT !.a.u = 1]`: of the 32 states the first alone is walked.
+        let a = entry(var("r"), string("a"));
+        let one = put(var("r"), "a", put(a, "u", int(1)));
+        assert_eq!(assigned(&one, &none), (31, 1));
+        // By a part of another place, which may be the same allocation: 4
+        // values under each `i`.
+        let other = either(|s| put(var("r"), "a", s));
+        let (taken, changed) = assigned(&other, &none);
+        assert_eq!(changed, 32 - taken);
+        assert!(taken >= 16, "{taken} taken");
+    }
+
+    #[test]
+    fn a_memoised_part_reads_the_place_it_was_handed() {
+        // `s.u` first, for `s` to have its value when the memo is asked; the
+        // same allocation is `r.a` to one walk and `r.b` to another.
+        let memo = |s: &KeraRef| {
+            Kera::Memo {
+                vars: Arc::new([Name::from("s")].into()),
+                body: entry(Arc::clone(s), string("v")),
+                node: crate::memo::MemoId::fresh(),
+            }
+            .rc()
+        };
+        let term = either(|s| {
+            let first = eq(entry(Arc::clone(&s), string("u")), int(0));
+            let a = entry(var("r"), string("a"));
+            let to = Kera::Ite(first, memo(&s), int(2)).rc();
+            put(var("r"), "a", put(a, "u", to))
+        });
+        assert!(assigned(&term, &crate::eval::Map::default()).0 > 0);
+    }
+
+    /// Such a part goes by what every walk keeps, once that is seen: what it
+    /// was handed is then to be recorded for it.
+    #[test]
+    fn a_part_that_reads_all_it_is_handed_is_said_to() {
+        let none = parts()[0][&Name::from("r")].clone();
+        let Value::Record(none) = none else {
+            unreachable!("a record")
+        };
+        let none = Kera::Value(none.get(&Name::from("a")).cloned().expect("a part").into()).rc();
+        // Of the one part whether it is the first there is, by a memoised
+        // term; of the other the same as it is written: 32 walks, each with
+        // reads of its own.
+        let term = either(|s| {
+            let first = eq(entry(Arc::clone(&s), string("u")), int(0));
+            let is = Kera::Memo {
+                vars: Arc::new([Name::from("s")].into()),
+                body: eq(s, Arc::clone(&none)),
+                node: crate::memo::MemoId::fresh(),
+            }
+            .rc();
+            let other = Kera::Ite(eq(var("i"), int(0)), string("b"), string("a")).rc();
+            let other = eq(entry(var("r"), other), Arc::clone(&none));
+            let one = |a, b| Kera::Ite(Arc::clone(&is), int(a), int(b)).rc();
+            let to = Kera::Ite(other, one(0, 1), one(1, 0)).rc();
+            // `s.u` first, for `s` to have its value when the memo is asked.
+            let to = Kera::Ite(first, Arc::clone(&to), to).rc();
+            put(var("r"), "a", put(entry(var("r"), string("a")), "u", to))
+        });
+        let (taken, changed) = assigned(&term, &crate::eval::Map::default());
+        assert_eq!((taken, changed), (0, 32));
+    }
+
+    #[test]
+    fn a_call_is_kept_for_the_place_it_was_handed() {
+        // `Of(z) == z.v`, of both parts in one walk: `[r EXCEPT !.a.u =
+        // IF Of(r.a) = Of(r.b) THEN 0 ELSE 1]`.
+        let def = RecDef {
+            name: Name::from("Of"),
+            params: vec![Name::from("z")],
+            body: entry(var("z"), string("v")),
+            closed: true,
+        };
+        let calls = [("Of".to_string(), def)].into_iter().collect();
+        let of = |p| {
+            Kera::RecCall {
+                name: Name::from("Of"),
+                args: [entry(var("r"), string(p))].into(),
+            }
+            .rc()
+        };
+        let to = Kera::Ite(eq(of("a"), of("b")), int(0), int(1)).rc();
+        let term = put(var("r"), "a", put(entry(var("r"), string("a")), "u", to));
+        assert!(assigned(&term, &calls).0 > 0);
     }
 }
