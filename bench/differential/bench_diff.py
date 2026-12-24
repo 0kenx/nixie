@@ -22,6 +22,10 @@ Use:
   # the seeded differential: once unseeded and once per seed, NIXIE_SAT_SEED set
   # for the child (ten cells at a time; verdicts do not depend on --jobs, times do):
   python3 bench/differential/bench_diff.py --bin target/release/nixie --label seeds --seeds 1-10 --jobs 10
+  # the cells a 10 s run never decided, at a 60 s cap under ten seeds (the model
+  # check gets the cap the verdict run got):
+  python3 bench/differential/bench_diff.py --bin target/release/nixie --label cap60 \
+      --cells bench/differential/sample/never_at_10s_2026-12-24.txt --seeds 1-10 --timeout 60 --validate-models --jobs 10
 
 Why seeds: NIXIE_SAT_SEED is the row that seeds the SAT core's search, so an
 SMT cell has one trajectory per seed and an unseeded run checks one of them.
@@ -371,6 +375,26 @@ def arm_name(seed):
     return "none" if seed is None else str(seed)
 
 
+def select_cells(insts, cells_path):
+    """Keep the sample's instances named in the file, one path per line (# and
+    blank lines ignored), in sample order. The file selects: it cannot add a
+    cell, because the sample's z3 verdicts are what a verdict is held against."""
+    want = []
+    for ln in Path(cells_path).read_text().splitlines():
+        ln = ln.split("#", 1)[0].strip()
+        if ln:
+            want.append(ln)
+    if not want:
+        sys.exit(f"error: --cells {cells_path} names no cell")
+    by_path = {it["path"]: it for it in insts}
+    missing = [p for p in want if p not in by_path]
+    if missing:
+        sys.exit(f"error: --cells {cells_path}: {len(missing)} path(s) are not in the pinned "
+                 f"sample, e.g. {missing[0]}")
+    keep = set(want)
+    return [it for it in insts if it["path"] in keep]
+
+
 # ────────────────────────────── main ────────────────────────────────────────
 def bench_instance(args, cmd, env, seed, it):
     """One cell: the timed run, its verdict, and – under --validate-models and
@@ -387,8 +411,10 @@ def bench_instance(args, cmd, env, seed, it):
     soundness_bad = res in DECISIVE and gold in DECISIVE and res != gold
     row["soundness_bad"] = soundness_bad
     if args.validate_models and res == "sat":
+        # the model run gets the cap the verdict run got: a cell that takes
+        # 40 s to decide takes about as long to decide again with a model
         ms, detail = validate_model(args.z3, args.bin, args.extra, path, orig,
-                                    min(args.timeout, 10.0), env=env)
+                                    args.timeout, env=env)
         row["model_status"] = ms
         row["model_detail"] = detail
     return row
@@ -575,6 +601,9 @@ def main():
                     help="run only the first N instances (0 = all; for fast slicing)")
     ap.add_argument("--logic", default="",
                     help="comma-separated logic filter, e.g. QF_ANIA,QF_BV (empty = all)")
+    ap.add_argument("--cells", default=None,
+                    help="a file of sample paths, one per line: run those cells only, in sample "
+                         "order (they select from the sample; they cannot add to it)")
     ap.add_argument("--seeds", default=None,
                     help="also run once per seed, after the unseeded arm: '1-10', '1,2,5'. "
                          "One directory per arm and seeds.json; exit 1 also on a cell "
@@ -587,6 +616,8 @@ def main():
     if args.logic:
         want = {x.strip().upper() for x in args.logic.split(",") if x.strip()}
         insts = [it for it in insts if it["logic"].upper() in want]
+    if args.cells:
+        insts = select_cells(insts, args.cells)
     if args.limit > 0:
         insts = insts[:args.limit]
     missing_root = next((REPO / it["path"] for it in insts if not (REPO / it["path"]).exists()), None)

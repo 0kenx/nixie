@@ -71,6 +71,54 @@ class SeedList(unittest.TestCase):
             self.assertNotEqual(cm.exception.code, 0)
 
 
+class CellsFile(unittest.TestCase):
+    INSTS = [{"path": f"corpus/{n}", "logic": "QF_LIA", "z3_res": z} for n, z in CELLS.items()]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.f = Path(tmp.name) / "cells.txt"
+
+    def test_selects_in_sample_order_and_skips_comments(self):
+        self.f.write_text("# the sat cells\ncorpus/even_c.smt2\n\n  corpus/odd_a.smt2  # first\n")
+        got = bd.select_cells(self.INSTS, self.f)
+        self.assertEqual([it["path"] for it in got], ["corpus/odd_a.smt2", "corpus/even_c.smt2"],
+                         "sample order, not file order")
+
+    def test_a_cell_outside_the_sample_is_refused(self):
+        self.f.write_text("corpus/odd_a.smt2\ncorpus/elsewhere.smt2\n")
+        with self.assertRaises(SystemExit) as cm:
+            bd.select_cells(self.INSTS, self.f)
+        self.assertIn("not in the pinned sample", str(cm.exception.code))
+
+    def test_an_empty_file_is_refused(self):
+        self.f.write_text("# nothing\n\n")
+        with self.assertRaises(SystemExit):
+            bd.select_cells(self.INSTS, self.f)
+
+    def test_end_to_end_the_summary_counts_the_selected_cells_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "corpus").mkdir()
+            for name, (text, _) in CELLS.items():
+                (root / "corpus" / name).write_text(text)
+            fake = root / "fake-nixie"
+            fake.write_text(FAKE_SOLVER)
+            fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+            sample = sample_file(root / "selected.json", CELLS)
+            cells = root / "cells.txt"
+            cells.write_text("corpus/even_c.smt2\n")
+            with mock.patch.object(bd, "SAMPLE", sample), mock.patch.object(bd, "REPO", root), \
+                    mock.patch.object(sys, "argv", ["bench_diff.py", "--bin", str(fake), "--out", str(root / "out"),
+                                                    "--cells", str(cells)]), contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    bd.main()
+                except SystemExit as e:
+                    code = e.code
+            self.assertEqual(code, 0, "one cell, an even-c answer: unsat, as z3 says")
+            self.assertEqual(json.loads((root / "out" / "summary.json").read_text())["n"], 1)
+
+
 class ArmEnvironment(unittest.TestCase):
     def test_the_unseeded_arm_is_unseeded_whatever_the_shell_holds(self):
         with mock.patch.dict(os.environ, {bd.SEED_VAR: "5"}):
@@ -247,15 +295,18 @@ class EndToEnd(unittest.TestCase):
 
     def test_the_model_check_runs_under_the_arms_seed(self):
         seen = []
+        args = Namespace(bin=str(self.fake), label="x", timeout=30.0, jobs=2, extra="-q",
+                         validate_models=True, z3="z3")
+        caps = []
         def recorder(z3_bin, nixie_bin, nixie_extra, path, orig_text, timeout, env=None):
             seen.append(None if env is None else env.get(bd.SEED_VAR))
+            caps.append(timeout)
             return "valid", "recorded"
-        args = Namespace(bin=str(self.fake), label="x", timeout=5.0, jobs=2, extra="-q",
-                         validate_models=True, z3="z3")
         with mock.patch.object(bd, "validate_model", recorder), contextlib.redirect_stdout(io.StringIO()):
             rows, summary = bd.run_arm(args, [str(self.fake), "-q"], json.loads(self.sample.read_text())["instances"],
                                        1, self.root / "arm1")
         self.assertEqual(seen, ["1"] * 3, "every sat is re-run under the arm's seed")
+        self.assertEqual(caps, [30.0] * 3, "and under the cap the verdict run got, not a short one")
         self.assertTrue(all(r["seed"] == 1 for r in rows))
         self.assertEqual((summary["sat_model_valid"], summary["sat_family_suspect"], summary["sat_trusted"]),
                          (3, 3, 0), "one wrong sat makes the family suspect, and none of its sats trusted")

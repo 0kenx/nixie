@@ -1,0 +1,85 @@
+# The 76 cells of the pinned sample that no arm decided at the 10 s cap:
+# unseeded and under NIXIE_SAT_SEED 1 to 10, nixie 0.4.9 at d0d17ecb, ten
+# cells at a time on a box at load 50-80, 2026-12-24 (seeds.json's
+# never_decided of that run).  Their seeded trajectories were therefore never
+# checked; this list is for running them at a longer cap:
+#   bench_diff.py --cells this-file --seeds 1-10 --timeout 60 --validate-models
+# It selects from the sample and is a snapshot of that run: a cell here may
+# be decided at 10 s on another box or build, and one missing here may be
+# left at the cap on them.
+smt-lib/non-incremental/QF_ANIA/20190429-UltimateAutomizerSvcomp2019/avg40_true-unreach-call.i_AllErrorsAtOnce_Iteration17_TraceCheck_0.smt2
+smt-lib/non-incremental/QF_ANIA/20190429-UltimateAutomizerSvcomp2019/floppy2_true-unreach-call_true-termination.i.cil.c_2.smt2
+smt-lib/non-incremental/QF_ANIA/20190429-UltimateAutomizerSvcomp2019/floppy2_true-unreach-call_true-termination.i.cil.c_3.smt2
+smt-lib/non-incremental/QF_ANIA/20190429-UltimateAutomizerSvcomp2019/floppy2_true-unreach-call_true-termination.i.cil.c_5.smt2
+smt-lib/non-incremental/QF_ANIA/20190429-UltimateAutomizerSvcomp2019/floppy2_true-unreach-call_true-termination.i.cil.c_7.smt2
+smt-lib/non-incremental/QF_ANIA/20211213-GrandProduct-Ozdemir/sound/diff/3.smt2
+smt-lib/non-incremental/QF_ANIA/20211213-GrandProduct-Ozdemir/unsound/diff/4.smt2
+smt-lib/non-incremental/QF_ANIA/20211213-GrandProduct-Ozdemir/unsound/diff/6.smt2
+smt-lib/non-incremental/QF_ANIA/20211213-GrandProduct-Ozdemir/unsound/same/5.smt2
+smt-lib/non-incremental/QF_ANIA/20211213-GrandProduct-Ozdemir/unsound/same/6.smt2
+smt-lib/non-incremental/QF_ANIA/20211213-GrandProduct-Ozdemir/unsound/same/7.smt2
+smt-lib/non-incremental/QF_ANIA/20230321-UltimateAutomizerSvcomp2023/floppy2.i.cil.c_3.smt2
+smt-lib/non-incremental/QF_ANIA/20230321-UltimateAutomizerSvcomp2023/floppy2.i.cil.c_4.smt2
+smt-lib/non-incremental/QF_ANIA/20230321-UltimateAutomizerSvcomp2023/lcm2.c_AllErrorsAtOnce_Iteration3_0.smt2
+smt-lib/non-incremental/QF_AUFLIA/storecomm/storecomm_invalid_t1_np_nf_ni_00040_002.cvc.smt2
+smt-lib/non-incremental/QF_AUFLIA/storecomm/storecomm_invalid_t1_pp_nf_ai_00050_008.cvc.smt2
+smt-lib/non-incremental/QF_AUFLIA/storecomm/storecomm_invalid_t3_pp_nf_ai_00060_002.cvc.smt2
+smt-lib/non-incremental/QF_BV/Sage2/bench_4683.smt2
+smt-lib/non-incremental/QF_IDL/asp/HamiltonianPath/gryzzles.37.lp.smt2
+smt-lib/non-incremental/QF_IDL/asp/HamiltonianPath/gryzzles.39.lp.smt2
+smt-lib/non-incremental/QF_IDL/asp/SchurNumbers/20.6.schur.lp.smt2
+smt-lib/non-incremental/QF_IDL/asp/Sokoban/duthen-990602.37.steps.10.asp.smt2
+smt-lib/non-incremental/QF_IDL/qlock/qlock-4-10-32.induction.cvc.smt2
+smt-lib/non-incremental/QF_LIA/nec-smt/large/bftpd_login/prp-64-49.smt2
+smt-lib/non-incremental/QF_LIA/nec-smt/large/checkpass_pwd/prp-8-34.smt2
+smt-lib/non-incremental/QF_LIA/nec-smt/large/handler_sigchld/prp-22-50.smt2
+smt-lib/non-incremental/QF_LIA/nec-smt/med/checkpass_pwd/prp-21-28.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/CInteger/Stroeder_15__ChenFlurMukhopadhyay-SAS2012-Ex2.11_false-termination.c__p21283_terminationG_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/CInteger/Stroeder_15__NO_23.c__terminationS_0_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_AProVE_2014__Flatten.jar-obl-10__p29372_safety_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_AProVE_2014__LinkedList.jar-obl-10__p10067_safety_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_AProVE_2014__Round3.jar-obl-8__term_unfeasibility_0_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_AProVE_2014__Test6.jar-obl-13__terminationS_29_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_AProVE_2014__juHashMapCreateIsEmpty.jar-obl-10__p2529_safety_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_AProVE_2014__juLinkedListCreateAddAllAt.jar-obl-17__p7687_safety_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_AProVE_2014__juLinkedListCreateAddAllAt.jar-obl-17__p9015_safety_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_T2__apchild-accepted.t2_fixed__p16117_terminationG_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_T2__ex36.t2__p25601_safety_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_T2__ex36.t2__p29355_safety_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_T2__ex36.t2__p29585_safety_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_T2__ex36.t2_fixed__p23678_safety_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_T2__n-12.t2_fixed__p3456_edge_closing_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_T2__n-5.t2_fixed__p4574_terminationG_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_T2__polyrank2.t2__p7394_terminationG_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/ITS/From_T2__slayer-3-new.t2__p22109_safety_0.smt2
+smt-lib/non-incremental/QF_NIA/20170427-VeryMax/SAT14/1527.smt2
+smt-lib/non-incremental/QF_NIA/20210219-Dartagnan/ReachSafety-Loops/array_1-1-O0.smt2
+smt-lib/non-incremental/QF_NIA/20210219-Dartagnan/ReachSafety-Loops/geo1-ll-O0.smt2
+smt-lib/non-incremental/QF_NIA/20210219-Dartagnan/ReachSafety-Loops/ps4-ll_valuebound50-O0.smt2
+smt-lib/non-incremental/QF_NIA/AProVE/aproveSMT6423264120294870431.smt2
+smt-lib/non-incremental/QF_NIA/AProVE/aproveSMT6898324571769686213.smt2
+smt-lib/non-incremental/QF_NIA/AProVE/aproveSMT8614527046801779518.smt2
+smt-lib/non-incremental/QF_UF/QG-classification/qg7/gensys_icl_sk004.smt2
+smt-lib/non-incremental/QF_UFIDL/20210312-Bouvier/vlsat3_l10.smt2
+smt-lib/non-incremental/QF_UFIDL/20210312-Bouvier/vlsat3_l61.smt2
+smt-lib/non-incremental/QF_UFIDL/20210312-Bouvier/vlsat3_l63.smt2
+smt-lib/non-incremental/QF_UFIDL/20210312-Bouvier/vlsat3_l84.smt2
+smt-lib/non-incremental/QF_UFIDL/mathsat/EufLaArithmetic/vhard/vhard7.smt2
+smt-lib/non-incremental/QF_UFIDL/pete/9stage-flush.smt2
+smt-lib/non-incremental/QF_UFIDL/pete2/c10idw.smt2
+smt-lib/non-incremental/QF_UFIDL/pete2/c10ni_s.smt2
+smt-lib/non-incremental/QF_UFIDL/pete2/c10nid_i.smt2
+smt-lib/non-incremental/QF_UFIDL/pete2/c6idw.smt2
+smt-lib/non-incremental/QF_UFIDL/pete2/c9idw_s.smt2
+smt-lib/non-incremental/QF_UFIDL/pete2/f6bid.smt2
+smt-lib/non-incremental/QF_UFIDL/uclid2/ooo.tag19.smt2
+smt-lib/non-incremental/QF_UFLIA/20230314-Jaroslav-Bendik-Certora/38347_092cc73601c78e45f4f9_58_QF_UFLIA.smt2
+smt-lib/non-incremental/QF_UFLIA/20230314-Jaroslav-Bendik-Certora/41958_32933c5a1384696720a2_63_QF_UFLIA.smt2
+smt-lib/non-incremental/QF_UFLIA/mathsat/Hash/hash_sat_05_12.smt2
+smt-lib/non-incremental/QF_UFLIA/mathsat/Hash/hash_sat_06_17.smt2
+smt-lib/non-incremental/QF_UFLIA/mathsat/Hash/hash_sat_06_19.smt2
+smt-lib/non-incremental/QF_UFLIA/mathsat/Hash/hash_sat_08_16.smt2
+smt-lib/non-incremental/QF_UFLIA/mathsat/Hash/hash_sat_08_19.smt2
+smt-lib/non-incremental/QF_UFLIA/mathsat/Hash/hash_sat_09_17.smt2
+smt-lib/non-incremental/QF_UFLIA/wisas/xs_28_48.smt2
+smt-lib/non-incremental/QF_UFLIA/wisas/xs_30_50.smt2
