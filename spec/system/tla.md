@@ -770,7 +770,16 @@ rather than slipping through a catch-all.
     alike takes the same steps without the walk. `x' = x`, however it is
     written, is no read of `x`: the successor is kept as having `x` as it
     was. `x'` read after that is a read of `x`; an `x'` assigned otherwise
-    is a function of what was read already. A walk that ended in an error,
+    is a function of what was read already. Nor is an update a read of what
+    it leaves: of `[f EXCEPT ![i] = e]` the walk has read whether `i` is in
+    the domain of `f`, what `e` read, and what is read through the value
+    made, at the place in the state it comes from; any other use of such a
+    value – a comparison, a member of a set, an operand – reads it whole.
+    Where `x'` is made of `x` by such updates the successor is kept as what
+    they change of `x`, and is that change of the `x` of the state that
+    takes the step. Where a value came from SHALL NOT be told from the value:
+    two places may hold one allocation. An answer kept by a term's address
+    SHALL hold the term. A walk that ended in an error,
     or was stopped before its last successor, is not kept. The set a
     quantifier above the actions chooses from is a function of its reads
     too, and SHALL be kept by them, under the values of the binders around

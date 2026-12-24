@@ -70,6 +70,24 @@ impl Ident {
             Value::Variant(..) => return None,
         })
     }
+
+    /// A hash of it, its bits spread over both ends: one multiplication, as
+    /// the search asks it of every variable of every successor.
+    #[inline]
+    #[must_use]
+    pub fn hash64(&self) -> u64 {
+        // The odd number nearest 2^64 over the golden ratio.
+        const K: u128 = 0x9e37_79b9_7f4a_7c15;
+        let x = match self {
+            Self::At(at) => *at as u64,
+            Self::None => 1,
+            Self::Bool(b) => 3 + 2 * u64::from(*b),
+            Self::Int(i) => (*i as u64 ^ (*i >> 64) as u64).rotate_left(32) ^ 7,
+            Self::Name(n) => u64::from(*n) << 32 | 9,
+        };
+        let m = u128::from(x) * K;
+        m as u64 ^ (m >> 64) as u64
+    }
 }
 
 /// A memo key: the node, the identities of its inputs in its order, and the
@@ -83,6 +101,11 @@ pub(crate) struct Key {
 }
 
 impl Key {
+    /// What tells the evaluation apart.
+    pub(crate) fn parts(&self) -> (u64, &[Ident]) {
+        (self.node, &self.ids[..self.n])
+    }
+
     /// The key of a node that reads `vars`, in `env`; `None` where an input
     /// is not there or has no identity.
     pub(crate) fn of(node: MemoId, vars: &[Name], env: &crate::eval::Env) -> Option<Self> {
@@ -94,14 +117,12 @@ impl Key {
     }
 
     fn new(node: MemoId, ids: [Ident; MAX_INPUTS], n: usize) -> Self {
-        use std::hash::{BuildHasher, Hash, Hasher};
-        let mut h = crate::eval::BuildHasher::default().build_hasher();
-        node.0.hash(&mut h);
+        // Each in its place: an input is not to be taken for another.
+        let mut h = node.0;
         for id in &ids[..n] {
-            id.hash(&mut h);
+            h = (h.rotate_left(23) ^ id.hash64()).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         }
         // Spread to the low bits, which pick the set.
-        let h = h.finish();
         Self {
             node: node.0,
             ids,

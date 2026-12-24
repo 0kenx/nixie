@@ -58,7 +58,7 @@ use super::names::StepId;
 use super::reads::{Judged, Kept, holds_kept};
 use super::successors::{Gen, Mode};
 use super::{Explored, Options, Progress, Proved, Spec, Stats, Table, Verdict, holds, memo_bytes};
-use crate::compact::{Bits, Candidates, Projections, Steps, Values, hash_value};
+use crate::compact::{Bits, Candidates, Parts, Projections, Steps, Values, hash_value};
 use crate::fairness::Instance;
 use crate::lasso::Facts;
 use crate::trace::{State, Trace};
@@ -1427,7 +1427,7 @@ fn value_of(table: &Table, local: &LocalTable, x: u32) -> Value {
 /// The values a thread numbered last, by their addresses: an action's
 /// successors are given from what is kept of it, so the same allocation comes
 /// back for state after state, and need not be read again to be told.
-struct Met(Box<[Option<Seen>]>);
+struct Met(Box<[Option<Seen>]>, Parts);
 
 /// How many values a [`Met`] holds.
 const MET: usize = 1 << 10;
@@ -1443,7 +1443,7 @@ struct Seen {
 
 impl Default for Met {
     fn default() -> Self {
-        Self((0..MET).map(|_| None).collect())
+        Self((0..MET).map(|_| None).collect(), Parts::default())
     }
 }
 
@@ -1452,11 +1452,11 @@ impl Met {
     /// of it, if it is there; and its hash.
     fn number(&mut self, v: usize, x: &Value, table: &Table) -> (Option<u32>, u32) {
         let find = |h| table.values.find(x, h);
-        let Some(id @ Ident::At(at)) = Ident::of(x) else {
+        let Some(id @ Ident::At(_)) = Ident::of(x) else {
             let h = hash_value(x);
             return (find(h), h);
         };
-        let slot = (nixie_tla::BuildHasher::default().hash_one(at) >> 32) as usize % MET;
+        let slot = (id.hash64() >> 32) as usize % MET;
         let slot = &mut self.0[slot];
         match slot {
             Some(seen) if Ident::of(&seen.value) == Some(id) => {
@@ -1474,7 +1474,7 @@ impl Met {
                 (seen.of.1, seen.hash)
             }
             _ => {
-                let hash = hash_value(x);
+                let hash = self.1.hash_value(x);
                 let i = find(hash);
                 *slot = Some(Seen {
                     value: x.clone(),
@@ -1563,10 +1563,9 @@ impl<'s> Thread<'s> {
     ) -> Result<Admission, String> {
         let spec = self.spec;
         let vars = &spec.vars;
-        let mut env: State = vars
-            .iter()
-            .filter_map(|v| a.get(v).map(|x| (v.clone(), x.clone())))
-            .collect();
+        // Of the values the search holds, which `a`'s are equal to: what is
+        // kept of an evaluation is found by the addresses of its inputs.
+        let mut env = row_env(vars, &read.ex.tables, &hb.local, &row);
         self.ev.forget_calls();
         self.judged.state.new_state();
         // The disk may hold the state (`--disk`): its filter says so for

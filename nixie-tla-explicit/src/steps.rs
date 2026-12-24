@@ -13,6 +13,12 @@
 //! `UNCHANGED x` is no read of `x`: the successor is kept as having `x` as it
 //! was, whatever that is. A walk that reads `x'` after it has read `x`.
 //!
+//! Nor is `[x EXCEPT ![i] = e]` a read of the rest of `x`: where a step makes
+//! of `x` an update of what it was, what it changes is kept, and changed in
+//! the `x` of the state that takes it. A specification that keeps its state in
+//! one record writes every step this way, and read whole that record is
+//! another in every state.
+//!
 //! The sets the quantifiers above the leaves choose from are kept the same
 //! way, each a leaf of its own: a state is asked for all of them, and most
 //! read little of it.
@@ -23,7 +29,8 @@
 
 use super::names::StepId;
 use super::reads::Gauge;
-use nixie_tla::reads::{Distinct, Hashes, Read, Tree, Trees};
+use nixie_tla::memo::Ident;
+use nixie_tla::reads::{Distinct, Hashes, Read, Tree, Trees, Updates};
 use nixie_tla::{Env, KeraRef, Map, Name, Value};
 use std::cell::RefCell;
 use std::hash::BuildHasher as _;
@@ -89,11 +96,17 @@ const ACTION: u32 = u32::MAX;
 /// [`Taken`] holds. No variable has this place.
 const SET: u32 = u32::MAX - 1;
 
+/// Of a variable's place: what follows is no value but how many entries of
+/// the variable's are replaced, and then the numbers of each one's path, a
+/// tuple, and value.
+const CHANGED: u32 = 1 << 31;
+
 /// A successor. The variables are those the step assigns and does not leave
 /// as they were.
 pub(super) struct Successor {
     pub(super) action: Option<StepId>,
-    pub(super) vars: Vec<(Name, Value)>,
+    /// With what it changes of the variable, where it is an update of it.
+    pub(super) vars: Vec<(Name, Value, Option<Updates>)>,
 }
 
 impl Taken {
@@ -156,6 +169,59 @@ impl Steps {
     }
 }
 
+/// The values a thread made last of others by a kept step's changes. A
+/// variable of few values is given the same one again for state after state,
+/// and one allocation of it need not be read to be told from another.
+struct Changed(Box<[Option<Made>]>);
+
+struct Made {
+    /// What was changed, held for its address to stay its own.
+    from: Value,
+    /// Where the changes are kept: they stay there while the search runs.
+    by: usize,
+    to: Value,
+}
+
+/// How many values a [`Changed`] holds.
+const CHANGED_HELD: usize = 1 << 12;
+
+impl Default for Changed {
+    fn default() -> Self {
+        Self((0..CHANGED_HELD).map(|_| None).collect())
+    }
+}
+
+impl Changed {
+    /// `from` with `changes` made: the numbers of each one's path and value
+    /// among `values`.
+    fn of(&mut self, from: &Value, changes: &[(u32, u32)], values: &Distinct) -> Option<Value> {
+        let id = Ident::of(from);
+        let by = changes.as_ptr() as usize;
+        let slot = id.map_or(0, |id| id.hash64()) ^ Ident::At(by).hash64().rotate_left(7);
+        let slot = &mut self.0[(slot >> 32) as usize % CHANGED_HELD];
+        if let Some(made) = slot
+            && made.by == by
+            && id.is_some()
+            && Ident::of(&made.from) == id
+        {
+            return Some(made.to.clone());
+        }
+        let mut to = from.clone();
+        for (path, v) in changes {
+            let Value::Tuple(path) = values.value(*path)? else {
+                return None;
+            };
+            nixie_tla::eval::update_at(&mut to, path, values.value(*v)?.clone()).ok()?;
+        }
+        *slot = Some(Made {
+            from: from.clone(),
+            by,
+            to: to.clone(),
+        });
+        Some(to)
+    }
+}
+
 /// One thread's view of the [`Steps`].
 pub(super) struct Mine {
     pub(super) all: Arc<Steps>,
@@ -168,6 +234,7 @@ pub(super) struct Mine {
     pub(super) nodes: Map<usize, Gauge>,
     /// The answers of the state expanded.
     hashes: RefCell<Hashes>,
+    changed: RefCell<Changed>,
 }
 
 impl Mine {
@@ -179,6 +246,7 @@ impl Mine {
             by_hash: hashbrown::HashTable::new(),
             nodes: Map::default(),
             hashes: RefCell::default(),
+            changed: RefCell::default(),
         }
     }
 
@@ -231,25 +299,35 @@ impl Mine {
     pub(super) fn successors<'s>(
         &'s self,
         taken: &'s Taken,
-        each: &mut dyn FnMut(
-            Option<StepId>,
-            &mut dyn Iterator<Item = (&'s Name, &'s Value)>,
-        ) -> bool,
-    ) -> bool {
+        env: &Env,
+        each: &mut dyn FnMut(Option<StepId>, &mut dyn Iterator<Item = (&'s Name, Value)>) -> bool,
+    ) -> Option<bool> {
         let mut to = &*taken.to;
         while let Some((action, vars, rest)) = Self::first(to) {
-            let mut vars = vars.iter().filter_map(|(at, v)| {
-                Some((
-                    self.vars.get(*at as usize)?,
-                    self.all.of.values().value(*v)?,
-                ))
-            });
-            if !each(action, &mut vars) {
-                return false;
+            let mut left = vars;
+            let mut one = || {
+                let ((at, v), rest) = left.split_first()?;
+                let values = self.all.of.values();
+                if at & CHANGED == 0 {
+                    left = rest;
+                    return Some((self.vars.get(*at as usize)?, values.value(*v)?.clone()));
+                }
+                let n = self.vars.get((at & !CHANGED) as usize)?;
+                let (changes, rest) = rest.split_at_checked(*v as usize)?;
+                let to = self.changed.borrow_mut().of(env.get(n)?, changes, values)?;
+                left = rest;
+                Some((n, to))
+            };
+            let go_on = each(action, &mut std::iter::from_fn(&mut one));
+            if !left.is_empty() {
+                return None;
+            }
+            if !go_on {
+                return Some(false);
             }
             to = rest;
         }
-        true
+        Some(true)
     }
 
     /// Keep that a walk of `leaf` in `env` evaluated `work` terms, read
@@ -270,12 +348,24 @@ impl Mine {
         let mut numbers = Vec::with_capacity(to.iter().map(|s| 1 + s.vars.len()).sum());
         for s in to {
             numbers.push((ACTION, s.action.unwrap_or(ACTION)));
-            for (n, v) in &s.vars {
-                let at = self.vars.iter().position(|m| m == n);
-                let (Some(at), Some(v)) = (at, values.number(v)) else {
+            for (n, v, changes) in &s.vars {
+                let Some(at) = self.vars.iter().position(|m| m == n) else {
                     return;
                 };
-                numbers.push((at as u32, v));
+                if let Some(changes) = changes {
+                    numbers.push((at as u32 | CHANGED, changes.len() as u32));
+                    for (path, v) in changes {
+                        let path = values.number(&Value::tuple(path.clone()));
+                        let (Some(path), Some(v)) = (path, values.number(v)) else {
+                            return;
+                        };
+                        numbers.push((path, v));
+                    }
+                } else if let Some(v) = values.number(v) {
+                    numbers.push((at as u32, v));
+                } else {
+                    return;
+                }
             }
         }
         self.put(leaf, reads, env, work, numbers);

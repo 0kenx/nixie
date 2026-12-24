@@ -51,8 +51,15 @@ impl From<EvalErrorKind> for Stuck {
 /// by every thread. An entry is one word – the node's address, whose lowest
 /// bit an aligned node leaves free, and the answer in it – and a node that
 /// answers for itself has none.
+///
+/// The terms asked about are held: one that was gone – an invariant proved
+/// and left out, a term made on the way – would leave its address to another,
+/// which its answer is not of.
 #[derive(Default)]
-pub(crate) struct Primes(hashbrown::HashTable<usize>);
+pub(crate) struct Primes {
+    answers: hashbrown::HashTable<usize>,
+    held: Vec<KeraRef>,
+}
 
 impl Primes {
     fn hash(at: usize) -> u64 {
@@ -69,7 +76,7 @@ impl Primes {
             return Some(false);
         }
         let at = Arc::as_ptr(t) as usize;
-        self.0
+        self.answers
             .find(Self::hash(at), |e| e & !1 == at)
             .map(|e| e & 1 == 1)
     }
@@ -80,13 +87,17 @@ impl Primes {
         for t in terms {
             primes.read(t, &Self::default());
         }
-        primes.0.shrink_to_fit(|e| Self::hash(e & !1));
+        primes.answers.shrink_to_fit(|e| Self::hash(e & !1));
         primes
     }
 
     /// Record the answers for `t` and the nodes below it that neither this
     /// nor `known` has, and give `t`'s.
     fn read(&mut self, t: &KeraRef, known: &Self) -> bool {
+        if let Some(b) = known.get(t).or_else(|| self.get(t)) {
+            return b;
+        }
+        self.held.push(Arc::clone(t));
         // Post-order with an explicit stack: a lowered term is
         // user-controlled, and its depth is not this function's to bound.
         let mut stack: Vec<(&KeraRef, bool)> = vec![(t, false)];
@@ -110,7 +121,7 @@ impl Primes {
     fn insert(&mut self, t: &KeraRef, mentions: bool) {
         const { assert!(std::mem::align_of::<Kera>() > 1) };
         let at = Arc::as_ptr(t) as usize;
-        self.0
+        self.answers
             .insert_unique(Self::hash(at), at | usize::from(mentions), |e| {
                 Self::hash(e & !1)
             });
@@ -151,7 +162,10 @@ pub(crate) struct Gen {
     action: Option<StepId>,
     /// Whether a node reads a bound name, per node and name: what
     /// [`Gen::hoist`] asks of a quantifier's body.
-    mentions: HashMap<(*const Kera, u32), bool>,
+    mentions: HashMap<(*const Kera, u32), (KeraRef, bool)>,
+    /// Each `IF` whose condition could not be read yet, as the disjunction
+    /// it means.
+    splits: HashMap<*const Kera, (KeraRef, KeraRef)>,
     /// A quantifier's conjunction with its first conjuncts decided, per
     /// node and count: what its members are walked with.
     rest: HashMap<(*const Kera, usize), KeraRef>,
@@ -224,6 +238,7 @@ impl Gen {
             actions: None,
             action: None,
             mentions: HashMap::default(),
+            splits: HashMap::default(),
             rest: HashMap::default(),
             unassigned: None,
             taken: None,
@@ -320,15 +335,15 @@ impl Gen {
             let mut to = std::mem::take(&mut self.from);
             let mut set: Vec<Name> = Vec::new();
             let mut again = Vec::new();
-            let go_on = steps.successors(found, &mut |action, vars| {
+            let go_on = steps.successors(found, env, &mut |action, vars| {
                 for (n, v) in vars {
-                    to.insert(n.clone(), v.clone());
+                    to.insert(n.clone(), v);
                     set.push(n.clone());
                 }
                 if super::reads::debug() {
                     let vars = set
                         .iter()
-                        .filter_map(|n| Some((n.clone(), to.get(n)?.clone())));
+                        .filter_map(|n| Some((n.clone(), to.get(n)?.clone(), None)));
                     again.push(Successor {
                         action,
                         vars: vars.collect(),
@@ -347,6 +362,9 @@ impl Gen {
                 g.looked_up(tests, saved);
             }
             self.steps = Some(steps);
+            let go_on = go_on.ok_or_else(|| {
+                Stuck("internal: a step kept does not apply to a state that reads the same".into())
+            })?;
             if go_on && super::reads::debug() {
                 self.recheck(todo, env, next, &again)?;
             }
@@ -496,8 +514,8 @@ impl Gen {
         let value = |s: &Successor, n: &Name| {
             s.vars
                 .iter()
-                .find(|(m, _)| m == n)
-                .map(|(_, v)| v)
+                .find(|(m, ..)| m == n)
+                .map(|(_, v, _)| v)
                 .or_else(|| env.get(n))
                 .cloned()
         };
@@ -705,14 +723,17 @@ impl Gen {
                 let full = match mode {
                     Mode::Action => {
                         if let Some(to) = &mut self.listing {
-                            let ev = &self.ev;
+                            let ev = &mut self.ev;
+                            let mut vars = Vec::with_capacity(next.len());
+                            for (n, v) in next.iter() {
+                                if !ev.is_as_it_was(n) {
+                                    let changes = ev.updates(n);
+                                    vars.push((n.clone(), v.clone(), changes));
+                                }
+                            }
                             to.push(Successor {
                                 action: self.action,
-                                vars: next
-                                    .iter()
-                                    .filter(|(n, _)| !ev.is_as_it_was(n))
-                                    .map(|(n, v)| (n.clone(), v.clone()))
-                                    .collect(),
+                                vars,
                             });
                         }
                         next.clone()
@@ -889,6 +910,7 @@ impl Gen {
                             self.under.push((var.clone(), m.clone(), hash_of(var, &m)));
                         }
                         let prev = env.insert(var.clone(), m);
+                        let of = self.ev.shadow(var);
                         let saved = self.snapshot(mode, env, next);
                         let go_on = self.walk(mode, branch, env, next, emit);
                         self.restore(mode, env, next, saved);
@@ -899,6 +921,7 @@ impl Gen {
                             Some(p) => env.insert(var.clone(), p),
                             None => env.remove(var),
                         };
+                        self.ev.unshadow(var, of);
                         if !go_on? {
                             return Ok(false);
                         }
@@ -931,11 +954,14 @@ impl Gen {
                         if self.probe {
                             return Ok(emit(next, self.action));
                         }
-                        let left = Kera::And(vec![Arc::clone(c), Arc::clone(a)]).rc();
-                        let right =
-                            Kera::And(vec![Kera::Not(Arc::clone(c)).rc(), Arc::clone(b)]).rc();
+                        let split = self.splits.entry(Arc::as_ptr(&t)).or_insert_with(|| {
+                            let left = Kera::And(vec![Arc::clone(c), Arc::clone(a)]).rc();
+                            let not = Kera::Not(Arc::clone(c)).rc();
+                            let right = Kera::And(vec![not, Arc::clone(b)]).rc();
+                            (Arc::clone(&t), Kera::Or(vec![left, right]).rc())
+                        });
                         todo.push(Pending {
-                            t: Kera::Or(vec![left, right]).rc(),
+                            t: Arc::clone(&split.1),
                             action: self.action,
                             inside,
                             above: None,
@@ -1087,8 +1113,8 @@ impl Gen {
     /// recursive call reads what its body reads, which is not known here.
     fn mentions(&mut self, t: &KeraRef, n: &Name) -> bool {
         let key = (Arc::as_ptr(t), n.index());
-        if let Some(&b) = self.mentions.get(&key) {
-            return b;
+        if let Some((_, b)) = self.mentions.get(&key) {
+            return *b;
         }
         let mut out = false;
         let mut stack = vec![t];
@@ -1106,7 +1132,7 @@ impl Gen {
                 other => stack.extend(other.children()),
             }
         }
-        self.mentions.insert(key, out);
+        self.mentions.insert(key, (Arc::clone(t), out));
         out
     }
 
@@ -1154,7 +1180,23 @@ impl Gen {
             self.restore(mode, env, next, saved);
             return Ok(Some(go_on?));
         }
-        let Some(value) = self.eval(mode, value_term, env, next)? else {
+        // One variable's whole value may be what it was with a few entries
+        // replaced: the rest of it is then not read.
+        let whole = match pattern.as_ref() {
+            Kera::Prime(x) if mode == Mode::Action => match x.as_ref() {
+                Kera::Var(n) => Some(n),
+                _ => None,
+            },
+            _ => None,
+        };
+        let value = if let Some(n) = whole {
+            let vars = &self.vars;
+            let out = self.ev.eval_to_assign(n, value_term, env, Some(next), vars);
+            self.known(mode, out)?
+        } else {
+            self.eval(mode, value_term, env, next)?
+        };
+        let Some(value) = value else {
             // The value reads an unassigned variable; perhaps the other
             // side is the assignable one (the caller tries it), else the
             // guard reports the read.
@@ -1369,6 +1411,15 @@ impl Gen {
             Mode::Action => self.ev.eval_in(t, env, Some(next), &self.vars),
             Mode::Init => self.ev.eval_in(t, env, None, &self.vars),
         };
+        self.known(mode, out)
+    }
+
+    /// `out`, or `None` where it reads a variable not assigned yet.
+    fn known(
+        &mut self,
+        mode: Mode,
+        out: Result<Value, EvalErrorKind>,
+    ) -> Result<Option<Value>, Stuck> {
         match out {
             Ok(v) => Ok(Some(v)),
             // The first the conjunct read stays: the one a later evaluation
@@ -1448,6 +1499,27 @@ mod tests {
 
     /// An answer is the node's own, either way, and a node that answers for
     /// itself is known without one.
+    /// A term that is gone leaves its address to the next one made.
+    #[test]
+    fn an_answer_is_of_the_term_asked_about_and_not_of_its_address() {
+        let x = Kera::Var(Name::from("x")).rc();
+        let primed = Kera::Prime(Arc::clone(&x)).rc();
+        let mut g = super::Gen::new(Arc::default(), Arc::default());
+        for i in 0..64 {
+            let t = Kera::Not(Arc::clone(if i % 2 == 0 { &x } else { &primed })).rc();
+            assert_eq!(g.has_prime(&t), i % 2 == 1);
+            let y = Kera::Var(Name::from("y")).rc();
+            let t = Kera::Not(if i % 2 == 0 { y } else { Arc::clone(&x) }).rc();
+            assert_eq!(g.mentions(&t, &Name::from("x")), i % 2 == 1);
+            // Nor of one the specification no longer has.
+            let gone = Kera::Not(Arc::clone(if i % 2 == 0 { &x } else { &primed })).rc();
+            let known = super::Primes::of([&gone]);
+            drop(gone);
+            let t = Kera::Not(Arc::clone(if i % 2 == 0 { &primed } else { &x })).rc();
+            assert_ne!(known.get(&t), Some(i % 2 == 1));
+        }
+    }
+
     #[test]
     fn a_node_s_answer_is_its_own() {
         let x = Kera::Var(Name::from("x")).rc();
