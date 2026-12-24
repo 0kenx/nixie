@@ -188,7 +188,10 @@ Corollaries:
   absence of a *measured system cost*; it says nothing about paths the measurement did not
   cover, and the component win compounds only where the component actually gains share
   later.  Any landing that touches shared solver code ships with a fresh SMT differential
-  at the landing commit.
+  at the landing commit; one that touches how the search chooses (phase saving, activity,
+  restarts, any draw from the core's generator) ships with the seeded one,
+  `bench_diff.py --seeds 1-10 --validate-models`: a trajectory per `NIXIE_SAT_SEED`, and
+  a cell two seeds decide differently fails the gate with no oracle (2026-12-24).
 - **Enablement rule (2026-08-25, direction)**: the statistical bar above governs *claims
   of improvement* (win/loss language, "N% faster").  It is not the bar for deciding
   whether a **sound-by-construction mechanism runs by default**.  A change may be enabled
