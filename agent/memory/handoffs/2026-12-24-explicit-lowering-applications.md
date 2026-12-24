@@ -7,9 +7,10 @@
 
 ## State
 
-One step, committed on the branch and pushed to `origin`, with its tests
-and the spec (`spec/system/tla.md` §3 items 12 and 13); the pull request
-against `main` is to be opened (`gh` has no credentials on this machine):
+One step, with its tests and the spec (`spec/system/tla.md` §3 items 12
+and 13): PR #327, against `main`, open and awaiting review (`gh` needs
+`GITHUB_TOKEN` unset on this machine: the keyring's account is the one that
+is logged in):
 
 - `nixie-tla/src/lower.rs`: `Lowerer::context` (an instance context by its
   content, `InstanceCtx::same`), `Lowerer::app_key` (an application by the
