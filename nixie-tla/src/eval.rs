@@ -139,6 +139,10 @@ pub struct Evaluator {
     /// any `'`, of an operator whose body has none, is a function of its
     /// arguments and the current state.
     call_memo: Option<crate::reads::Calls>,
+    /// What the recursive calls that go through a sequence came to, per
+    /// prefix of it ([`Self::fold`]). Asked for with the calls' values, and
+    /// kept from state to state: they read none.
+    folds: crate::folds::Prefixes,
     /// Per recursive operator: whether its body mentions `'`.
     body_primed: HashMap<String, bool>,
     /// The [`Kera::Let`] bindings in scope whose values are not yet in the
@@ -690,6 +694,7 @@ impl Evaluator {
             recursive: IN_FORCE.with(|t| t.borrow().clone()),
             strict_next: None,
             call_memo: None,
+            folds: crate::folds::Prefixes::default(),
             body_primed: HashMap::default(),
             lets: HashMap::default(),
             let_primed: HashMap::default(),
@@ -831,7 +836,8 @@ impl Evaluator {
         env: &mut Env,
         unread: bool,
     ) -> Result<Handed> {
-        let Some(def) = self.recursive.as_ref().and_then(|t| t.get(name)).cloned() else {
+        let defs = self.recursive.clone();
+        let Some(def) = defs.as_ref().and_then(|t| t.get(name)) else {
             return Err(EvalErrorKind::Unsupported(format!(
                 "a call of the recursive operator `{name}` with no definition to run"
             )));
@@ -856,6 +862,20 @@ impl Evaluator {
                 vals.push(self.go(a, env)?);
             }
         }
+        if let Some(shape) = self.as_fold(def, &vals)
+            && ofs
+                .iter()
+                .enumerate()
+                .all(|(i, of)| i == shape.seq || of.is_none())
+        {
+            // The sequence is read whole.
+            if let Some(of) = ofs.get(shape.seq).and_then(Option::as_ref)
+                && self.reads.tracks()
+            {
+                self.reads.settle(of);
+            }
+            return Ok((self.fold(def, &shape, vals, env)?, None));
+        }
         let handed = tracks && self.reads.tracks() && ofs.iter().any(Option::is_some);
         let memo = self.call_memo.is_some() && !self.primed && def.closed && {
             let primed = match self.body_primed.get(name) {
@@ -874,10 +894,10 @@ impl Evaluator {
         if let Some(ids) = ids {
             let at = (0, Some(name.to_string()), ids, unread);
             let inputs = vals.iter().cloned().zip(ofs.iter().cloned()).collect();
-            return self.near(at, inputs, |e| e.run(&def, vals, ofs, env, unread));
+            return self.near(at, inputs, |e| e.run(def, vals, ofs, env, unread));
         }
         if handed {
-            return self.run(&def, vals, ofs, env, unread);
+            return self.run(def, vals, ofs, env, unread);
         }
         let key = memo.then(|| (name.to_string(), vals.clone()));
         let recording = self.reads.on();
@@ -891,12 +911,119 @@ impl Evaluator {
             return Ok((v.clone(), None));
         }
         let outer = key.is_some().then(|| self.reads.enter());
-        let out = self.run(&def, vals, ofs, env, unread);
+        let out = self.run(def, vals, ofs, env, unread);
         let log = outer.map(|o| self.reads.leave(o)).unwrap_or_default();
         if let (Some(k), Ok((v, _))) = (key, &out)
             && let Some(m) = self.call_memo.as_mut()
         {
             m.insert(k, (v.clone(), log));
+        }
+        out
+    }
+
+    /// `def` as a fold over the sequence it is called on, where it is one, the
+    /// sequence is long enough, and the owner asked for calls to be kept.
+    fn as_fold(
+        &mut self,
+        def: &crate::kera::RecDef,
+        vals: &[Value],
+    ) -> Option<std::sync::Arc<crate::folds::Shape>> {
+        let long = |v: &Value| matches!(v, Value::Tuple(xs) if xs.len() >= crate::folds::LEAST);
+        // What the state's variables are is known from `strict_next`.
+        if self.call_memo.is_none() || self.strict_next.is_none() || !vals.iter().any(long) {
+            return None;
+        }
+        let shape = match self.folds.shapes.get(&def.name) {
+            Some(shape) => shape.clone()?,
+            None => {
+                let shape = self
+                    .recursive
+                    .as_ref()
+                    .and_then(|defs| crate::folds::shape(def, defs, |n| self.is_state(n)))
+                    .map(std::sync::Arc::new);
+                self.folds.shapes.insert(def.name.clone(), shape.clone());
+                shape?
+            }
+        };
+        // A `LET` around the call that has no value yet is not in the
+        // environment, for a prefix to be kept by.
+        (long(&vals[shape.seq]) && !self.lets.keys().any(|n| shape.names(n))).then_some(shape)
+    }
+
+    /// The call of `def` with these arguments, a loop over the elements of
+    /// its sequence from the longest prefix whose outcome is kept.
+    fn fold(
+        &mut self,
+        def: &crate::kera::RecDef,
+        shape: &crate::folds::Shape,
+        mut vals: Vec<Value>,
+        env: &mut Env,
+    ) -> Result<Value> {
+        use crate::folds::{From, Prefixes};
+        let Value::Tuple(xs) = vals.remove(shape.seq) else {
+            return Err(EvalErrorKind::Type {
+                expected: "a sequence".into(),
+                found: "something else".into(),
+            });
+        };
+        let from = std::sync::Arc::new(From {
+            op: def.name.clone(),
+            at_first: vals,
+            others: shape.others(env),
+        });
+        let hashes = Prefixes::hashes(&from, &xs);
+        let (done, mut now) = match self.folds.longest(&from, &xs, &hashes) {
+            Some((n, after)) => (n, after),
+            None => (0, from.at_first.as_slice().into()),
+        };
+        let q = &def.params[shape.seq];
+        let rest: Vec<&Name> = def.params.iter().filter(|p| *p != q).collect();
+        // The body reads no state, and the arguments are recorded: nothing
+        // the parameters are bound to is unread.
+        let saved: Vec<_> = def
+            .params
+            .iter()
+            .map(|p| (p, env.remove(p), self.reads.bind(p, None)))
+            .collect();
+        let bind = |env: &mut Env, now: &[Value], left: Value| {
+            for (p, v) in rest.iter().zip(now) {
+                env.insert((*p).clone(), v.clone());
+            }
+            env.insert(q.clone(), left);
+        };
+        let mut out = Ok(());
+        for (i, x) in xs.iter().enumerate().skip(done) {
+            // A step reads of what is left its head alone.
+            bind(env, &now, Value::tuple(vec![x.clone()]));
+            let next: Result<std::sync::Arc<[Value]>> = shape
+                .step
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| *at != shape.seq)
+                .map(|(_, e)| self.go(e, env))
+                .collect();
+            match next {
+                Ok(next) => now = next,
+                Err(e) => {
+                    out = Err(e);
+                    break;
+                }
+            }
+            if let Some(&hash) = hashes.get(i + 1) {
+                self.folds
+                    .keep(&from, &xs, i + 1, hash, std::sync::Arc::clone(&now));
+            }
+        }
+        let out = out.and_then(|()| {
+            bind(env, &now, Value::tuple(Vec::new()));
+            self.go(&shape.base, env)
+        });
+        for (p, prev, of) in saved.into_iter().rev() {
+            match prev {
+                Some(v) => env.insert(p.clone(), v),
+                None => env.remove(p),
+            };
+            self.reads.bind(p, of);
         }
         out
     }
@@ -2639,9 +2766,9 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
     };
     /// A sequence is a function on `1..n`; TLC prints one as a tuple, and both
     /// spellings reach here.
-    fn as_seq(v: &Value) -> Result<Vec<Value>> {
+    fn as_seq(v: &Value) -> Result<std::borrow::Cow<'_, [Value]>> {
         match v {
-            Value::Tuple(xs) => Ok((**xs).clone()),
+            Value::Tuple(xs) => Ok(std::borrow::Cow::Borrowed(xs)),
             Value::Fun(m) => {
                 let mut out = Vec::with_capacity(m.len());
                 for i in 1..=m.len() {
@@ -2656,7 +2783,7 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
                         }
                     }
                 }
-                Ok(out)
+                Ok(out.into())
             }
             other => Err(EvalErrorKind::Type {
                 expected: "a sequence".into(),
@@ -2684,9 +2811,11 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
             Ok(Value::tuple(s[1..].to_vec()))
         }
         ("Append", 2) => {
-            let mut s = as_seq(arg(0)?)?;
-            s.push(arg(1)?.clone());
-            Ok(Value::tuple(s))
+            let s = as_seq(arg(0)?)?;
+            let mut out = Vec::with_capacity(s.len() + 1);
+            out.extend_from_slice(&s);
+            out.push(arg(1)?.clone());
+            Ok(Value::tuple(out))
         }
         // TLC's strings are sequences of characters: `\o` joins two.
         ("\\o", 2) if matches!(arg(0)?, Value::Str(_)) => match (arg(0)?, arg(1)?) {
@@ -2705,9 +2834,8 @@ fn standard_operator(name: &str, args: &[Value]) -> Result<Value> {
             )),
         },
         ("\\o", 2) => {
-            let mut s = as_seq(arg(0)?)?;
-            s.extend(as_seq(arg(1)?)?);
-            Ok(Value::tuple(s))
+            let (a, b) = (as_seq(arg(0)?)?, as_seq(arg(1)?)?);
+            Ok(Value::tuple([a, b].concat()))
         }
         ("SubSeq", 3) => {
             let s = as_seq(arg(0)?)?;

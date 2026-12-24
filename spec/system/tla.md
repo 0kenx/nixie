@@ -256,6 +256,19 @@ rather than slipping through a catch-all.
     took are charged to the budget as if it were lowered again: the budget
     bounds the work, and the nodes it stands for are kept. The most kept is
     131,072 applications; what is kept is gone with the lowerer.
+14. A recursive operator that goes through a sequence from its head,
+    `F(s, q) == IF q = <<>> THEN base ELSE F(e, Tail(q))` with `q` read in
+    `e` as `Head(q)` alone, is run as a left fold (`folds::shape`): a loop
+    over the elements, from the longest prefix of the sequence whose
+    outcome the thread has kept. An operator whose body, or that of one it
+    calls, reads a state variable, `'` or `ENABLED`, or that is not
+    `closed`, SHALL NOT be: what is kept outlives the state, and SHALL be
+    a function of the parameters at first, the prefix's elements and the
+    values of the other names in the body, which it is kept by. The table
+    (`folds::Prefixes`) has a fixed number of places per evaluator, holds
+    the values its keys' addresses are of, and is used where the
+    evaluator's owner asked for calls to be kept (`set_call_memo`) and
+    the sequence has four elements or more.
 
 ## 4. Bounded model checking
 

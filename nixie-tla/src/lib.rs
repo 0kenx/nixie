@@ -36,6 +36,7 @@
 pub mod annotations;
 pub mod error;
 pub mod eval;
+mod folds;
 pub mod kera;
 pub mod lower;
 pub mod memo;
