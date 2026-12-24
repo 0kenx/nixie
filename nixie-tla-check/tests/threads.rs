@@ -1573,3 +1573,64 @@ fn the_coverage_of_the_actions_is_tlc_s_on_every_thread_count() {
         );
     }
 }
+
+/// A journal and the state it folds to: an operator that goes through the
+/// journal from its head in every state, over records it goes through the
+/// same way.
+const JOURNAL: &str = r#"
+---- MODULE Journal ----
+EXTENDS Naturals, Sequences
+CONSTANTS N
+VARIABLES now, log, up
+vars == <<now, log, up>>
+Zero == [sum |-> 0, last |-> 0, open |-> {}]
+Does(s, r) == CASE r.kind = "add" -> [s EXCEPT !.sum = (@ + r.n) % 3, !.last = r.n]
+                [] r.kind = "open" -> [s EXCEPT !.open = @ \cup {r.n}]
+                [] r.kind = "shut" -> [s EXCEPT !.open = @ \ {r.n}]
+RECURSIVE Do(_, _)
+Do(s, rs) == IF rs = <<>> THEN s ELSE Do(Does(s, Head(rs)), Tail(rs))
+RECURSIVE Fold(_, _)
+Fold(s, j) == IF j = <<>> THEN s ELSE Fold(Do(s, Head(j)), Tail(j))
+Rec(kind, n) == [kind |-> kind, n |-> n]
+Init == now = Zero /\ log = <<>> /\ up = TRUE
+Writes(rs) == now' = Do(now, rs) /\ log' = Append(log, rs)
+Add(n) == up /\ Len(log) < N /\ Writes(<<Rec("add", n)>>) /\ UNCHANGED up
+Open(n) == up /\ Len(log) < N /\ n \notin now.open /\ Writes(<<Rec("open", n), Rec("add", n)>>) /\ UNCHANGED up
+Shut(n) == up /\ Len(log) < N /\ n \in now.open /\ Writes(<<Rec("shut", n)>>) /\ UNCHANGED up
+Crash == up /\ up' = FALSE /\ now' = Zero /\ UNCHANGED log
+Start == ~up /\ up' = TRUE /\ now' = Fold(Zero, log) /\ UNCHANGED log
+Next == Crash \/ Start \/ \E n \in 1..2 : Add(n) \/ Open(n) \/ Shut(n)
+Spec == Init /\ [][Next]_vars
+FoldsBack == up => Fold(Zero, log) = now
+Full == ~(up /\ Len(log) = N /\ now.sum = 1 /\ now.open = {1, 2} /\ Fold(Zero, log).last = 2)
+Regained == [][up' /\ ~up => now' = Fold(Zero, log')]_vars
+====
+"#;
+
+#[test]
+fn a_journal_folded_in_every_state_folds_to_what_tlc_folds_it_to() {
+    // TLC: `16383 states generated, 10922 distinct states found`, `The depth
+    // of the complete state graph search is 8.`
+    let runs = everywhere(
+        JOURNAL,
+        "CONSTANTS N = 6\nSPECIFICATION Spec\nINVARIANTS FoldsBack\nPROPERTY Regained\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("NoError"), "{}", reports[0]);
+    assert!(
+        reports[0].contains("; states 10922 generated 16383 depth 8"),
+        "{}",
+        reports[0]
+    );
+    // TLC: `Invariant Full is violated.`, by a behaviour of 7 states.
+    let runs = everywhere(
+        JOURNAL,
+        "CONSTANTS N = 6\nSPECIFICATION Spec\nINVARIANTS FoldsBack Full\n",
+    );
+    agree(&runs);
+    let reports = said(&runs);
+    assert!(reports[0].starts_with("Invariant Full\n"), "{}", reports[0]);
+    assert!(reports[0].contains("\nState 6:\n"), "{}", reports[0]);
+    assert!(!reports[0].contains("\nState 7:\n"), "{}", reports[0]);
+}
