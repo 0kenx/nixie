@@ -16,6 +16,16 @@
 //! CAD/B&B core (`solve_conjunction_nia`), with a per-case Gaussian
 //! re-simplification pass so each branch sees the strongest linear context.
 //!
+//! What is a case and what is an atom follows the sort under the connective
+//! (`nlsat::has_boolean_structure`): `¬(a = b)` over Booleans is a split,
+//! and over integers it is the disequality atom of a leaf, as are
+//! `(distinct x y)` and its negation.  A split whose only alternative is
+//! the term itself is a frame that re-pushes itself until the case budget is
+//! gone, and every goal carrying an arithmetic disequality used to pay that
+//! budget - 2,000 frames, about five seconds on an AProVE goal - before
+//! falling through without one real case.  No arm of `split_assertion`
+//! produces such an alternative, and a debug assertion holds the loop to it.
+//!
 //! ## Soundness contract
 //!
 //! * **Sat** is only reported through `solve_conjunction_nia`, which
@@ -152,6 +162,14 @@ pub(crate) fn try_dpll_nia_case_split(
         match split_result {
             Split::Impossible => continue,
             Split::Alternatives(alts) => {
+                // An alternative that holds the split term itself is a frame
+                // that re-pushes itself until the budget is gone (the
+                // arithmetic disequality, before it was classed a leaf).
+                debug_assert!(
+                    alts.iter()
+                        .all(|alt| !alt.assertions.contains(&case[split_idx])),
+                    "a split alternative holds the split term itself"
+                );
                 for alt in alts.into_iter().rev() {
                     let mut next = case.clone();
                     next.remove(split_idx);
@@ -486,17 +504,30 @@ fn split_assertion(term: TermId, manager: &mut TermManager) -> Option<Split> {
                         },
                     ]))
                 }
-                // ¬(arithmetic comparison / arith equality / distinct-2):
-                // already a leaf the conjunction core handles natively.
-                TermKind::Lt(..)
-                | TermKind::Le(..)
-                | TermKind::Gt(..)
-                | TermKind::Ge(..)
-                | TermKind::Eq(..)
-                | TermKind::Distinct(_) => Some(Split::Alternatives(vec![Alternative {
-                    assertions: vec![term],
-                    bool_choices: vec![],
-                }])),
+                // A negated arithmetic comparison is a leaf the conjunction
+                // core handles natively, not structure, and never reaches the
+                // splitter; so are `¬(a = b)` and `¬(distinct a b)` over
+                // arithmetic.  Should one arrive, the honest answer is the
+                // concession (`None`): the alternative that merely repeats the
+                // term is a frame that re-pushes itself until the budget is
+                // gone, and that was the arithmetic disequality's route here.
+                // ¬(distinct a₁ … aₙ) over arithmetic ≡ ⋁ᵢ<ⱼ (aᵢ = aⱼ): one
+                // alternative per pair.  (A Boolean or mixed `distinct`
+                // under a `not` is outside the fragment.)
+                TermKind::Distinct(args)
+                    if args.len() > 1 && args.iter().all(|&a| !is_bool(a, manager)) =>
+                {
+                    let mut alts = Vec::new();
+                    for i in 1..args.len() {
+                        for j in 0..i {
+                            alts.push(Alternative {
+                                assertions: vec![manager.mk_eq(args[i], args[j])],
+                                bool_choices: vec![],
+                            });
+                        }
+                    }
+                    Some(Split::Alternatives(alts))
+                }
                 _ => None,
             }
         }

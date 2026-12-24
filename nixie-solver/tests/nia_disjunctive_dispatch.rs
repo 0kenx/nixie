@@ -82,3 +82,40 @@ fn negated_guard_under_conjunction_is_respected() {
 "#;
     assert_eq!(check(script_unsat), SolverResult::Unsat);
 }
+
+#[test]
+fn disequality_in_every_case_still_decides_the_disjunction() {
+    // The disequality holds under the bounds and so rides along in every
+    // case of the split.  It is an atom of the case, not a case of its own:
+    // the driver refutes the three branches and answers; it used to spend its
+    // whole case budget re-pushing the disequality as a frame and fall
+    // through to the CNF engine.
+    let script = r#"
+(set-logic QF_NIA)
+(declare-fun x () Int)
+(declare-fun y () Int)
+(assert (>= x 1))
+(assert (>= y 1))
+(assert (or (<= x 0) (<= y 0) (< (* x y) 1)))
+(assert (not (= (* x y) 7)))
+(check-sat)
+"#;
+    assert_eq!(check(script), SolverResult::Unsat);
+}
+
+#[test]
+fn negated_three_way_distinct_over_integers_is_decided() {
+    // not(distinct x y z) against three pairwise inequalities.
+    let script = r#"
+(set-logic QF_NIA)
+(declare-fun x () Int)
+(declare-fun y () Int)
+(declare-fun z () Int)
+(assert (not (distinct x y z)))
+(assert (not (= x y)))
+(assert (not (= x z)))
+(assert (not (= y z)))
+(check-sat)
+"#;
+    assert_eq!(check(script), SolverResult::Unsat);
+}

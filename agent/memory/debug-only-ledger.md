@@ -71,8 +71,8 @@ lint refusing an assertion on a constant):
 
 ## 4. Counted
 
-210 places remain, in 120 items: by class **S** 77, **K** 36, **D** 73, **R** 24; by
-crate nixie-sat 99, nixie-theories 52, nixie-solver 47, nixie-core 4, nixie-opt 3, nixie-math 2, nixie-spacer 2, nixie-nlsat 1.  When the census began the tree held 333 (eleven of them
+210 places remain, in 121 items: by class **S** 76, **K** 36, **D** 73, **R** 25; by
+crate nixie-sat 99, nixie-theories 53, nixie-solver 47, nixie-core 4, nixie-opt 3, nixie-math 2, nixie-spacer 2, nixie-nlsat 1.  When the census began the tree held 333 (eleven of them
 behind compound `cfg`s); 123 became assertions.
 
 ## 5. The rows
@@ -198,4 +198,5 @@ behind compound `cfg`s); 123 became assertions.
 | `nixie-theories` | `src/euf/solver/explain.rs` | `try_explain_equality` | 4 | 0 | S | a failure of the proof-forest walk marks the explanation incomplete (`complete = false`) in every build, which the caller treats as no explanation |
 | `nixie-theories` | `src/graph/mod.rs` | `bits_from_members` | 1 | 0 | S | a member indexes the vertex count; an out-of-range index or shift panics in every build |
 | `nixie-theories` | `src/graph/mod.rs` | `run_graph` | 1 | 0 | D | a reach the backward pass reports impossible is impossible; otherwise a graph constraint is accepted or rejected wrongly. Kept debug-only: a reachability query per reach |
+| `nixie-theories` | `src/nl_dpll.rs` | `try_dpll_nia_case_split` | 1 | 0 | R | no split alternative holds the split term itself: such an alternative re-pushes its own frame until the case budget is gone (2,000 frames, about five seconds on an AProVE goal) and the driver concedes `None`; a wasted budget, the verdict untouched |
 | `nixie-theories` | `src/trans/mod.rs` | `push_node` | 1 | 0 | S | a node is pushed at the end of the term array: the slot is the array's length by construction |
