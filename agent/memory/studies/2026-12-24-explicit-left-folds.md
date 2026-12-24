@@ -51,14 +51,14 @@ same but for their timings.
 `main` is the branch of #330 as built before it was merged; on the `main`
 before it the ratios were the same within a point.
 
-The corpus, 804 configurations at 2,000 states: 2,798.1 G → 2,796.3 G, median
-1.000, worst +0.8 %, best −15 %; every output and exit code the same. It has
+The corpus, 804 configurations at 2,000 states: 2,722.9 G → 2,722.7 G, median
+1.000, worst +0.7 %, best −15 %; every output and exit code the same. It has
 few such operators and 2,000 states are short journals: this is a gain for
 models that replay a log, and nothing for the rest.
 
 The 34 configurations of the 12 models with a recursive operator and `Tail`,
 at 40,000 states: outputs and exit codes the same; `BindingRequests` −31 %,
-`Checkpoints` −15 % and −5 %, `Trees` −3 %, the rest between −2 % and +0.3 %.
+`Checkpoints` −15 % and −5 %, `Trees` −3 %, the rest between −2 % and +0.2 %.
 
 ## What it does not do
 
