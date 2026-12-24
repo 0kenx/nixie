@@ -357,7 +357,8 @@ OPTIONS:
     --coverage          with --engine=explicit: report, per action of `Next`, the
                         distinct states it was first to reach and the steps it
                         generated, as TLC's `-coverage` heads each action; one that
-                        took no step is said to be never taken. Not with --reduce
+                        took no step is said to be never taken, where the search
+                        was complete. Not with --reduce
     --output-traces     write example<k>.itf.json (simulate)
     --no-cfg            accepted, no effect (a .cfg is not read by default)
     -h, --help          this text
@@ -2494,6 +2495,13 @@ fn run_explicit(
     }
     if !stats.coverage.is_empty() {
         println!("  the actions of `Next`, states first reached : steps generated");
+        // Only a search that saw every state knows of an action that it is
+        // never taken: one that stopped may have stopped at that action.
+        let untaken = if matches!(verdict, Verdict::NoError { .. }) {
+            " – never taken"
+        } else {
+            " – not taken before the search ended"
+        };
         for c in &stats.coverage {
             let at = c.at.as_ref().map_or_else(String::new, |at| {
                 format!(
@@ -2506,11 +2514,7 @@ fn run_explicit(
                 c.name,
                 c.distinct,
                 c.generated,
-                if c.generated == 0 {
-                    " – never taken"
-                } else {
-                    ""
-                }
+                if c.generated == 0 { untaken } else { "" }
             );
         }
     }

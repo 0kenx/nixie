@@ -621,21 +621,17 @@ impl<'a> Lowerer<'a> {
     /// `UNCHANGED v` as a step term: componentwise for a tuple, as
     /// `UNCHANGED <<a, b>>` is.
     pub(crate) fn step_unchanged(subscript: &KeraRef) -> KeraRef {
-        let same = |x: &KeraRef| Kera::Eq(Kera::Prime(Arc::clone(x)).rc(), Arc::clone(x)).rc();
-        if let Kera::Tuple(items) = subscript.as_ref() {
-            return Kera::And(items.iter().map(same).collect()).rc();
-        }
-        same(subscript)
+        super::unchanged(Arc::clone(subscript))
     }
 
     /// `v' # v` as a step term: for a tuple, **some** component changes –
     /// the exact negation of [`Self::step_unchanged`], as `<<A>>_<<a, b>>`
     /// is `A /\ (a' # a \/ b' # b)`, not `A /\ a' # a /\ b' # b`.
     pub(crate) fn step_changed(subscript: &KeraRef) -> KeraRef {
-        if let Kera::Tuple(items) = subscript.as_ref() {
-            return Kera::Or(items.iter().map(Self::differs).collect()).rc();
+        match super::tuple_leaves(subscript) {
+            Some(leaves) => Kera::Or(leaves.into_iter().map(Self::differs).collect()).rc(),
+            None => Self::differs(subscript),
         }
-        Self::differs(subscript)
     }
 
     /// `x' # x`.

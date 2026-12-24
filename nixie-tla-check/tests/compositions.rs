@@ -405,3 +405,99 @@ I_Lambda == \A k \in {5} : LET Z == INSTANCE Op WITH Good <- LAMBDA i : i + k IN
         m.holds("Top", &format!("SPECIFICATION Spec\nINVARIANT I_{i}\n"), 1);
     }
 }
+
+/// `UNCHANGED <<kept, c>>` with `kept` a tuple, through an instance that
+/// replaces a variable of `kept` by an expression: the variables beside it
+/// are assigned, as TLC 2.19 assigns them. Read as one equation of `kept`, it
+/// assigned none of them and the search stopped, undecided.
+#[test]
+fn a_tuple_in_an_unchanged_is_taken_apart_under_a_substitution() {
+    let inner = "EXTENDS Naturals
+VARIABLES n, a, b, c
+kept == <<a, b>>
+Step == n < 2 /\\ n' = n + 1 /\\ UNCHANGED <<kept, c>>";
+    for b in ["0", "y + 1", "<<y, z>>", "x - x", "x"] {
+        let top = format!(
+            "EXTENDS Naturals
+VARIABLES x, y, z
+vars == <<x, y, z>>
+I == INSTANCE Inner WITH n <- x, a <- y, b <- {b}, c <- z
+Init == x = 0 /\\ y = 0 /\\ z = 0
+Next == I!Step
+Spec == Init /\\ [][Next]_vars
+Fair == Spec /\\ WF_vars(I!Step)
+On == x < 2 <=> ENABLED I!Step
+Still == y = 0 /\\ z = 0
+Below == x < 2
+Ends == <>(x = 2)"
+        );
+        let m = models("unchanged", &[("Inner", inner), ("Top", &top)]);
+        let run = |spec: &str, rest: &str| {
+            format!("SPECIFICATION {spec}\nCHECK_DEADLOCK FALSE\n{rest}\n")
+        };
+        if b == "x" {
+            // `b` moves with the step, which its `UNCHANGED` then forbids:
+            // TLC finds the initial state alone.
+            let out = m.check("Top", &run("Spec", "INVARIANTS Still Below"));
+            assert!(out.contains("The outcome is: NoError"), "{out}");
+            m.fails("Top", &run("Spec", "INVARIANT On"));
+            m.fails("Top", &run("Fair", "PROPERTY Ends"));
+            continue;
+        }
+        m.holds("Top", &run("Spec", "INVARIANTS On Still"), 3);
+        m.holds("Top", &run("Fair", "PROPERTY Ends"), 3);
+        m.fails("Top", &run("Spec", "INVARIANT Below"));
+        m.fails("Top", &run("Spec", "PROPERTY Ends"));
+    }
+}
+
+/// An action is said to be never taken only by a search that saw every
+/// state: one that stopped may have stopped at that very action.
+#[test]
+fn an_action_is_never_taken_only_where_the_search_was_complete() {
+    let m = models(
+        "coverage",
+        &[(
+            "M",
+            "EXTENDS Naturals
+VARIABLES x, y
+Init == x = 0 /\\ y = 0
+Up == x < 2 /\\ x' = x + 1 /\\ y' = y
+Off == x > 5 /\\ UNCHANGED <<x, y>>
+Bad == x = 1 /\\ x' = y' /\\ y' = x'
+Small == x <= 2
+Fine == Up \\/ Off
+Stuck == Up \\/ Bad",
+        )],
+    );
+    let run = |next: &str| {
+        std::fs::write(
+            m.0.join("run.cfg"),
+            format!("INIT Init\nNEXT {next}\nINVARIANT Small\nCHECK_DEADLOCK FALSE\n"),
+        )
+        .expect("a configuration is written");
+        let out = Command::new(env!("CARGO_BIN_EXE_nixie-tla"))
+            .current_dir(&m.0)
+            .args([
+                "check",
+                "--engine=explicit",
+                "--coverage",
+                "--no-values",
+                "--config=run.cfg",
+                "M.tla",
+            ])
+            .output()
+            .expect("runs");
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    let fine = run("Fine");
+    assert!(fine.contains("The outcome is: NoError"), "{fine}");
+    assert!(fine.contains("– never taken"), "{fine}");
+    let stuck = run("Stuck");
+    assert!(stuck.contains("The outcome is: Unknown"), "{stuck}");
+    assert!(
+        stuck.contains("– not taken before the search ended"),
+        "{stuck}"
+    );
+    assert!(!stuck.contains("never taken"), "{stuck}");
+}
