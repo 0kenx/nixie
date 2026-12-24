@@ -18,6 +18,8 @@
 # Usage:
 #   bench/perf_gate/smt_probe_ab.sh <candidate> [baseline] [cells-file ...]
 #   CORE=5 GATE_CAP=60 ... same invocation
+#   SEEDS=10 ... the same cells under ten seeds as well, both arms under the
+#   same `NIXIE_SAT_SEED` (see SEEDS below)
 #
 # Baseline defaults to the pinned BASELINE sha's precompile binary (note: for
 # theory-path work pin a CURRENT baseline – the pinned one predates every
@@ -36,11 +38,29 @@
 # semantics-inert change the pairing must be bit-identical; for a deliberate
 # heuristic landing pass EXPECT_TRAJECTORY_SHIFT=1 to downgrade it to a note
 # (the instruction ratio is then a comparison of two different searches).
+#
+# SEEDS: the default trajectory is one trajectory, and a cost measured on it
+# alone is a point (spec/system/measurement.md §4.1).  `SEEDS=n` (default 0)
+# runs the cells once more per seed after the default pass, both arms under
+# the same `NIXIE_SAT_SEED=sd*7919` – the ten seeds `env_ab.sh` and
+# `run_gate.sh` use, paired by seed as well as by cell (§4.2) – and
+# `seed_summary.awk` reports the ratio as a distribution: per pass, and per
+# cell the spread between passes.  A cell whose ratio depends on the seed has
+# a path-dependent cost; one with no valid pair under a seed was decided by
+# the cap.  The variable is removed for the default pass, so a
+# `NIXIE_SAT_SEED` in the shell seeds no pass twice.  Verdicts and counters
+# are checked on every pass.
+# The probes tell the summary whether each arm's counters moved under the
+# seeds, and an arm whose counters never moved is named: it does not read the
+# row (a binary that predates it does not), or no cell here draws from it, and
+# every seeded pass is a fixed point against a draw.
 set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CORPUS="${SMT_CORPUS:-$SCRIPT_DIR/../../smt-lib/non-incremental}"
 CORE="${CORE:-3}"
 CAP="${GATE_CAP:-60}"
+SEEDS="${SEEDS:-0}"
+case "$SEEDS" in ''|*[!0-9]*) echo "error: SEEDS must be a non-negative integer (got '$SEEDS')" >&2; exit 2 ;; esac
 
 CAND="${1:-}"
 [ -n "$CAND" ] && [ -x "$CAND" ] || {
@@ -66,12 +86,16 @@ command -v perf >/dev/null || { echo "error: perf not installed" >&2; exit 2; }
 
 EV='cpu_core/instructions/u'
 # One (bin, file, args) run -> "verdict|conf|dec|props|theory_props|instructions"
-# (counters `NA` when the run printed no `; stats:` line).
+# (counters `NA` when the run printed no `; stats:` line), under the pass's
+# seed: `seedenv` is `-u NIXIE_SAT_SEED` for the default pass and
+# `NIXIE_SAT_SEED=<s>` for a seeded one.
 run_cell() {
     local bin="$1" file="$2"; shift 2
     local out st v c d p tp inst
-    out=$(taskset -c "$CORE" env STATS=1 timeout $((CAP + 60)) \
-          perf stat -x, -e "$EV" "$bin" "$file" -t "$CAP" "$@" 2>&1) || true
+    # stdin is closed to the child: a cell list is read on the loop's stdin,
+    # and a solver that read stdin would eat it.
+    out=$(taskset -c "$CORE" env "${seedenv[@]}" STATS=1 timeout $((CAP + 60)) \
+          perf stat -x, -e "$EV" "$bin" "$file" -t "$CAP" "$@" </dev/null 2>&1) || true
     v=$(grep -E '^(sat|unsat|unknown)$' <<<"$out" | tail -1)
     st=$(grep '^; stats:' <<<"$out")
     c=$(grep -oP 'conflicts=\K[0-9]+' <<<"$st")
@@ -83,38 +107,66 @@ run_cell() {
 }
 
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-printf '%-44s %-7s %-7s %13s %13s %8s  %s\n' \
-    instance base_v cand_v base_inst cand_inst inst_r counters
 fail=0
-for CELLS in $CELLS_LIST; do
-[ "$CELLS" = "$SCRIPT_DIR/smt_probe_cells.txt" ] || printf -- "--- %s\n" "$(basename "$CELLS")"
-while IFS=$'\t' read -r f extra; do
-    case "$f" in ''|'#'*) continue ;; esac
-    file="$CORPUS/$f"
-    [ -f "$file" ] || { echo "error: missing cell file $file" >&2; exit 2; }
-    # shellcheck disable=SC2086
-    IFS='|' read -r bv bc bd bp btp bi <<<"$(run_cell "$BASE" "$file" $extra)"
-    # shellcheck disable=SC2086
-    IFS='|' read -r cv cc cd cp ctp ci <<<"$(run_cell "$CAND" "$file" $extra)"
-    note=""
-    if [ "$bv" != "$cv" ]; then
-        note="VERDICT-MISMATCH"; fail=1
-    elif [ "$bc$bd$bp$btp" != "$cc$cd$cp$ctp" ]; then
-        note="COUNTERS-DIFF($bc/$cc $bd/$cd $btp/$ctp)"
-        [ "${EXPECT_TRAJECTORY_SHIFT:-0}" = "1" ] || fail=1
+declare -A firstpass=()      # the default pass's counters per cell, both arms
+base_moved=0 cand_moved=0    # did an arm's counters change under any seed?
+same=0; [ "$(readlink -f "$CAND")" = "$(readlink -f "$BASE")" ] && same=1
+# One pass over every cells file under one seed setting.  Prints the table and
+# its geomean, and records one line per (cell, pass) for seed_summary.awk:
+#   <cell> <TAB> <pass> <TAB> <base inst> <TAB> <cand inst> <TAB> <ok|shift|mismatch>
+run_pass() {   # $1 label; $2...: the env's NIXIE_SAT_SEED setting
+    local label="$1"; shift
+    seedenv=("$@")
+    local what="${1#NIXIE_SAT_SEED=}"; [ "$1" = "-u" ] && what="unset"
+    if [ "$SEEDS" -gt 0 ]; then
+        printf '\n=== pass %s: NIXIE_SAT_SEED %s\n' "$label" "$what"
     fi
-    r=$(awk -v a="$bi" -v b="$ci" \
-        'BEGIN { if (a=="NA" || b=="NA" || a==0 || b==0) print "n/a"; else printf "%.4f", b/a }')
-    printf '%-44s %-7s %-7s %13s %13s %8s  %s\n' \
-        "$(basename "$f" .smt2 | cut -c1-43)" "$bv" "$cv" "$bi" "$ci" "$r" "$note"
-    [ "$r" != "n/a" ] && echo "$bi $ci" >> "$tmp/pairs"
-done < "$CELLS"
-done
+        printf '%-44s %-7s %-7s %13s %13s %8s  %s\n' \
+            instance base_v cand_v base_inst cand_inst inst_r counters
+    : > "$tmp/pairs"
+    local CELLS f extra file bv bc bd bp btp bi cv cc cd cp ctp ci note r flag
+    for CELLS in $CELLS_LIST; do
+        [ "$CELLS" = "$SCRIPT_DIR/smt_probe_cells.txt" ] || printf -- "--- %s\n" "$(basename "$CELLS")"
+        while IFS=$'\t' read -r f extra; do
+            case "$f" in ''|'#'*) continue ;; esac
+            file="$CORPUS/$f"
+            [ -f "$file" ] || { echo "error: missing cell file $file" >&2; exit 2; }
+            # shellcheck disable=SC2086
+            IFS='|' read -r bv bc bd bp btp bi <<<"$(run_cell "$BASE" "$file" $extra)"
+            # shellcheck disable=SC2086
+            IFS='|' read -r cv cc cd cp ctp ci <<<"$(run_cell "$CAND" "$file" $extra)"
+            note=""; flag="ok"
+            if [ "$label" = none ]; then firstpass["$f"]="$bc$bd$bp$btp $cc$cd$cp$ctp"
+            else    [ "${firstpass["$f"]%% *}" = "$bc$bd$bp$btp" ] || base_moved=1
+                    [ "${firstpass["$f"]#* }" = "$cc$cd$cp$ctp" ] || cand_moved=1
+            fi
+            if [ "$bv" != "$cv" ]; then
+                note="VERDICT-MISMATCH"; fail=1; flag="mismatch"
+            elif [ "$bc$bd$bp$btp" != "$cc$cd$cp$ctp" ]; then
+                note="COUNTERS-DIFF($bc/$cc $bd/$cd $btp/$ctp)"; flag="shift"
+                [ "${EXPECT_TRAJECTORY_SHIFT:-0}" = "1" ] || fail=1
+            fi
+            r=$(awk -v a="$bi" -v b="$ci" \
+                'BEGIN { if (a=="NA" || b=="NA" || a==0 || b==0) print "n/a"; else printf "%.4f", b/a }')
+            printf '%-44s %-7s %-7s %13s %13s %8s  %s\n' \
+                "$(basename "$f" .smt2 | cut -c1-43)" "$bv" "$cv" "$bi" "$ci" "$r" "$note"
+            [ "$r" != "n/a" ] && [ "$flag" != "mismatch" ] && echo "$bi $ci" >> "$tmp/pairs"
+            printf '%s\t%s\t%s\t%s\t%s\n' "$f" "$label" "${bi:-0}" "${ci:-0}" "$flag" >> "$tmp/cells"
+        done < "$CELLS"
+    done
+    awk '{ lr += log($2/$1); n++ }
+         END { if (n > 0)
+                 printf "geomean instruction ratio (cand/base): %.4f over %d cells\n", exp(lr/n), n;
+               else print "no valid pairs" }' "$tmp/pairs"
+}
 
-awk '{ lr += log($2/$1); n++ }
-     END { if (n > 0)
-             printf "geomean instruction ratio (cand/base): %.4f over %d cells\n", exp(lr/n), n;
-           else print "no valid pairs" }' "$tmp/pairs"
+run_pass none -u NIXIE_SAT_SEED
+for sd in $(seq 1 "$SEEDS"); do
+    run_pass "$((sd * 7919))" "NIXIE_SAT_SEED=$((sd * 7919))"
+done
+[ "$SEEDS" -gt 0 ] && awk -v same="$same" -v base_moved="$base_moved" -v cand_moved="$cand_moved" \
+    -f "$SCRIPT_DIR/seed_summary.awk" "$tmp/cells"
+
 [ "$fail" -ne 0 ] && {
     echo "PAIRING FAILURE: verdicts/counters are not identical – the instruction comparison is void." >&2
     exit 1

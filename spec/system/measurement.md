@@ -60,7 +60,8 @@ at deterministic counters, verified bit-identical across repeated runs:
    under `precompile/<commit>/`, update `BASELINE`, and say so in the
    commit.
 2. An effect too small for the single-seed gate is replicated with
-   `NIXIE_SAT_SEED=<u64>` over ≥ 10 seeds (§4).
+   `NIXIE_SAT_SEED=<u64>` over ≥ 10 seeds (§4): `run_gate.sh` with
+   `GATE_SEEDS=10`, and the paired instruction probes with `SEEDS=10`.
 3. A change that touches shared solver code ships with a fresh SMT
    differential at the landing commit: a SAT-core change is an SMT-path
    change whenever the embedded CDCL(T) core executes it.

@@ -195,6 +195,17 @@ And the noise floor is wide – this tree's own instructions vary by ×1.24 to
 the whole argument for §2.2 of the spec: an effect of ±20 % is invisible to
 a single-seed gate in either direction.
 
+**Addendum, 2026-12-24.** The comparison above pairs nothing: the baseline
+predates the seed row and has the one trajectory, so every seeded candidate
+was held against a fixed point (§4.1's shape). Paired by seed against a
+baseline with the row and without #261 – `main` with its merge reverted –
+the three cells read 0.948 / 0.740 / 0.716 over the same ten seeds, thirty
+pairs 0.795, and `c7idw_s` is cheaper on six seeds and dearer on four, not
+dearer on seven: that was the baseline's default trajectory being cheap
+against its own seeded ones. The default trajectory is the change's worst
+of the eleven on all three cells. See
+[`2026-12-24-the-paired-probes-under-ten-seeds.md`](2026-12-24-the-paired-probes-under-ten-seeds.md).
+
 **The pairing this record lacks.** `spec/system/measurement.md` §4.2 makes
 common-random-numbers pairing mandatory – the same seeds in both arms – and
 on an SMT cell it was impossible before the row. The baseline here cannot be

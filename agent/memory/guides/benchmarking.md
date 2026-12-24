@@ -664,7 +664,7 @@ gitignored inputs of [`corpora.md`](corpora.md); "–" means none.
 | `native_sequences/` | native-sequence fixtures and their comparison against Z3 | `perf.py`, `compare_optimization.py` | – |
 | `nia_perf/` | seeded integer product systems against z3, with model validation – the shapes of issue #100 | `gen_products.py`, `run_diff.py` | – |
 | `obligation/` | the obligation generator and runner for the encode-depth benchmarks (workspace crate) | `cargo run -p nixie-obligation --bin obligation-gen` | – |
-| `perf_gate/` | the perf landing gate and its A/B and paired-count helpers | `run_gate.sh` (`spec/system/measurement.md` §2) | `satcomp2024/`, `satcomp2025/` (external cells only) |
+| `perf_gate/` | the perf landing gate and its A/B and paired-count helpers | `run_gate.sh` (`spec/system/measurement.md` §2); the paired instruction probes with `SEEDS=10` (§4.2) | `satcomp2024/`, `satcomp2025/` (external cells only) |
 | `profile/` | criterion profiling benchmarks of the hot paths (workspace crate) | `cargo bench -p bench-profile` | – |
 | `qf_ania_ce/` | QF_ANIA fixtures for assert-time arithmetic purification | `nixie bench/qf_ania_ce/*.smt2` | – |
 | `regression/` | performance regression testing with a history directory (workspace crate) | `cargo run -p bench-regression` | `smt-lib/` (optional) |
