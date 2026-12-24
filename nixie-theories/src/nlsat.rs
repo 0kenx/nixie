@@ -1714,18 +1714,35 @@ pub(crate) fn has_boolean_structure(assertions: &[TermId], manager: &TermManager
             TermKind::Not(x) => {
                 // Descend: only a `not` over another Boolean connective or
                 // over a Boolean variable counts as structure here; `not`
-                // over an arithmetic comparison (or over `distinct` of two
-                // arithmetic terms, which is the negated Eq atom) is a
-                // native leaf.
+                // over an arithmetic comparison is a native leaf.
                 match manager.get(*x).map(|c| c.kind.clone()) {
                     Some(TermKind::And(_))
                     | Some(TermKind::Or(_))
                     | Some(TermKind::Implies(_, _))
                     | Some(TermKind::Xor(_, _))
                     | Some(TermKind::Ite(_, _, _))
-                    | Some(TermKind::Eq(_, _))
-                    | Some(TermKind::Distinct(_))
                     | Some(TermKind::Not(_)) => return true,
+                    // `¬(a = b)` and `¬(distinct …)` follow the rule of the
+                    // connective under the `not`: a case split over
+                    // Booleans, and over arithmetic the disequality atom
+                    // the conjunction core takes natively.  Counted as
+                    // structure regardless of sort, every goal with a plain
+                    // disequality was handed to the splitter, whose only
+                    // alternative for it is the same assertion again: 2,000
+                    // frames of a loop that re-pushes its own frame, then a
+                    // fall-through - about five seconds per such goal, and
+                    // the budget never reached a real case (AProVE's
+                    // `:status sat` termination goals among them).
+                    Some(TermKind::Eq(a, b)) => {
+                        if is_bool(a) || is_bool(b) {
+                            return true;
+                        }
+                    }
+                    Some(TermKind::Distinct(args)) => {
+                        if args.iter().any(|&a| is_bool(a)) || args.len() != 2 {
+                            return true;
+                        }
+                    }
                     Some(TermKind::Var(_)) if is_bool(*x) => return true,
                     _ => {}
                 }

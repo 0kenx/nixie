@@ -527,3 +527,90 @@ fn cnf_dispatch_distinct_pair() {
         "distinct x y with x=y=3 is UNSAT"
     );
 }
+
+#[test]
+fn arithmetic_disequality_is_a_leaf_and_boolean_disequality_a_split() {
+    let mut m = TermManager::new();
+    let x = m.mk_var("x", m.sorts.int_sort);
+    let y = m.mk_var("y", m.sorts.int_sort);
+    let z = m.mk_var("z", m.sorts.int_sort);
+    let b = m.mk_var("b", m.sorts.bool_sort);
+    let c = m.mk_var("c", m.sorts.bool_sort);
+    let four = m.mk_int(4);
+    let product = m.mk_mul(vec![x, y]);
+    let product_is_four = m.mk_eq(product, four);
+    let x_is_y = m.mk_eq(x, y);
+    let x_ne_y = m.mk_not(x_is_y);
+    let b_is_c = m.mk_eq(b, c);
+    let xy_distinct = m.mk_distinct(vec![x, y]);
+    let xyz_distinct = m.mk_distinct(vec![x, y, z]);
+    let not_xy_distinct = m.mk_not(xy_distinct);
+    let not_xyz_distinct = m.mk_not(xyz_distinct);
+    let not_b_is_c = m.mk_not(b_is_c);
+    let not_product_is_four = m.mk_not(product_is_four);
+    // Over arithmetic the negation of an equation, and of a two-way
+    // `distinct`, is the disequality atom the conjunction core takes.
+    for leaf in [not_product_is_four, x_ne_y, not_xy_distinct, xy_distinct] {
+        assert!(!has_boolean_structure(&[leaf], &m), "{leaf:?} is a leaf");
+    }
+    // Over Booleans the same two are case splits, and so is a `distinct`
+    // of more than two arithmetic terms, negated or not.
+    for split in [not_b_is_c, b_is_c, xyz_distinct, not_xyz_distinct] {
+        assert!(has_boolean_structure(&[split], &m), "{split:?} is a split");
+    }
+}
+
+#[test]
+fn a_case_with_an_arithmetic_disequality_is_refuted_not_re_pushed() {
+    // x, y >= 1 refutes every branch of the disjunction, and the disequality
+    // holds throughout.  Counted as structure, the disequality was the one
+    // assertion the splitter kept finding in every case, and its only
+    // alternative for it was itself: the case budget went to re-pushing one
+    // frame 2,000 times and the driver returned `None` without one real case.
+    let mut m = TermManager::new();
+    let x = m.mk_var("x", m.sorts.int_sort);
+    let y = m.mk_var("y", m.sorts.int_sort);
+    let one = m.mk_int(1);
+    let zero = m.mk_int(0);
+    let seven = m.mk_int(7);
+    let product = m.mk_mul(vec![x, y]);
+    let x_at_least_one = m.mk_ge(x, one);
+    let y_at_least_one = m.mk_ge(y, one);
+    let x_at_most_zero = m.mk_le(x, zero);
+    let y_at_most_zero = m.mk_le(y, zero);
+    let product_below_one = m.mk_lt(product, one);
+    let disjunction = m.mk_or(vec![x_at_most_zero, y_at_most_zero, product_below_one]);
+    let product_is_seven = m.mk_eq(product, seven);
+    let product_is_not_seven = m.mk_not(product_is_seven);
+    let assertions = vec![
+        x_at_least_one,
+        y_at_least_one,
+        disjunction,
+        product_is_not_seven,
+    ];
+    let result =
+        crate::nl_dpll::try_dpll_nia_case_split(&assertions, &assertions, &[], &mut m, true);
+    assert_eq!(result, Some(NlDispatchResult::Unsat));
+}
+
+#[test]
+fn negated_three_way_distinct_splits_into_its_pairs() {
+    // not(distinct x y z) is (x = y or x = z or y = z); with all three pairs
+    // unequal, every alternative is refuted at level 0 by the Gaussian pass.
+    let mut m = TermManager::new();
+    let x = m.mk_var("x", m.sorts.int_sort);
+    let y = m.mk_var("y", m.sorts.int_sort);
+    let z = m.mk_var("z", m.sorts.int_sort);
+    let not_all_distinct = {
+        let d = m.mk_distinct(vec![x, y, z]);
+        m.mk_not(d)
+    };
+    let pairs = [(x, y), (x, z), (y, z)].map(|(a, b)| {
+        let eq = m.mk_eq(a, b);
+        m.mk_not(eq)
+    });
+    let assertions = vec![not_all_distinct, pairs[0], pairs[1], pairs[2]];
+    let result =
+        crate::nl_dpll::try_dpll_nia_case_split(&assertions, &assertions, &[], &mut m, true);
+    assert_eq!(result, Some(NlDispatchResult::Unsat));
+}
