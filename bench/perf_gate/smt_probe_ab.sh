@@ -85,10 +85,13 @@ done
 command -v perf >/dev/null || { echo "error: perf not installed" >&2; exit 2; }
 
 EV='cpu_core/instructions/u'
-# One (bin, file, args) run -> "verdict|conf|dec|props|theory_props|instructions"
-# (counters `NA` when the run printed no `; stats:` line), under the pass's
-# seed: `seedenv` is `-u NIXIE_SAT_SEED` for the default pass and
-# `NIXIE_SAT_SEED=<s>` for a seeded one.
+# One (bin, file, args) run -> "verdict|conf|dec|props|theory_props|instructions|emb_conf|emb_dec"
+# (counters `NA` when the run printed no `; stats:` line; the last two are the
+# embedded bit-vector engine's, from `; bv-stats:` – on the lazy route and the
+# eager dispatch that engine alone searches a bit-vector goal, and the core's
+# counters read zero while it does), under the pass's seed: `seedenv` is
+# `-u NIXIE_SAT_SEED` for the default pass and `NIXIE_SAT_SEED=<s>` for a
+# seeded one.
 run_cell() {
     local bin="$1" file="$2"; shift 2
     local out st v c d p tp inst
@@ -103,7 +106,11 @@ run_cell() {
     p=$(grep -oP 'propagations=\K[0-9]+' <<<"$st")
     tp=$(grep -oP 'theory_props=\K[0-9]+' <<<"$st")
     inst=$(grep ",$EV," <<<"$out" | head -1 | cut -d, -f1 | tr -d ' ')
-    echo "${v:-none}|${c:-NA}|${d:-NA}|${p:-NA}|${tp:-NA}|${inst:-NA}"
+    local bvs ec ed
+    bvs=$(grep '^; bv-stats:' <<<"$out")
+    ec=$(grep -oP 'conflicts=\K[0-9]+' <<<"$bvs")
+    ed=$(grep -oP 'decisions=\K[0-9]+' <<<"$bvs")
+    echo "${v:-none}|${c:-NA}|${d:-NA}|${p:-NA}|${tp:-NA}|${inst:-NA}|${ec:-NA}|${ed:-NA}"
 }
 
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -114,6 +121,8 @@ same=0; [ "$(readlink -f "$CAND")" = "$(readlink -f "$BASE")" ] && same=1
 # One pass over every cells file under one seed setting.  Prints the table and
 # its geomean, and records one line per (cell, pass) for seed_summary.awk:
 #   <cell> <TAB> <pass> <TAB> <base inst> <TAB> <cand inst> <TAB> <ok|shift|mismatch>
+# with both engines' counters compared for identity: the core's from `; stats:`
+# and the embedded engine's from `; bv-stats:`.
 run_pass() {   # $1 label; $2...: the env's NIXIE_SAT_SEED setting
     local label="$1"; shift
     seedenv=("$@")
@@ -124,7 +133,7 @@ run_pass() {   # $1 label; $2...: the env's NIXIE_SAT_SEED setting
         printf '%-44s %-7s %-7s %13s %13s %8s  %s\n' \
             instance base_v cand_v base_inst cand_inst inst_r counters
     : > "$tmp/pairs"
-    local CELLS f extra file bv bc bd bp btp bi cv cc cd cp ctp ci note r flag
+    local CELLS f extra file bv bc bd bp btp bi bec bed cv cc cd cp ctp ci cec ced note r flag
     for CELLS in $CELLS_LIST; do
         [ "$CELLS" = "$SCRIPT_DIR/smt_probe_cells.txt" ] || printf -- "--- %s\n" "$(basename "$CELLS")"
         while IFS=$'\t' read -r f extra; do
@@ -132,18 +141,19 @@ run_pass() {   # $1 label; $2...: the env's NIXIE_SAT_SEED setting
             file="$CORPUS/$f"
             [ -f "$file" ] || { echo "error: missing cell file $file" >&2; exit 2; }
             # shellcheck disable=SC2086
-            IFS='|' read -r bv bc bd bp btp bi <<<"$(run_cell "$BASE" "$file" $extra)"
             # shellcheck disable=SC2086
-            IFS='|' read -r cv cc cd cp ctp ci <<<"$(run_cell "$CAND" "$file" $extra)"
+            IFS='|' read -r bv bc bd bp btp bi bec bed <<<"$(run_cell "$BASE" "$file" $extra)"
+            # shellcheck disable=SC2086
+            IFS='|' read -r cv cc cd cp ctp ci cec ced <<<"$(run_cell "$CAND" "$file" $extra)"
             note=""; flag="ok"
-            if [ "$label" = none ]; then firstpass["$f"]="$bc$bd$bp$btp $cc$cd$cp$ctp"
-            else    [ "${firstpass["$f"]%% *}" = "$bc$bd$bp$btp" ] || base_moved=1
-                    [ "${firstpass["$f"]#* }" = "$cc$cd$cp$ctp" ] || cand_moved=1
+            if [ "$label" = none ]; then firstpass["$f"]="$bc$bd$bp$btp$bec$bed $cc$cd$cp$ctp$cec$ced"
+            else    [ "${firstpass["$f"]%% *}" = "$bc$bd$bp$btp$bec$bed" ] || base_moved=1
+                    [ "${firstpass["$f"]#* }" = "$cc$cd$cp$ctp$cec$ced" ] || cand_moved=1
             fi
             if [ "$bv" != "$cv" ]; then
                 note="VERDICT-MISMATCH"; fail=1; flag="mismatch"
-            elif [ "$bc$bd$bp$btp" != "$cc$cd$cp$ctp" ]; then
-                note="COUNTERS-DIFF($bc/$cc $bd/$cd $btp/$ctp)"; flag="shift"
+            elif [ "$bc$bd$bp$btp$bec$bed" != "$cc$cd$cp$ctp$cec$ced" ]; then
+                note="COUNTERS-DIFF($bc/$cc $bd/$cd $btp/$ctp bv:$bec/$cec $bed/$ced)"; flag="shift"
                 [ "${EXPECT_TRAJECTORY_SHIFT:-0}" = "1" ] || fail=1
             fi
             r=$(awk -v a="$bi" -v b="$ci" \

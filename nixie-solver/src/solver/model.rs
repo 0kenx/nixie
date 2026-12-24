@@ -136,11 +136,23 @@ impl Solver {
     }
 
     /// Get solver statistics (SAT counters plus the theory propagation
-    /// count from the CDCL(T) layer's own statistics).
+    /// count from the CDCL(T) layer's own statistics, and the embedded
+    /// bit-vector search's counters beside the core's: one record for a
+    /// whole run's search, whatever engine did it).
     #[must_use]
     pub fn stats(&self) -> nixie_sat::SolverStats {
         let mut stats = self.sat.stats().clone();
         stats.theory_propagations = self.statistics.theory_propagations;
+        let nixie_theories::bv::EmbeddedStats {
+            conflicts,
+            decisions,
+            propagations,
+            restarts,
+        } = self.bv.embedded_stats();
+        stats.embedded_conflicts = conflicts;
+        stats.embedded_decisions = decisions;
+        stats.embedded_propagations = propagations;
+        stats.embedded_restarts = restarts;
         stats
     }
 

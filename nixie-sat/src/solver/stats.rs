@@ -24,6 +24,10 @@ impl Solver {
         self.stats.conflicts += s.conflicts;
         self.stats.restarts += s.restarts;
         self.stats.learned_clauses += s.learned_clauses;
+        self.stats.embedded_conflicts += s.embedded_conflicts;
+        self.stats.embedded_decisions += s.embedded_decisions;
+        self.stats.embedded_propagations += s.embedded_propagations;
+        self.stats.embedded_restarts += s.embedded_restarts;
     }
 
     /// Number of AND/XOR gates the congruence detector finds in the current

@@ -69,7 +69,8 @@ the preprocessing is a heuristic change like any other.
 A change to the search is chaotic; the matched-null, multi-seed,
 deterministic-counter protocol of [`benchmarking.md`](benchmarking.md) is
 the only way to tell a gain from a reshuffle. For where a run spends
-its conflicts, the CLI's `--stats` prints the solver's counters and
+its conflicts, the CLI's `--stats` prints the main core's counters and, on
+their own line (`; bv-stats:`), the embedded bit-vector engine's, and
 `just flamegraph` profiles the `bench-profile` harness (criterion); a
 profile of the CLI itself is `cargo flamegraph -p nixie-cli -- problem.smt2`
 once `cargo-flamegraph` is installed.

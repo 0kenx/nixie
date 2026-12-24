@@ -161,7 +161,11 @@ A satisfiable `QF_NRT` goal is answered `delta-sat`, not `sat`
 
 `unsupported (command name)` for an unrecognized command (Z3's observable
 behaviour), and `; stats:` comment lines before the verdict when
-statistics are enabled on the command line.
+statistics are enabled on the command line. Among them a `; bv-stats:` line
+carries the embedded bit-vector engine's conflicts, decisions, propagations
+and restarts: a second solver's counters, which `; stats:` does not include,
+since on the lazy route and the eager dispatch that engine alone searches a
+bit-vector goal.
 
 ## 9. Concrete syntax Nixie reads
 

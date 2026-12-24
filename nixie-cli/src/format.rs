@@ -57,6 +57,16 @@ pub struct SolverStats {
     pub conflicts: u64,
     /// SAT solver restarts
     pub restarts: u64,
+    /// The embedded bit-vector search's conflicts: on the lazy route and the
+    /// eager dispatch that engine alone searches a bit-vector goal, and its
+    /// search was in no report
+    pub embedded_conflicts: u64,
+    /// The embedded bit-vector search's decisions
+    pub embedded_decisions: u64,
+    /// The embedded bit-vector search's propagations
+    pub embedded_propagations: u64,
+    /// The embedded bit-vector search's restarts
+    pub embedded_restarts: u64,
 }
 
 /// Result wrapper with metadata
@@ -860,6 +870,25 @@ pub(crate) fn print_statistics(stats: &SolverStats, args: &Args) {
             );
         }
         println_colored(args, &format!("  Conflicts: {}", stats.conflicts), None);
+        // The embedded engine's search beside the core's, never summed into
+        // them: two solvers' ticks are not one total.
+        if stats.embedded_conflicts > 0
+            || stats.embedded_decisions > 0
+            || stats.embedded_propagations > 0
+            || stats.embedded_restarts > 0
+        {
+            println_colored(
+                args,
+                &format!(
+                    "  Embedded BV: conflicts={} decisions={} propagations={} restarts={}",
+                    stats.embedded_conflicts,
+                    stats.embedded_decisions,
+                    stats.embedded_propagations,
+                    stats.embedded_restarts
+                ),
+                None,
+            );
+        }
         println_colored(args, &format!("  Restarts: {}", stats.restarts), None);
         if stats.decisions > 0 {
             let conflicts_per_decision = stats.conflicts as f64 / stats.decisions as f64;

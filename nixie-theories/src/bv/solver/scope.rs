@@ -342,9 +342,9 @@ impl BvSolver {
             return (SolverResult::Sat, None);
         }
         self.apply_budget_to_embedded(self.remaining_conflict_budget());
-        let conflicts_before = self.sat.stats().conflicts;
+        let before = self.sat.stats().clone();
         let (result, core) = self.sat.solve_with_assumptions(&assumptions);
-        self.charge_embedded_conflicts(conflicts_before);
+        self.charge_embedded_conflicts(&before);
         if result == SolverResult::Sat {
             self.model.last_sat = self.sat.model().to_vec();
             self.model.is_current = true;

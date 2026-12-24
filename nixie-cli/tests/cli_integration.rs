@@ -1379,6 +1379,80 @@ fn sat_seed_env_moves_an_smt_cells_trajectory_not_its_verdict() {
     );
 }
 
+/// `--stats` reported the main core's counters alone, and on two routes – the
+/// lazy one, and the eager dispatch's – a bit-vector goal is decided by the
+/// embedded engine instead: a search of a hundred conflicts printed
+/// `Conflicts: 0`. The embedded search's counters print beside the core's, on
+/// their own line in the machine output and as their own row in the human one,
+/// and only when there was such a search. The route is the knob's to choose:
+/// `NIXIE_BV_DISPATCH_UNIFIED=0` is the eager dispatch.
+#[test]
+fn stats_reports_the_embedded_bit_vector_search_beside_the_cores() {
+    // `x * y = 221` with `1 < x < y < 14` over 16 bits is unsat (221 is 13 * 17).
+    let cell = create_temp_smt2(
+        "(set-logic QF_BV)\n(declare-const x (_ BitVec 16))\n(declare-const y (_ BitVec 16))\n\
+         (assert (= (bvmul x y) (_ bv221 16)))\n(assert (bvugt x (_ bv1 16)))\n\
+         (assert (bvugt y x))\n(assert (bvult y (_ bv14 16)))\n(check-sat)\n",
+    );
+    let run = |eager: bool| {
+        let mut command = Command::new(nixie_bin());
+        if eager {
+            command.env("NIXIE_BV_DISPATCH_UNIFIED", "0");
+        }
+        let output = command
+            .arg("--stats")
+            .arg("--no-color")
+            .arg(cell.to_str().expect("temp path is valid UTF-8"))
+            .output()
+            .expect("Failed to execute nixie");
+        (
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    let field = |text: &str, line: &str, key: &str| -> u64 {
+        let line = text
+            .lines()
+            .find(|l| l.starts_with(line))
+            .unwrap_or_else(|| panic!("{line} line missing; text={text}"));
+        line.split_whitespace()
+            .find(|t| t.starts_with(key))
+            .and_then(|t| t.split('=').nth(1))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| panic!("{key} missing from {line:?}"))
+    };
+
+    let (stdout, stderr) = run(true);
+    assert_eq!(
+        field(&stderr, "; stats:", "conflicts="),
+        0,
+        "the core did not search: {stderr}"
+    );
+    let embedded = field(&stderr, "; bv-stats:", "conflicts=");
+    assert!(embedded > 0, "the embedded engine did: {stderr}");
+    assert!(field(&stderr, "; bv-stats:", "decisions=") > 0);
+    assert!(stdout.contains("unsat"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("  Embedded BV: conflicts={embedded} ")),
+        "{stdout}"
+    );
+
+    let (stdout, stderr) = run(false);
+    assert!(
+        field(&stderr, "; stats:", "conflicts=") > 0,
+        "the unified route is the core's: {stderr}"
+    );
+    assert!(
+        stderr.contains("; bv-stats: conflicts=0 decisions=0 propagations=0 restarts=0"),
+        "{stderr}"
+    );
+    assert!(stdout.contains("unsat"), "{stdout}");
+    assert!(
+        !stdout.contains("Embedded BV"),
+        "no embedded search, no row: {stdout}"
+    );
+}
+
 #[test]
 fn interactive_keeps_live_declarations_and_expands_definitions() {
     use std::io::Write;

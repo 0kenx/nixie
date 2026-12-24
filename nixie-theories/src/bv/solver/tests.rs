@@ -100,6 +100,61 @@ fn bv_mul_disjunction_incremental_stays_sat_8bit() {
     assert!(matches!(r2, TheoryResult::Sat), "a=7 branch {r2:?}");
 }
 
+/// The embedded search's counters are kept for a report, beside the budget's
+/// allowance, and survive the reset that zeroes the embedded solver's own
+/// statistics. The cell is a factoring one the engine has to search: `x * y =
+/// 221` with `1 < x < y < 14` over 16 bits has no solution (221 is 13 * 17).
+#[test]
+fn the_embedded_searchs_counters_are_kept_and_survive_a_reset() {
+    let mut solver = BvSolver::new();
+    let (x, y, product, target, one, bound) = (
+        TermId::new(1),
+        TermId::new(2),
+        TermId::new(3),
+        TermId::new(4),
+        TermId::new(5),
+        TermId::new(6),
+    );
+    solver.new_bv(x, 16);
+    solver.new_bv(y, 16);
+    solver.bv_mul(product, x, y);
+    solver.assert_const(target, 221, 16);
+    solver.assert_eq(product, target);
+    solver.assert_const(one, 1, 16);
+    solver.assert_ult(one, x);
+    solver.assert_ult(x, y);
+    solver.assert_const(bound, 14, 16);
+    solver.assert_ult(y, bound);
+    let r = solver.check().expect("check should succeed");
+    assert!(matches!(r, TheoryResult::Unsat(_)), "got {r:?}");
+    let embedded = solver.embedded_stats();
+    assert!(
+        embedded.conflicts > 0 && embedded.decisions > 0,
+        "the refutation searched: {embedded:?}"
+    );
+    let own = solver.sat.stats();
+    assert_eq!(
+        (
+            embedded.conflicts,
+            embedded.decisions,
+            embedded.propagations,
+            embedded.restarts
+        ),
+        (own.conflicts, own.decisions, own.propagations, own.restarts),
+        "after one check the ledger is the embedded solver's own count"
+    );
+    // The owning solver resets the engine once per check and again on every
+    // repair round, which zeroes its statistics; the ledger is the owner's
+    // record of the run and keeps what was searched.
+    solver.reset();
+    assert_eq!(solver.sat.stats().conflicts, 0);
+    assert_eq!(
+        solver.embedded_stats(),
+        embedded,
+        "the ledger outlives the reset"
+    );
+}
+
 #[test]
 fn bv_mul_disjunction_single_check_is_sat_8bit() {
     // The same pattern collapsed into one probe: a = x*3, a != x, a = 7.
