@@ -56,8 +56,10 @@ unseeded arm's directory is seed_none/), and beside them:
 
 Exit codes:
   1  if any *soundness* disagreement (nixie sat where z3 unsat, or vice-versa)
-     is found – this gates a PR. Timeouts/unknown are not soundness failures.
-     With --seeds, in any arm – and also if two arms decided one cell
+     is found – this gates a PR. Timeouts/unknown are not soundness failures;
+     a crash is (any exit but 0 and the cap's: the solver stopped without an
+     answer, whatever it printed first). With --seeds, in any arm – and also
+     if two arms decided one cell
      differently, which is a wrong verdict with no oracle needed (on the
      pinned sample every cell has a decisive z3 verdict, so a split is a
      disagreement there too; the check is for a cell z3 leaves open, and for
@@ -127,7 +129,15 @@ def parse_status(text: str, rc: int, dt: float, timeout: float) -> str:
     # No explicit verdict + killed by timeout => "timeout". Keep all verdicts
     # lowercase so the summary's set-membership checks are case-consistent.
     if res == "unknown" and (rc == 124 or dt >= timeout - 0.05):
-        res = "timeout"
+        return "timeout"
+    # A process that stopped any other way than by answering or by the cap
+    # did not answer, whatever it printed first: a solver that aborts after
+    # its verdict line is a crash with a verdict beside it, and the verdict
+    # must not hide it.  (Until 2026-12-25 this was filed as `unknown`, and
+    # so counted among the undecided: the near-limit crashes of that day's
+    # study were invisible here.)  The exit code is in the row.
+    if rc != 0:
+        return "crash"
     return res
 
 
@@ -477,11 +487,12 @@ def run_arm(args, cmd, insts, seed, outdir):
     fam_bad, fam_counts = _families(rows)
     _flush(outdir, rows)
     unsound = [r for r in rows if r["soundness_bad"]]
+    crashed = [r for r in rows if r["res"] == "crash"]
     (outdir / "unsound.json").write_text(json.dumps(unsound, indent=2))
     (outdir / "families.json").write_text(json.dumps(fam_counts, indent=2, default=dict))
     summary = _summary(rows, args, fam_counts)
     (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
-    _print_summary(summary, unsound, fam_counts, outdir)
+    _print_summary(summary, unsound, crashed, fam_counts, outdir)
     return rows, summary
 
 
@@ -525,6 +536,9 @@ def _cross_seed(arms):
         "decisive": sum(len(by) for by in by_cell.values()),
         "disagree_z3": wrong,
         "split_cells": split,
+        "crash": sum(summ.get("crash", 0) for _, _, summ in arms),
+        "crashed": [{"path": r["path"], "arm": arm_name(s)} for s, rows_, _ in arms
+                    for r in rows_ if r["res"] == "crash"],
         "decided_by_any": len(by_cell),
         "never_decided": never,
         "decided_by_k_arms": {str(k): n for k, n in
@@ -548,10 +562,10 @@ def _cross_seed(arms):
 
 def _print_cross(c, root):
     print(f"\n{'=' * 78}\n# ACROSS ARMS  ({len(c['seeds'])} arms: {', '.join(c['seeds'])})")
-    print("arm    solved agree disagree unknown  models valid/total  invalid")
+    print("arm    solved agree disagree unknown  crash  models valid/total  invalid")
     for a, s in c["arms"].items():
         line = (f"{a:<6} {s['solved']:>6} {s['agree_z3']:>5} "
-                f"{s['disagree_soundness']:>9} {s['timeout_or_unknown']:>7}")
+                f"{s['disagree_soundness']:>9} {s['timeout_or_unknown']:>7} {s.get('crash', 0):>6}")
         if "sat_model_valid" in s:
             line += f"  {s['sat_model_valid']:>9}/{s['sat_total']:<6}  {s['sat_model_invalid']}"
         print(line)
@@ -638,7 +652,7 @@ def main():
 
     if not seeds:
         rows, summary = run_arm(args, cmd, insts, None, outdir)
-        exit_code = 1 if summary["disagree_soundness"] else 0
+        exit_code = 1 if summary["disagree_soundness"] or summary["crash"] else 0
         if args.baseline:
             if (reg := _regression(args.baseline, summary, rows)):
                 _print_regression(reg)
@@ -653,7 +667,7 @@ def main():
     cross = _cross_seed(arms)
     (outdir / "seeds.json").write_text(json.dumps(cross, indent=2))
     _print_cross(cross, outdir)
-    exit_code = 1 if cross["disagree_z3"] or cross["split_cells"] else 0
+    exit_code = 1 if cross["disagree_z3"] or cross["split_cells"] or cross["crash"] else 0
     if args.baseline:
         bl = json.loads(Path(args.baseline).read_text())
         want = bl.get("seed")   # absent or null: an unseeded run
@@ -683,10 +697,11 @@ def _summary(rows, args, fam_counts):
     agree = sum(1 for r in rows if r["res"] == r["z3_res"])
     disagree = sum(1 for r in rows if r["soundness_bad"])
     to = sum(1 for r in rows if r["res"] in ("timeout", "unknown"))
+    crash = sum(1 for r in rows if r["res"] == "crash")
     par2 = sum(r["s"] if r["res"] in ("sat", "unsat") else 2 * args.timeout for r in rows)
     s = {"label": args.label, "n": len(rows), "solved": solved,
          "agree_z3": agree, "disagree_soundness": disagree,
-         "timeout_or_unknown": to, "par2": round(par2, 2),
+         "timeout_or_unknown": to, "crash": crash, "par2": round(par2, 2),
          "seed": rows[0]["seed"] if rows else None}
     # sat-direction trust breakdown (only meaningful with model validation)
     sat_rows = [r for r in rows if r["res"] == "sat"]
@@ -724,10 +739,13 @@ def _regression(baseline_path, summary, rows):
         msgs.append(f"agree_z3 regressed: {bl.get('agree_z3')} -> {summary['agree_z3']}")
     if summary["disagree_soundness"] > bl.get("disagree_soundness", 0):
         msgs.append(f"disagree_soundness increased: {bl.get('disagree_soundness')} -> {summary['disagree_soundness']}")
+    if summary.get("crash", 0) > bl.get("crash", 0):
+        msgs.append(f"crashes: {bl.get('crash', 0)} -> {summary.get('crash', 0)} (a baseline without the "
+                    "count predates it and reads as 0)")
     return msgs
 
 
-def _print_summary(summary, unsound, fam_counts, outdir):
+def _print_summary(summary, unsound, crashed, fam_counts, outdir):
     print("\n# SUMMARY")
     if "trusted_total" in summary:
         # trusted_total is the primary, honest number: what the solver can
@@ -741,7 +759,10 @@ def _print_summary(summary, unsound, fam_counts, outdir):
         print(f"solved={summary['solved']} agree_z3={summary['agree_z3']} "
               f"(bare gate; run --validate-models for the trusted_total headline)")
     print(f"  disagree(soundness)={summary['disagree_soundness']} "
-          f"timeout/unknown={summary['timeout_or_unknown']} par2={summary['par2']:.2f}")
+          f"timeout/unknown={summary['timeout_or_unknown']} crash={summary['crash']} "
+          f"par2={summary['par2']:.2f}")
+    for r in crashed:
+        print(f"  *CRASH* rc={r['rc']} {r['path']}")
     if "sat_model_valid" in summary:
         print(f"  sat: total={summary['sat_total']} model_valid={summary['sat_model_valid']} "
               f"model_invalid={summary['sat_model_invalid']} emit_failed={summary['sat_model_emit_failed']} "

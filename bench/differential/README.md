@@ -88,12 +88,20 @@ Outputs land in `bench/differential/results/<label>/`:
 
 The script exits **non-zero on any soundness disagreement** (nixie `sat` where z3
 `unsat`, or vice-versa). Timeouts / `unknown` are not soundness failures and do
-not fail the gate. With `--seeds`, a disagreement in any arm fails it, and so
+not fail the gate. A **crash** does: a cell on which the solver exited any way
+but 0 and the cap's is `crash` in `results.jsonl` (with its exit code), is
+counted as `crash` in `summary.json` and printed as `*CRASH*`, and fails the
+run with exit 1 in any arm, whatever it printed before it stopped. (Until
+2026-12-25 a crash was filed as `unknown` and sat among the undecided:
+`agent/memory/studies/2026-12-25-near-limit-constants.md`.) With `--seeds`, a
+disagreement in any arm fails it, and so
 does **a cell two arms decided differently** – a wrong verdict that needs no
 oracle. (On the pinned sample every cell has a decisive z3 verdict, so a split
 is a disagreement there too; the check is for a sample with an open cell, and
 for a run without z3.) With `--baseline`, it also exits `2` on a completeness
-regression – against the arm of the baseline's own seed.
+regression – against the arm of the baseline's own seed – and on a crash the
+baseline did not have (a baseline without the count predates it and reads as
+0).
 
 The harness has unit checks that need neither the corpus nor z3 – the seed
 list, an arm's environment, the cross-arm analysis, and both run paths against
