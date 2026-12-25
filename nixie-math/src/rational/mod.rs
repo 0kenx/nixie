@@ -10,6 +10,10 @@ use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::{Euclid, One, Signed, Zero};
 
+/// Rounding of 64-bit rationals, which the dependency's own overflow near the
+/// limits of the type ([`r64`]).
+pub mod r64;
+
 /// Compare two rationals and return their ordering.
 #[inline]
 pub fn cmp(a: &BigRational, b: &BigRational) -> Ordering {

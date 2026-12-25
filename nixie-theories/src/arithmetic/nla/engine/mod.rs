@@ -63,6 +63,7 @@ use super::linearize::{LinAtom, LinAtomKind, Linearization, Monic};
 use super::monomial_bounds::{self, Interval, PropOutcome};
 use super::{NlaConfig, checked_add_r64, checked_mul_r64, checked_recip_r64};
 use crate::prelude::*;
+use nixie_math::rational::r64;
 use num_bigint::BigInt;
 use num_rational::Rational64;
 use num_traits::{One, Zero};
@@ -273,11 +274,11 @@ impl<'a> NlaEngine<'a> {
             // Every variable here is integral, so `v < r` is `v <= ceil(r) - 1`
             // and `v > r` is `v >= floor(r) + 1`.
             LinAtomKind::Lt => {
-                let tightened = checked_add_r64(value.ceil(), -Rational64::one())?;
+                let tightened = checked_add_r64(r64::ceil(value), -Rational64::one())?;
                 self.lia.tighten_upper(v, tightened, NLA_REASON);
             }
             LinAtomKind::Gt => {
-                let tightened = checked_add_r64(value.floor(), Rational64::one())?;
+                let tightened = checked_add_r64(r64::floor(value), Rational64::one())?;
                 self.lia.tighten_lower(v, tightened, NLA_REASON);
             }
         }

@@ -29,6 +29,7 @@
 //! the search, never produce a wrong answer.
 
 use crate::prelude::*;
+use nixie_math::rational::r64;
 use num_bigint::BigInt;
 use num_rational::Rational64;
 use num_traits::{ToPrimitive, Zero};
@@ -1028,7 +1029,7 @@ impl<'a> CdclSolver<'a> {
         for (&t, &vid) in &self.var {
             let val = self.captured_value(vid);
             if !val.is_integer() {
-                return Some((t, val.floor()));
+                return Some((t, r64::floor(val)));
             }
         }
         None

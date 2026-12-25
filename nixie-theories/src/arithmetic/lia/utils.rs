@@ -7,6 +7,7 @@ use super::types::{IntBound, LiaSolver};
 #[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::error::Result;
+use nixie_math::rational::r64;
 use num_rational::Rational64;
 
 impl LiaSolver {
@@ -30,8 +31,8 @@ impl LiaSolver {
             // we can tighten bounds
             if !value.is_integer() {
                 // The integer value must be either floor or ceil
-                let floor_val = value.floor().to_integer();
-                let _ceil_val = value.ceil().to_integer();
+                let floor_val = r64::floor_i64(value);
+                let _ceil_val = r64::ceil_i64(value);
 
                 // Check current bounds
                 let current_bound = self.int_vars.get(&var);
@@ -143,8 +144,9 @@ impl LiaSolver {
 
             // If scores are equal, compare fractionality (closer to 0.5 is better)
             use num_traits::sign::Signed;
-            let frac_a = (a.1 - a.1.floor()).abs();
-            let frac_b = (b.1 - b.1.floor()).abs();
+            // The fractional part is non-negative, so the absolute value is it.
+            let frac_a = r64::frac(a.1);
+            let frac_b = r64::frac(b.1);
 
             let dist_a = (frac_a - Rational64::new(1, 2)).abs();
             let dist_b = (frac_b - Rational64::new(1, 2)).abs();

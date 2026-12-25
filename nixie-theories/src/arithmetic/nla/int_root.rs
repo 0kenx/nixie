@@ -31,6 +31,7 @@
 //! clamped: a weaker bound is always sound, a wrong one never is.
 
 use super::monomial_bounds::{Bound, Interval};
+use nixie_math::rational::r64;
 use num_bigint::BigInt;
 use num_rational::Rational64;
 use num_traits::{One, Signed, Zero};
@@ -107,12 +108,12 @@ fn to_rational(n: &BigInt) -> Option<Rational64> {
 
 /// The floor of a rational, as an exact integer.
 fn floor_int(r: Rational64) -> BigInt {
-    BigInt::from(r.floor().to_integer())
+    BigInt::from(r64::floor_i64(r))
 }
 
 /// The ceiling of a rational, as an exact integer.
 fn ceil_int(r: Rational64) -> BigInt {
-    BigInt::from(r.ceil().to_integer())
+    BigInt::from(r64::ceil_i64(r))
 }
 
 /// The interval `x` must lie in, given `v = x^e` and `v`'s interval, over the

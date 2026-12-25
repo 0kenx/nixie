@@ -7,6 +7,7 @@ use super::types::{CutInfo, LiaSolver};
 #[cfg(not(feature = "std"))]
 use crate::prelude::*;
 use nixie_core::error::Result;
+use nixie_math::rational::r64;
 use num_rational::Rational64;
 
 use super::super::delta::DeltaRational;
@@ -95,7 +96,7 @@ impl LiaSolver {
             .keys()
             .map(|&var| {
                 let value = self.simplex.value(var);
-                value.round().to_integer()
+                r64::round_i64(value)
             })
             .collect()
     }
@@ -106,7 +107,7 @@ impl LiaSolver {
             .keys()
             .map(|&var| {
                 let value = self.simplex.value(var);
-                value.floor().to_integer()
+                r64::floor_i64(value)
             })
             .collect()
     }

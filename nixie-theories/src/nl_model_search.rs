@@ -41,7 +41,10 @@
 //! Reference: `theory_arith_nl.h::process_non_linear`, `check_monomial_assignments`,
 //! `find_nl_var_for_branching`.
 
+use crate::arithmetic::nla::checked_neg_r64;
+use crate::arithmetic::simplex::{checked_add_r64, checked_mul_r64};
 use crate::prelude::*;
+use nixie_math::rational::r64;
 use num_bigint::BigInt;
 use num_rational::{BigRational, Rational64};
 use num_traits::{ToPrimitive, Zero};
@@ -323,9 +326,9 @@ fn nia_search_core_on_worker(
     let center: HashMap<TermId, i64> = s
         .var
         .iter()
-        .filter_map(|(&t, &v)| {
+        .map(|(&t, &v)| {
             let rv = s.simplex.value(v);
-            num_traits::ToPrimitive::to_i64(&rv.round()).map(|i| (t, i))
+            (t, r64::round_i64(rv))
         })
         .collect();
     let center = (!center.is_empty()).then_some(center);
@@ -838,7 +841,7 @@ impl<'a> Relaxation<'a> {
         for &(lhs, rhs, cmp) in atoms {
             let mut e = s.translate(lhs)?;
             let r = s.translate(rhs)?;
-            add_expr_scaled(&mut e, &r, Rational64::from_integer(-1));
+            add_expr_scaled(&mut e, &r, Rational64::from_integer(-1))?;
             match cmp {
                 Cmp::Ge => s.simplex.add_ge(e, REASON),
                 Cmp::Le => s.simplex.add_le(e, REASON),
@@ -862,13 +865,13 @@ impl<'a> Relaxation<'a> {
             TermKind::Add(args) => {
                 let mut acc = LinExpr::constant(Rational64::zero());
                 for &a in args {
-                    add_expr_scaled(&mut acc, &self.translate(a)?, Rational64::from_integer(1));
+                    add_expr_scaled(&mut acc, &self.translate(a)?, Rational64::from_integer(1))?;
                 }
                 Some(acc)
             }
             TermKind::Sub(a, b) => {
                 let mut e = self.translate(*a)?;
-                add_expr_scaled(&mut e, &self.translate(*b)?, Rational64::from_integer(-1));
+                add_expr_scaled(&mut e, &self.translate(*b)?, Rational64::from_integer(-1))?;
                 Some(e)
             }
             TermKind::Mul(args) => self.translate_mul(args),
@@ -1320,16 +1323,17 @@ impl<'a> Relaxation<'a> {
         let kn = k.to_i64()?;
         let cn = constant.to_i64()?;
         // k·v + c REL 0  ⇔  v REL' (−c/k) with the direction flipped when k<0.
-        let bound = Rational64::from_integer(-cn) / Rational64::from_integer(kn);
+        let neg_c = checked_neg_r64(Rational64::from_integer(cn))?;
+        let bound = neg_c / Rational64::from_integer(kn);
         // Integer-tighten: v ≥ b ⇒ v ≥ ⌈b⌉; v ≤ b ⇒ v ≤ ⌊b⌋; strict moves one.
         let lower = if k > BigInt::from(0) { ge } else { !ge };
         let c = match (lower, strict) {
             // v ≥ b ⇔ v ≥ ⌈b⌉;  v > b ⇔ v ≥ ⌊b⌋+1  (v integer);
             // v ≤ b ⇔ v ≤ ⌊b⌋;  v < b ⇔ v ≤ ⌈b⌉−1.
-            (true, false) => bound.ceil(),
-            (true, true) => bound.floor() + Rational64::from_integer(1),
-            (false, false) => bound.floor(),
-            (false, true) => bound.ceil() - Rational64::from_integer(1),
+            (true, false) => r64::ceil(bound),
+            (true, true) => checked_add_r64(r64::floor(bound), Rational64::from_integer(1))?,
+            (false, false) => r64::floor(bound),
+            (false, true) => checked_sub_r64(r64::ceil(bound), Rational64::from_integer(1))?,
         };
         Some((var, lower, c))
     }
@@ -1584,7 +1588,7 @@ impl<'a> Relaxation<'a> {
     fn diff_expr(&mut self, a: TermId, b: TermId) -> Option<LinExpr> {
         let mut e = self.translate(a)?;
         let r = self.translate(b)?;
-        add_expr_scaled(&mut e, &r, Rational64::from_integer(-1));
+        add_expr_scaled(&mut e, &r, Rational64::from_integer(-1))?;
         Some(e)
     }
 
@@ -1627,7 +1631,7 @@ impl<'a> Relaxation<'a> {
             let rounded = if r.is_integer() {
                 r64_to_big(r)
             } else {
-                r64_to_big(r.floor())
+                r64_to_big(r64::floor(r))
             };
             env.insert(*v, rounded);
         }
@@ -1794,7 +1798,7 @@ impl<'a> Relaxation<'a> {
             let rounded = if r.is_integer() {
                 r64_to_big(r)
             } else {
-                r64_to_big(r.floor())
+                r64_to_big(r64::floor(r))
             };
             env.insert(*v, rounded);
         }
@@ -1830,8 +1834,8 @@ impl<'a> Relaxation<'a> {
             let val = self.simplex.value(self.var[&v]);
             return Some(Branch::FloorCeil {
                 var: v,
-                floor: val.floor(),
-                ceil: val.ceil(),
+                floor: r64::floor(val),
+                ceil: r64::ceil(val),
             });
         }
         // All integer variables are integral, yet the concrete check fails and
@@ -1893,11 +1897,24 @@ impl<'a> Relaxation<'a> {
     }
 }
 
-fn add_expr_scaled(acc: &mut LinExpr, other: &LinExpr, scale: Rational64) {
+/// `acc + scale · other`, or `None` when a coefficient or the constant leaves
+/// the 64-bit rationals.  Every caller returns an `Option` and takes `None` as
+/// "no relaxation of this atom", the honest `unknown`; the unchecked addition
+/// overflowed instead (a left side near `i64::MIN` against a right side near
+/// `i64::MAX`: the larger family of the near-limit crashes, see
+/// `studies/2026-12-25-near-limit-constants.md`).
+fn add_expr_scaled(acc: &mut LinExpr, other: &LinExpr, scale: Rational64) -> Option<()> {
     for &(v, c) in &other.terms {
-        acc.add_term(v, c * scale);
+        let scaled = checked_mul_r64(c, scale)?;
+        match acc.terms.iter_mut().find(|(w, _)| *w == v) {
+            Some(slot) => slot.1 = checked_add_r64(slot.1, scaled)?,
+            None => acc.terms.push((v, scaled)),
+        }
     }
-    acc.add_constant(other.constant * scale);
+    acc.terms.retain(|(_, c)| !c.is_zero());
+    let scaled = checked_mul_r64(other.constant, scale)?;
+    acc.constant = checked_add_r64(acc.constant, scaled)?;
+    Some(())
 }
 
 const ENUM_BUDGET: u64 = 1_000_000;
@@ -1973,7 +1990,11 @@ fn bounded_concrete_search(
             if hi < lo {
                 return None; // contradictory unit bounds
             }
-            tight_product = tight_product.saturating_mul((hi - lo + 1) as u64);
+            // `hi >= lo` here; the span saturates rather than wrapping at the
+            // limits of the type.
+            tight_product = tight_product.saturating_mul(
+                u64::try_from(hi.saturating_sub(lo).saturating_add(1)).unwrap_or(u64::MAX),
+            );
             if tight_product > ENUM_BUDGET {
                 return None;
             }
@@ -2014,8 +2035,10 @@ fn bounded_concrete_search(
             None => {
                 let half = ((width as i64) - 1) / 2;
                 let c = center.and_then(|m| m.get(&v).copied()).unwrap_or(lo);
-                let lo = c - half;
-                lo + (width as i64) - 1
+                // A window that runs off either end of the type is no window:
+                // decline the enumeration rather than wrap.
+                let lo = c.checked_sub(half)?;
+                lo.checked_add(width as i64)?.checked_sub(1)?
             }
         };
         domains.push((v, lo, hi));

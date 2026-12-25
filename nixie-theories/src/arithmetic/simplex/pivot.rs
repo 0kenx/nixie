@@ -3,6 +3,7 @@
 //! (issue #64).
 
 use super::*;
+use nixie_math::rational::r64;
 
 impl Simplex {
     /// Bland's-rule entering choice: the smallest-indexed eligible non-basic
@@ -1434,19 +1435,15 @@ impl Simplex {
         if val.real.is_integer() {
             return;
         }
-        // Checked: the fractional-part subtraction itself can overflow at
-        // wide magnitudes – decline (sound skip) instead of panicking in
-        // debug / wrapping in release.
-        let Some(r) = checked_sub_r64(val.real, val.real.floor()) else {
-            return;
-        };
+        // The fractional part is a remainder: nothing here can overflow,
+        // where `floor` and the subtraction after it both could at wide
+        // magnitudes.
+        let r = r64::frac(val.real);
         for (j, coef) in row.terms.iter().copied() {
             if !is_int(j) || coef.is_integer() {
                 continue;
             }
-            let Some(alpha) = checked_sub_r64(coef, coef.floor()) else {
-                continue;
-            };
+            let alpha = r64::frac(coef);
             let Some((dp, dm)) = Self::patching_deltas(&r, &alpha) else {
                 continue;
             };

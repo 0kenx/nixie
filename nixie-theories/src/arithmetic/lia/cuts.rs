@@ -20,6 +20,7 @@ use super::helpers::gcd;
 use super::types::LiaSolver;
 #[cfg(not(feature = "std"))]
 use crate::prelude::*;
+use nixie_math::rational::r64;
 use num_rational::Rational64;
 use num_traits::{One, Zero};
 
@@ -80,7 +81,7 @@ impl LiaSolver {
         }
 
         let bar = self.simplex.value(var);
-        let f0 = bar - bar.floor();
+        let f0 = r64::frac(bar);
         if f0.is_zero() {
             return None; // already integral: nothing to cut
         }
@@ -163,9 +164,9 @@ impl LiaSolver {
                 if !is_int {
                     return None;
                 }
-                bar_a - bar_a.floor() // f_j ∈ [0,1)
+                r64::frac(bar_a) // f_j ∈ [0,1)
             } else if is_int {
-                let fj = bar_a - bar_a.floor();
+                let fj = r64::frac(bar_a);
                 if fj <= f0 {
                     checked_div_r64(fj, f0)?
                 } else {

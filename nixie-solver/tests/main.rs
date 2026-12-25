@@ -231,6 +231,8 @@ mod model_rows_without_array_rendering;
 mod model_soundness_regressions;
 #[path = "native_sequences.rs"]
 mod native_sequences;
+#[path = "near_limit_literal_regressions.rs"]
+mod near_limit_literal_regressions;
 #[path = "negated_quantifier_soundness.rs"]
 mod negated_quantifier_soundness;
 #[path = "nia_disjunctive_dispatch.rs"]

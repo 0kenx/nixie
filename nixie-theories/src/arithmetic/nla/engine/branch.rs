@@ -25,10 +25,10 @@
 //! produce a wrong `unsat`, so the discipline is a `bool` threaded through the
 //! loop rather than something inferred at the end.
 
-use super::super::super::simplex::{LinExpr, VarId};
-use super::super::checked_add_r64;
+use super::super::super::simplex::{LinExpr, VarId, checked_sub_r64};
 use super::super::lemmas::{self, Lemma, LemmaScope, Sign};
 use super::super::linearize::{LinAtom, LinAtomKind, Monic};
+use super::super::{checked_add_r64, checked_neg_r64};
 use super::{NLA_REASON, NlaEngine, NodeOutcome};
 use crate::prelude::*;
 use num_rational::Rational64;
@@ -42,7 +42,8 @@ impl NlaEngine<'_> {
     /// Consumes one node from the budget. Prefers a sign split on a factor
     /// whose sign the current bounds leave open, because the sign context is
     /// what unlocks the basics / order / monotonicity lemma families; failing
-    /// that, splits a factor's value at its model point.
+    /// that, splits a factor's value at its model point.  A point the search
+    /// has grown past [`MAX_SPLIT_POINT`] concedes the node: see the constant.
     pub(super) fn branch(
         &mut self,
         violated: &[usize],
@@ -54,13 +55,21 @@ impl NlaEngine<'_> {
         if let Some(cases) = self.divisor_cases(violated) {
             return self.split(&cases, depth, None);
         }
-        if let Some(x) = self.sign_unfixed_factor(violated) {
-            return self.split(&self.sign_cases(x), depth, Some(x));
+        if let Some(x) = self.sign_unfixed_factor(violated)
+            && let Some(cases) = self.sign_cases(x)
+        {
+            return self.split(&cases, depth, Some(x));
         }
         let Some((v, k)) = self.widest_factor(violated, model) else {
             return NodeOutcome::Unknown;
         };
-        self.split(&self.value_cases(v, k), depth, None)
+        if k.numer().unsigned_abs() > MAX_SPLIT_POINT || *k.denom() > MAX_SPLIT_POINT as i64 {
+            return NodeOutcome::Unknown;
+        }
+        let Some(cases) = self.value_cases(v, k) else {
+            return NodeOutcome::Unknown;
+        };
+        self.split(&cases, depth, None)
     }
 
     /// The cases of a divisor split (issue #100): a violated monic of two
@@ -115,12 +124,9 @@ impl NlaEngine<'_> {
                 if f == 0 || c % f != 0 {
                     return Some(Vec::new());
                 }
+                let fixed = bound_atom(other, LinAtomKind::Eq, Rational64::from_integer(c / f))?;
                 return Some(vec![BranchCase {
-                    atoms: vec![bound_atom(
-                        other,
-                        LinAtomKind::Eq,
-                        Rational64::from_integer(c / f),
-                    )],
+                    atoms: vec![fixed],
                     sign: None,
                 }]);
             }
@@ -144,11 +150,10 @@ impl NlaEngine<'_> {
             for d in divisors {
                 for sign in [1i64, -1] {
                     let (dx, dy) = (sign * d, sign * (c / d));
+                    let x_case = bound_atom(x, LinAtomKind::Eq, Rational64::from_integer(dx))?;
+                    let y_case = bound_atom(y, LinAtomKind::Eq, Rational64::from_integer(dy))?;
                     cases.push(BranchCase {
-                        atoms: vec![
-                            bound_atom(x, LinAtomKind::Eq, Rational64::from_integer(dx)),
-                            bound_atom(y, LinAtomKind::Eq, Rational64::from_integer(dy)),
-                        ],
+                        atoms: vec![x_case, y_case],
                         sign: None,
                     });
                 }
@@ -173,40 +178,49 @@ impl NlaEngine<'_> {
     /// The three cases of a sign split on `x`, each a conjunction of atoms.
     ///
     /// `x <= -1 ∨ x = 0 ∨ x >= 1` covers `Z`: strictly between `-1` and `1`
-    /// the only integer is `0`.
-    fn sign_cases(&self, x: VarId) -> Vec<BranchCase> {
-        let neg_one = -Rational64::one();
-        vec![
+    /// the only integer is `0`.  `None` cannot happen for these three points;
+    /// the constructor is fallible for the same reason everywhere (see
+    /// [`bound_atom`]), and a caller that cannot build its cases has no
+    /// split.
+    fn sign_cases(&self, x: VarId) -> Option<Vec<BranchCase>> {
+        let neg_one = Rational64::from_integer(-1);
+        let below = bound_atom(x, LinAtomKind::Le, neg_one)?;
+        let zero = bound_atom(x, LinAtomKind::Eq, Rational64::zero())?;
+        let above = bound_atom(x, LinAtomKind::Ge, Rational64::one())?;
+        Some(vec![
             BranchCase {
-                atoms: vec![bound_atom(x, LinAtomKind::Le, neg_one)],
+                atoms: vec![below],
                 sign: Some(Sign::Neg),
             },
             BranchCase {
-                atoms: vec![bound_atom(x, LinAtomKind::Eq, Rational64::zero())],
+                atoms: vec![zero],
                 sign: None,
             },
             BranchCase {
-                atoms: vec![bound_atom(x, LinAtomKind::Ge, Rational64::one())],
+                atoms: vec![above],
                 sign: Some(Sign::Pos),
             },
-        ]
+        ])
     }
 
     /// The two cases of a value split on `v` at integral `k`: `v <= k` and
-    /// `v >= k + 1`, which covers `Z`.
-    fn value_cases(&self, v: VarId, k: Rational64) -> Vec<BranchCase> {
-        vec![
+    /// `v >= k+1`.  `None` when `k` has no negation or no successor in range;
+    /// [`MAX_SPLIT_POINT`] keeps every point the search chooses well inside.
+    fn value_cases(&self, v: VarId, k: Rational64) -> Option<Vec<BranchCase>> {
+        let lower = bound_atom(v, LinAtomKind::Le, k)?;
+        let next = checked_add_r64(k, Rational64::one())?;
+        let upper = bound_atom(v, LinAtomKind::Ge, next)?;
+        Some(vec![
             BranchCase {
-                atoms: vec![bound_atom(v, LinAtomKind::Le, k)],
+                atoms: vec![lower],
                 sign: None,
             },
             BranchCase {
-                atoms: vec![bound_atom(v, LinAtomKind::Ge, k + Rational64::one())],
+                atoms: vec![upper],
                 sign: None,
             },
-        ]
+        ])
     }
-
     /// Explore every case under its own scope and combine the answers.
     ///
     /// `Sat` in any case wins outright. `Refuted` needs every case refuted –
@@ -521,7 +535,11 @@ impl NlaEngine<'_> {
             self.lia.bound_lower(solver_var),
             self.lia.bound_upper(solver_var),
         ) {
-            (Some((lo, _)), Some((hi, _))) => Width::Finite(hi - lo),
+            // A width that does not fit in the rationals is wider than any
+            // that does: for branch selection that is the unbounded case.
+            (Some((lo, _)), Some((hi, _))) => {
+                checked_sub_r64(hi, lo).map_or(Width::Infinite, Width::Finite)
+            }
             _ => Width::Infinite,
         }
     }
@@ -531,6 +549,21 @@ impl NlaEngine<'_> {
 /// division runs to its square root, 31 623 steps, and at most 1 348
 /// positive divisors come out of it.
 const DIVISOR_CAP: u64 = 1_000_000_000;
+
+/// The largest magnitude, in numerator or denominator, of a point at which a
+/// value split is still made.
+///
+/// A split point is the model's value for a factor, and on a goal of unbounded
+/// factors each split can push the next model's values up by the ratio of the
+/// coefficients: on a VeryMax termination goal whose largest constant is 51,
+/// twenty-five value splits took one factor from that range to above 2^60,
+/// and the width of its interval overflowed the 64-bit rationals the engine
+/// computes with.  Nothing in such a search converges - the values would have
+/// to keep growing for every node to close - so the node concedes (`Unknown`)
+/// instead, the answer the search would have reached after its budget.
+/// 2^48 leaves fifteen bits of headroom above the point for every product
+/// the engine forms with it, and sits far above any constant these goals name.
+const MAX_SPLIT_POINT: u64 = 1 << 48;
 
 /// One case of a split: the atoms that define it, plus the sign premise it
 /// establishes (when it establishes one).
@@ -552,11 +585,12 @@ enum Width {
     Infinite,
 }
 
-/// `v ⋈ value`, as an atom over the expression `v - value`.
-fn bound_atom(v: VarId, kind: LinAtomKind, value: Rational64) -> LinAtom {
+/// `v ⋈ value`, as an atom over the expression `v - value`; `None` when
+/// `value` has no negation in range.
+fn bound_atom(v: VarId, kind: LinAtomKind, value: Rational64) -> Option<LinAtom> {
     let mut expr = LinExpr::var(v);
-    expr.add_constant(-value);
-    LinAtom { expr, kind }
+    expr.add_constant(checked_neg_r64(value)?);
+    Some(LinAtom { expr, kind })
 }
 
 /// `expr` with `delta` added to its constant, or `None` on overflow.
