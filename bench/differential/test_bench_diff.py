@@ -38,6 +38,9 @@ if seen:
         f.write(os.environ.get("{bd.SEED_VAR}", "<unset>") + "\\n")
 if "slow" in text:
     time.sleep(30)
+if "abort" in text:
+    print("unsat", flush=True)   # a verdict beside the crash: must not hide it
+    os.abort()
 seed = os.environ.get("{bd.SEED_VAR}")
 print("sat" if seed is not None and int(seed) % 2 else "unsat")
 '''
@@ -275,6 +278,35 @@ class EndToEnd(unittest.TestCase):
         results = [json.loads(l) for l in (self.root / "out" / "results.jsonl").read_text().splitlines()]
         self.assertEqual(sorted(r["res"] for r in results), ["timeout", "unsat"])
         self.assertEqual(self.load("summary.json")["timeout_or_unknown"], 1)
+
+    def test_a_crash_is_a_crash_whatever_it_printed_and_fails_the_run(self):
+        (self.root / "corpus" / "even_c.smt2").write_text("; abort cell\n(assert false)")
+        code, printed = self.run_main()
+        self.assertEqual(code, 1, "a crash is not an undecided cell")
+        results = [json.loads(l) for l in (self.root / "out" / "results.jsonl").read_text().splitlines()]
+        self.assertEqual(sorted(r["res"] for r in results), ["crash", "unsat", "unsat"])
+        crashed = [r for r in results if r["res"] == "crash"][0]
+        self.assertNotEqual(crashed["rc"], 0)
+        s = self.load("summary.json")
+        self.assertEqual((s["crash"], s["timeout_or_unknown"], s["solved"]), (1, 0, 2))
+        self.assertIn("*CRASH*", printed)
+        self.assertEqual(self.run_main("--seeds", "1")[0], 1, "and the seeded run with it")
+        self.assertEqual(self.load("seeds.json")["crash"], 2)
+
+    def test_the_baseline_names_a_new_crash(self):
+        self.run_main("--out", str(self.root / "base"))
+        (self.root / "corpus" / "even_c.smt2").write_text("; abort cell\n(assert false)")
+        code, printed = self.run_main("--baseline", str(self.root / "base" / "summary.json"))
+        self.assertEqual(code, 2)
+        self.assertIn("crashes: 0 -> 1", printed)
+
+    def test_a_crash_counted_by_parse_status(self):
+        self.assertEqual(bd.parse_status("unsat\n", -6, 0.2, 10), "crash")
+        self.assertEqual(bd.parse_status("", 134, 0.2, 10), "crash")
+        self.assertEqual(bd.parse_status("", 1, 0.2, 10), "crash")
+        self.assertEqual(bd.parse_status("unknown\n", 0, 0.2, 10), "unknown")
+        self.assertEqual(bd.parse_status("", 124, 10.0, 10), "timeout")
+        self.assertEqual(bd.parse_status("sat\n", 0, 0.2, 10), "sat")
 
     def test_the_baseline_is_compared_with_the_arm_of_its_own_seed(self):
         self.run_main("--seeds", "1")            # unseeded arm: 1 agree, 2 wrong; arm 1: 2 agree, 1 wrong

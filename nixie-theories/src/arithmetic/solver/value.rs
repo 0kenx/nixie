@@ -3,6 +3,7 @@
 //! (issue #64).
 
 use super::*;
+use nixie_math::rational::r64;
 
 impl ArithSolver {
     /// The leaf's value of a REAL term variable the last check snapshotted
@@ -151,7 +152,7 @@ impl ArithSolver {
                         .checked_add(1)
                         .map(Rational64::from_integer)
                 } else {
-                    Some(Rational64::from_integer(real_val.ceil().to_integer()))
+                    Some(r64::ceil(real_val))
                 }
             } else if dval.delta.is_negative() {
                 // x < r implies x <= floor(r) for integers
@@ -163,7 +164,7 @@ impl ArithSolver {
                         .checked_sub(1)
                         .map(Rational64::from_integer)
                 } else {
-                    Some(Rational64::from_integer(real_val.floor().to_integer()))
+                    Some(r64::floor(real_val))
                 }
             } else {
                 // No strict bound, just return the value

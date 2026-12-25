@@ -12,6 +12,7 @@
 use crate::prelude::*;
 use core::cmp::Ordering;
 use core::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
+use nixie_math::rational::r64;
 use num_rational::Rational64;
 use num_traits::{One, ToPrimitive, Zero};
 
@@ -109,7 +110,7 @@ impl DeltaRational {
     /// Get the floor (largest integer <= this value)
     #[must_use]
     pub fn floor(&self) -> i64 {
-        let real_floor = self.real.floor().to_integer();
+        let real_floor = r64::floor_i64(self.real);
         // If real is exactly an integer and delta is negative, floor is real - 1
         if self.real.fract().is_zero() && self.delta < Rational64::zero() {
             real_floor - 1
@@ -121,7 +122,7 @@ impl DeltaRational {
     /// Get the ceiling (smallest integer >= this value)
     #[must_use]
     pub fn ceil(&self) -> i64 {
-        let real_ceil = self.real.ceil().to_integer();
+        let real_ceil = r64::ceil_i64(self.real);
         // If real is exactly an integer and delta is positive, ceil is real + 1
         if self.real.fract().is_zero() && self.delta > Rational64::zero() {
             real_ceil + 1

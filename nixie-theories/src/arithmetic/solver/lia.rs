@@ -3,6 +3,7 @@
 //! (issue #64).
 
 use super::*;
+use nixie_math::rational::r64;
 
 impl ArithSolver {
     /// Cheap eager conflict probe for literal-assertion time: reports the
@@ -124,7 +125,7 @@ impl ArithSolver {
         // (the false-`unsat` direction this helper's soundness note
         // exists for).
         let hi_real = checked_neg_r64(neg_max)?;
-        Some((lo_real.ceil().to_integer(), hi_real.floor().to_integer()))
+        Some((r64::ceil_i64(lo_real), r64::floor_i64(hi_real)))
     }
 
     /// Whether the CDCL-visible LIA branch channel is armed.
@@ -1070,7 +1071,7 @@ impl ArithSolver {
             return None;
         }
         let bar = self.simplex.value(var);
-        let f0 = bar - bar.floor();
+        let f0 = r64::frac(bar);
         if f0.is_zero() {
             return None; // integral value: nothing to cut
         }
@@ -1156,7 +1157,7 @@ impl ArithSolver {
             // (cuts are an optimization; branch-and-bound remains
             // complete).
             let gamma = if is_int_here {
-                let fj = bar_a - bar_a.floor();
+                let fj = r64::frac(bar_a);
                 if fj.is_zero() {
                     continue; // γ_j = 0: the term drops out of the cut
                 }

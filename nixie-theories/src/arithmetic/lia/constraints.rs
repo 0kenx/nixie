@@ -6,6 +6,7 @@ use super::super::simplex::LinExpr;
 use super::types::LiaSolver;
 #[cfg(not(feature = "std"))]
 use crate::prelude::*;
+use num_rational::Rational64;
 
 impl LiaSolver {
     /// Add a linear constraint: expr <= 0
@@ -41,27 +42,27 @@ impl LiaSolver {
             })
             .collect();
 
-        // Extract the constant term (negated RHS)
-        // expr = 0 means sum(a_i * x_i) + constant = 0
-        // which is sum(a_i * x_i) = -constant
-        let rhs = if expr.constant.denom() == &1 {
-            -*expr.constant.numer()
-        } else {
-            // Non-integer constant in equality - can't be satisfied by integers
-            // Mark as infeasible by adding a contradictory constraint
-            // x >= 1 and x <= 0 for some variable (if any exists)
+        // A non-integer constant in an integer equation cannot be satisfied:
+        // mark the problem infeasible (x >= 1 and x <= 0 for some variable).
+        if expr.constant.denom() != &1 {
             if let Some(&(var, _)) = expr.terms.first() {
-                use num_rational::Rational64;
                 self.simplex
                     .set_lower(var, Rational64::from_integer(1), reason);
                 self.simplex
                     .set_upper(var, Rational64::from_integer(0), reason);
             }
             return;
-        };
+        }
+
+        // The negated right-hand side.  At `i64::MIN` it is 2^63, which no
+        // `i64` holds; the GCD check is an accelerator that can only ever
+        // find a refutation, so without a representable `rhs` the equation is
+        // asserted as it stands rather than the negation overflowing.
+        let rhs = i64::try_from(-i128::from(*expr.constant.numer())).ok();
 
         // Only check GCD infeasibility if all coefficients are integers
-        if !coeffs.is_empty()
+        if let Some(rhs) = rhs
+            && !coeffs.is_empty()
             && coeffs.len() == expr.terms.len()
             && Self::check_gcd_infeasibility(&coeffs, rhs)
         {
@@ -69,7 +70,6 @@ impl LiaSolver {
             // Add contradictory constraints to make the problem infeasible
             // This is the standard way to signal infeasibility in incremental solvers
             if let Some(&(var, _)) = expr.terms.first() {
-                use num_rational::Rational64;
                 // Add x >= 1 and x <= 0, which is clearly infeasible
                 self.simplex
                     .set_lower(var, Rational64::from_integer(1), reason);

@@ -787,6 +787,108 @@ impl ArithSolver {
             }
         }
     }
+
+    /// The diagnostic for detached atom rows: one line per row whose slack is
+    /// not a multiple of its key form at the current point, among the rows
+    /// `terms` name (every row when `terms` is `None`).  `None` when none is.
+    ///
+    /// Two classes of row are skipped, the canary's own false positives: a
+    /// row whose slack has no live bound (a popped atom's row legitimately
+    /// rests anywhere), and a row over a floating constant column (the big-
+    /// const abstraction: the column's pin is what makes the key its form).
+    #[cfg(feature = "std")]
+    fn detached_atom_rows(&self, terms: Option<&[TermId]>) -> Option<String> {
+        use std::fmt::Write as _;
+        // Freshness gate: a stale assignment vector makes every basic entry
+        // unreliable - the canary's evidence must come from a current state.
+        if !self.simplex.assignment_is_current() {
+            return None;
+        }
+        let mut broken = String::new();
+        for ((key, reason), &slack) in self.atom_rows.iter() {
+            if terms.is_some_and(|t| !t.contains(reason)) {
+                continue;
+            }
+            if !self.simplex.has_live_bound(slack) {
+                continue;
+            }
+            let floating_column = key.terms.iter().any(|&(term, _)| {
+                self.term_to_var.get(&term).is_some_and(|&v| {
+                    self.simplex.is_wide_point(v) && !self.simplex.has_live_bound(v)
+                })
+            });
+            if floating_column {
+                continue;
+            }
+            let Some(line) = self.atom_row_detachment(key, *reason, slack) else {
+                continue;
+            };
+            let _ = writeln!(broken, "{line}");
+        }
+        (!broken.is_empty()).then_some(broken)
+    }
+
+    /// Whether `slack` is still `r · (key form)` at the current point, for a
+    /// positive `r` (any nonzero `r` for an equation's row): `Some(line)` when
+    /// it is not, the line saying what was read; `None` when it holds or when
+    /// the point cannot decide it (an unmapped term, or a key form that
+    /// evaluates to zero: not evidence).
+    #[cfg(feature = "std")]
+    fn atom_row_detachment(&self, key: &RowKey, reason: TermId, slack: VarId) -> Option<String> {
+        use num_rational::BigRational as BR;
+        let slack_val = self.simplex.point_value_exact(slack)?;
+        let mut want = BR::new(
+            num_bigint::BigInt::from(*key.constant.numer()),
+            num_bigint::BigInt::from(*key.constant.denom()),
+        );
+        for &(term, coef) in &key.terms {
+            let &var = self.term_to_var.get(&term)?;
+            let v = self.simplex.point_value_exact(var)?;
+            want += v.real
+                * BR::new(
+                    num_bigint::BigInt::from(*coef.numer()),
+                    num_bigint::BigInt::from(*coef.denom()),
+                );
+        }
+        if want.is_zero() {
+            return None; // undecidable at this point; not evidence
+        }
+        let r = &slack_val.real / &want;
+        let is_eq = self
+            .slack_forms
+            .get(&slack)
+            .is_some_and(|f| f.dir == SlackDir::Eq);
+        let good = if is_eq { !r.is_zero() } else { r.is_positive() };
+        if good {
+            return None;
+        }
+        Some(format!(
+            "  atom row v{slack} reason={reason:?}: slack {:?} is not a positive multiple \
+             of its key form's {want:?} (r = {r:?})",
+            slack_val.real
+        ))
+    }
+
+    /// A refutation whose core names a detached atom row is not a refutation:
+    /// the answer is `unknown`.  `Some(line)` names the first such row.
+    fn refutation_names_a_detached_row(&self, terms: &[TermId]) -> Option<String> {
+        #[cfg(not(feature = "std"))]
+        {
+            let _ = terms;
+            None
+        }
+        #[cfg(feature = "std")]
+        {
+            self.detached_atom_rows(Some(terms))
+        }
+    }
+
+    fn answer_unknown_on_detached_rows(&self, broken: String) {
+        tracing::error!(
+            target: "nixie_theories::arith",
+            "a refutation names a detached atom row, answering unknown:\n{broken}"
+        );
+    }
 }
 
 impl Theory for ArithSolver {
@@ -852,100 +954,37 @@ impl Theory for ArithSolver {
                 }
             }
             if all_mapped && !terms.is_empty() {
+                if let Some(broken) = self.refutation_names_a_detached_row(&terms) {
+                    self.answer_unknown_on_detached_rows(broken);
+                    return Ok(TheoryResult::Unknown);
+                }
                 return Ok(TheoryResult::Unsat(terms));
             }
         }
 
-        // Debug canary (item 91): every interned atom row's slack must
+        // The atom-row canary (item 91).  Every interned atom row's slack must
         // still satisfy `slack = r · (key form)` AT THE CURRENT POINT for
-        // some positive scalar r (the intern's rescale-into-width mode
-        // mints r = 1/λ; Eq rows' sign normalization allows r < 0).  A
-        // detached row – the pivot zoo's corruption, observed as an
-        // equality's row reduced to a trivial variable while the
-        // candidate violated the atom by 34 – yields r = 0 or an
-        // inconsistent r, and fires loudly.
+        // some positive scalar r (the intern's rescale-into-width mode mints
+        // r = 1/λ; Eq rows' sign normalization allows r < 0).  A detached row
+        // - the pivot zoo's corruption, observed as an equality's row reduced
+        // to a trivial variable while the candidate violated the atom by 34,
+        // and on 2026-12-25 as a false `unsat` on a QF_LIA goal whose
+        // constants sat near 2^62 - leaves the slack's bound constraining a
+        // variable its row no longer defines, and the LP refuted through it.
+        //
+        // A detached row makes the answer `unknown` in every build: the debug
+        // build looks at every row here, at every check; the release build at
+        // the rows each refutation names, at the three exits below
+        // (`refutation_names_a_detached_row`).  Before, this was a
+        // `debug_assert!`: a stop in debug, and in release nothing stood
+        // between the row and the verdict.
         #[cfg(all(debug_assertions, feature = "std"))]
-        {
-            use num_rational::BigRational as BR;
-            use std::fmt::Write as _;
-            let mut broken = String::new();
-            // Freshness gate: a stale assignment vector makes every basic
-            // entry unreliable – the canary's evidence must come from a
-            // current state (the third false-positive class).
-            if self.simplex.assignment_is_current() {
-                for ((key, reason), &slack) in self.atom_rows.iter() {
-                    // Only rows whose CONSTRAINT is live at this scope can
-                    // detach: rows are search-global, but the bound on the
-                    // slack comes and goes with the asserting polarity – a
-                    // popped atom's row legitimately rests anywhere (the
-                    // false-positive class of the canary's first version).
-                    if !self.simplex.has_live_bound(slack) {
-                        continue;
-                    }
-                    // A key over a CONSTANT COLUMN (the big-const abstraction)
-                    // is only equivalent to its row while the column's PIN is
-                    // live – a floating column's stale entry poisons the key
-                    // form's evaluation (the second false-positive class).
-                    let mut floating_column = false;
-                    for &(term, _) in &key.terms {
-                        if let Some(&v) = self.term_to_var.get(&term)
-                            && self.simplex.is_wide_point(v)
-                            && !self.simplex.has_live_bound(v)
-                        {
-                            floating_column = true;
-                            break;
-                        }
-                    }
-                    if floating_column {
-                        continue;
-                    }
-                    let Some(slack_val) = self.simplex.point_value_exact(slack) else {
-                        continue;
-                    };
-                    let mut want = BR::new(
-                        num_bigint::BigInt::from(*key.constant.numer()),
-                        num_bigint::BigInt::from(*key.constant.denom()),
-                    );
-                    let mut ok = true;
-                    for &(term, coef) in &key.terms {
-                        let Some(&var) = self.term_to_var.get(&term) else {
-                            ok = false;
-                            break;
-                        };
-                        let Some(v) = self.simplex.point_value_exact(var) else {
-                            ok = false;
-                            break;
-                        };
-                        want += v.real
-                            * BR::new(
-                                num_bigint::BigInt::from(*coef.numer()),
-                                num_bigint::BigInt::from(*coef.denom()),
-                            );
-                    }
-                    if !ok || want.is_zero() {
-                        continue; // undecidable at this point; not evidence
-                    }
-                    let r = &slack_val.real / &want;
-                    let is_eq = self
-                        .slack_forms
-                        .get(&slack)
-                        .is_some_and(|f| f.dir == SlackDir::Eq);
-                    let good = if is_eq { !r.is_zero() } else { r.is_positive() };
-                    if !good {
-                        let _ = writeln!(
-                            broken,
-                            "  atom row v{slack} reason={reason:?}: slack {:?} is not a positive multiple of its key form's {:?} (r = {r:?})",
-                            slack_val.real, want
-                        );
-                    }
-                }
-                if !broken.is_empty() {
-                    debug_assert!(
-                        false,
-                        "atom-row equivalence broken (detached constraints):\n{broken}"
-                    );
-                }
-            }
+        if let Some(broken) = self.detached_atom_rows(None) {
+            tracing::error!(
+                target: "nixie_theories::arith",
+                "atom-row equivalence broken (detached constraints), answering unknown:\n{broken}"
+            );
+            return Ok(TheoryResult::Unknown);
         }
 
         // Step 1: solve the LP (real) relaxation.
@@ -976,9 +1015,14 @@ impl Theory for ArithSolver {
                                  (only {} known): the conflict core would lose a cause",
                                 self.reasons.len()
                             );
-                            return Ok(TheoryResult::Unsat(self.full_unsat_core()));
+                            terms = self.full_unsat_core();
+                            break;
                         }
                     }
+                }
+                if let Some(broken) = self.refutation_names_a_detached_row(&terms) {
+                    self.answer_unknown_on_detached_rows(broken);
+                    return Ok(TheoryResult::Unknown);
                 }
                 return Ok(TheoryResult::Unsat(terms));
             }
@@ -1009,6 +1053,12 @@ impl Theory for ArithSolver {
         // infeasible-but-LP-feasible systems (e.g. y = 2x ∧ y = 2z+1) would be
         // wrongly reported Sat with fractional values for Int terms.
         let verdict = self.lia_branch_and_bound()?;
+        if let TheoryResult::Unsat(terms) = &verdict
+            && let Some(broken) = self.refutation_names_a_detached_row(terms)
+        {
+            self.answer_unknown_on_detached_rows(broken);
+            return Ok(TheoryResult::Unknown);
+        }
         if matches!(verdict, TheoryResult::Sat) && self.wide_underivable_blocks_sat() {
             // Same availability gate as Step 2, for the mixed-mode Real
             // variables the integer search does not scan.

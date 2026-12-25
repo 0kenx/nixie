@@ -71,8 +71,8 @@ lint refusing an assertion on a constant):
 
 ## 4. Counted
 
-210 places remain, in 121 items: by class **S** 76, **K** 36, **D** 73, **R** 25; by
-crate nixie-sat 99, nixie-theories 53, nixie-solver 47, nixie-core 4, nixie-opt 3, nixie-math 2, nixie-spacer 2, nixie-nlsat 1.  When the census began the tree held 333 (eleven of them
+209 places remain, in 121 items: by class **S** 76, **K** 36, **D** 72, **R** 25; by
+crate nixie-sat 99, nixie-theories 52, nixie-solver 47, nixie-core 4, nixie-opt 3, nixie-math 2, nixie-spacer 2, nixie-nlsat 1.  When the census began the tree held 333 (eleven of them
 behind compound `cfg`s); 123 became assertions.
 
 ## 5. The rows
@@ -184,7 +184,7 @@ behind compound `cfg`s); 123 became assertions.
 | `nixie-theories` | `src/arithmetic/simplex/todo.rs` | `Simplex` | 0 | 3 | D | the helpers `column_of_len`, `debug_check_violating_choice` and `debug_check_bound_conflict_choice`, debug only |
 | `nixie-theories` | `src/arithmetic/simplex/todo.rs` | `bound_conflict_among_marked` | 0 | 1 | D | calls the bound-conflict choice check in debug only |
 | `nixie-theories` | `src/arithmetic/simplex/todo.rs` | `find_violating` | 0 | 3 | D | calls `debug_check_violating_choice` at each return in debug only: the chosen row is violated at the current point, and a wrong choice is a wrong conflict. An evaluation of the row per choice |
-| `nixie-theories` | `src/arithmetic/solver.rs` | `check` | 2 | 1 | D | the atom-row canary (debug only, std): every interned atom row still satisfies `slack = r·key` at the current point; a detached row propagates a wrong bound, caught for `sat` by the model check and for `unsat` by nothing. An exact evaluation of every row per check. A reason id without a recorded term falls back to the full core in every build |
+| `nixie-theories` | `src/arithmetic/solver.rs` | `check` | 1 | 1 | D | the reason-id canary (debug only, std): a simplex conflict reason with no recorded term would shrink a core, and release falls back to the full set of reasons, an imprecise but valid core. The cfg site is the atom-row canary at the head of `check`, where `std` is (its exact arithmetic is): the debug build looks at every row at every check and answers `unknown` on a detached one, and release checks the rows each of `check`'s three refutations names (`refutation_names_a_detached_row`), where `std` is as well; a detached row reached by another path to `unsat` (an assertion's own conflict, propagation) would still refute through it. Until 2026-12-25 it was a `debug_assert!` - a stop in debug, nothing in release - and a QF_LIA goal with constants near 2^62 answered `unsat` where z3 had a model |
 | `nixie-theories` | `src/arithmetic/solver/diag.rs` | `ArithSolver` | 0 | 1 | R | `debug_describe_term`, a diagnostic |
 | `nixie-theories` | `src/arithmetic/solver/lia.rs` | `check_bound_conflicts` | 1 | 0 | S | a reason id without a recorded term yields the full unsat core in every build: an explanation never loses a cause |
 | `nixie-theories` | `src/arithmetic/solver/propagate.rs` | `atom_slack_hit` | 2 | 1 | D | the fast memo's hit equals the slow path's (same slack, same liveness); a diverged memo propagates a wrong bound. Kept debug-only: the check recomputes the slow path's key and lookups |

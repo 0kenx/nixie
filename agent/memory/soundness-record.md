@@ -42,6 +42,7 @@
 | R13 | 2026-12-21 | wrong `NoError` (a property proved that a mutant breaks) | the behaviour form folded a guarded fairness's guard through a definition but not through the configuration's `x <- Def` replacement: `RestartIsOwed` was read as the module's `Returns` while the lowering had `Mut_NoRestart`, and the fairness it guarded was assumed where the specification had none | the behaviour form: `Walk::fold` in `behavior.rs` | a front end's corpus (`mitos` #1885: the `tla-sanity` of `BuiltServices`, `NoRestart`) | never: introduced by the fix that lets a guard fold through a definition, and caught by that sanity run in the same session, before any commit | `nixie-tla-check::integration explicit::a_guard_the_configuration_replaces_is_read_as_replaced`; `nixie-tla-syntax::integration behavior::a_guard_the_configuration_replaces_is_read_as_replaced` |
 | R14 | 2026-12-23 | wrong `NoError` | a `SPECIFICATION` that is a member of an unnamed `INSTANCE Base WITH N <- 3` was read in `Base` without the instance: `N` was the root's own `N`, and an invariant that fails at 3 was proved at 1, by the explicit search and by the bounded checker's induction; with no `N` at the root the term was not ground, and the answer `Unknown` | the behaviour form: `visible_definition` in `behavior.rs` returned the body and not the instance | by hand, extending a refusal a front end had met (`mitos`), against TLC | since 2026-11-26 (`SPECIFICATION` read at all) | `nixie-tla-check::integration instanced_spec::a_spec_keeps_the_substitution_of_the_instance_it_comes_by` |
 | R15 | 2026-12-23 | wrong `NoError` (a property proved that fails) | the guard of a guarded fairness (`F => WF_x(Next)`) of a specification read through `G == INSTANCE Guard WITH F <- ~F` was settled by the root's `F`, and the fairness assumed where the specification has none | the behaviour form: `Walk::fold_at` in `behavior.rs` | by hand, with R14, against TLC | since a formula is read through an instance (2026-12-21 or 22) | `nixie-tla-check::integration instanced_spec::a_fairness_guard_is_settled_under_the_instance_s_substitution` |
+| R16 | 2026-12-25 | wrong `unsat` | an interned atom row of the simplex detached from the row that defined it, on a QF_LIA goal whose constants sat near 2^62, and the LP was refuted through the row's stale bound: the debug build's atom-row canary stopped on it, and release had nothing between the row and the verdict | arithmetic: the stranding of an atom row, at `ArithSolver::check`'s refutations | a seeded fuzz over near-limit constants with every verdict compared against z3 (`studies/2026-12-25-near-limit-constants.md`); z3's model checked by hand in exact integers | not recorded before 2026-12-25; answered `unknown` from the day it was found, its cause unfound | `nixie-solver::integration near_limit_literal_regressions::a_refutation_through_a_detached_row_is_unknown_not_unsat` |
 
 ### The studies
 
@@ -61,22 +62,25 @@ R13 `studies/2026-12-21-explicit-reads-and-instances.md` · R14 and R15
 
 ## 3. Counted
 
-- **Fifteen wrong answers in four months** (2026-08 to 2026-12): seven
-  wrong `sat`, three wrong `unsat`, one of the three a false refutation a
+- **Sixteen wrong answers in four months** (2026-08 to 2026-12): seven
+  wrong `sat`, four wrong `unsat`, one of the four a false refutation a
   front end reported, and five wrong answers of the model checker's own
   (R11 to R15): a proof of nothing, four times, and a lowering that checked
   another action.
 - **By layer.**  SAT core 3 (R4, R6, R10); theory combination 2 (R1, R8);
-  arithmetic 1 (R9); arrays 1 (R7); strings and finite sets 1 (R5);
+  arithmetic 2 (R9, R16); arrays 1 (R7); strings and finite sets 1 (R5);
   quantifiers 1 (R3); the eager bit-vector dispatch 1 (R2); the TLA+ front
   end 5 (R11, the explicit search; R12, the lowering; R13 to R15, the
   behaviour form).
 - **Found by.**  a corpus or a differential 4 (R1, R3, R6, R9); a front
   end 3 (R5, R7, R8); a front end's corpus 3 (R11, R12, R13); measurement
-  1 (R4); a proof checker, by hand 1 (R10); by hand against TLC 2 (R14, R15); a study's own stage 1 (R2).
+  1 (R4); a proof checker, by hand 1 (R10); by hand against TLC 2 (R14, R15); a study's own stage 1 (R2); a seeded
+  fuzz 1 (R16).
 - **Never on `main`.**  2 (R4, reverted before any commit; R13, introduced
   and caught by the sanity run of the session that fixed it).
-- **Fixed the day it was found.**  10 (R3, R5, R7, R8, R9, R11 to R15).
+- **Fixed the day it was found.**  10 (R3, R5, R7, R8, R9, R11 to R15);
+  and one answered `unknown` the day it was found with its cause unfound
+  (R16).
 - **Pins restored or added by this census.**  2 (R4, R7): the first had
   none, the second's module had left the tree.
 

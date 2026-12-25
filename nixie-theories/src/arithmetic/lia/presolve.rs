@@ -9,6 +9,7 @@ use super::types::{IntBound, LiaSolver};
 #[cfg(any(test, feature = "std"))]
 use crate::prelude::*;
 use nixie_core::error::Result;
+use nixie_math::rational::r64;
 use num_rational::Rational64;
 impl LiaSolver {
     /// Apply presolve optimizations to simplify constraints before solving
@@ -39,7 +40,7 @@ impl LiaSolver {
                     // If the current relaxation value is fractional, we can learn something
                     if !current_val.is_integer() && current_val > Rational64::from_integer(*lb) {
                         // The integer value must be at least ceil(current_val)
-                        let ceil_val = current_val.ceil();
+                        let ceil_val = r64::ceil(current_val);
                         if ceil_val > Rational64::from_integer(*lb) {
                             // Could tighten the lower bound
                             // (In production, would update bounds here)

@@ -5,6 +5,7 @@ use super::types::{BranchNode, LiaSolver};
 use crate::config::BranchingHeuristic;
 use crate::prelude::*;
 use nixie_core::error::{NixieError, Result};
+use nixie_math::rational::r64;
 use num_rational::Rational64;
 use num_traits::{One, Zero};
 
@@ -179,8 +180,8 @@ impl LiaSolver {
             None => return Ok(true), // all variables integer-valued ⇒ SAT
         };
 
-        let ceil_value = value.ceil().to_integer();
-        let floor_value = value.floor().to_integer();
+        let ceil_value = r64::ceil_i64(value);
+        let floor_value = r64::floor_i64(value);
 
         self.branch_stack.push(BranchNode {});
 
@@ -335,8 +336,8 @@ impl LiaSolver {
             None => return Ok(Some(self.integral_model_snapshot())),
         };
 
-        let ceil_value = value.ceil().to_integer();
-        let floor_value = value.floor().to_integer();
+        let ceil_value = r64::ceil_i64(value);
+        let floor_value = r64::floor_i64(value);
 
         self.branch_stack.push(BranchNode {});
 
@@ -416,7 +417,7 @@ impl LiaSolver {
         for &var in self.int_vars.keys() {
             let value = self.simplex.value(var);
             if !value.is_integer() {
-                let frac = value - value.floor();
+                let frac = r64::frac(value);
                 let frac_f64 = (*frac.numer() as f64) / (*frac.denom() as f64);
                 // Fractionality is how close to 0.5 the fractional part is
                 let fractionality = 0.5 - (frac_f64 - 0.5).abs();
@@ -439,7 +440,7 @@ impl LiaSolver {
         for &var in self.int_vars.keys() {
             let value = self.simplex.value(var);
             if !value.is_integer() {
-                let frac = value - value.floor();
+                let frac = r64::frac(value);
                 let frac_f64 = (*frac.numer() as f64) / (*frac.denom() as f64);
 
                 // Get pseudo-costs (default to 1.0 if no history)
@@ -520,8 +521,8 @@ impl LiaSolver {
         if max_candidates > 0 && candidates.len() > max_candidates {
             // Use most fractional as tiebreaker for limiting candidates
             candidates.sort_by(|(_, val_a), (_, val_b)| {
-                let frac_a = val_a - val_a.floor();
-                let frac_b = val_b - val_b.floor();
+                let frac_a = r64::frac(*val_a);
+                let frac_b = r64::frac(*val_b);
                 let frac_a_f64 = (*frac_a.numer() as f64) / (*frac_a.denom() as f64);
                 let frac_b_f64 = (*frac_b.numer() as f64) / (*frac_b.denom() as f64);
                 let dist_a = (frac_a_f64 - 0.5).abs();
@@ -551,7 +552,7 @@ impl LiaSolver {
             // For now, we fall back to a simplified heuristic that combines
             // pseudo-costs with fractionality (hybrid approach)
 
-            let frac = value - value.floor();
+            let frac = r64::frac(value);
             let frac_f64 = (*frac.numer() as f64) / (*frac.denom() as f64);
 
             // Get pseudo-costs (default to 1.0 if no history)

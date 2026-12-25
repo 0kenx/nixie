@@ -607,3 +607,73 @@ fn a_zero_product_is_left_to_the_zero_lemmas() {
         "x >= 1 and y = 0 satisfies x·y = 0"
     );
 }
+
+/// A conjunction of one VeryMax termination cell's own templates - a leaf of
+/// its DPLL case split: thirty atoms over twenty variables, `unsat`.  Twenty-
+/// five value splits on unbounded factors took one factor from 51 to above
+/// 2^60, each node's model a hundred times the last, and the width of its
+/// interval overflowed the 64-bit rationals.  Under ADR 0032 that is a stop.
+/// The engine must concede instead; the overflow checks this hinges on are on
+/// in every profile, so the assertion is that it returns - and never `Sat`
+/// on an `unsat` goal.
+#[test]
+fn a_search_that_grows_its_own_values_concedes_instead_of_overflowing() {
+    let script = r#"(declare-fun Nl2main_i1 () Int)
+(declare-fun lam0n0 () Int)
+(declare-fun lam0n1 () Int)
+(declare-fun Nl2CT1 () Int)
+(declare-fun lam1n0 () Int)
+(declare-fun lam1n1 () Int)
+(declare-fun lam2n0 () Int)
+(declare-fun lam2n1 () Int)
+(declare-fun lam2n2 () Int)
+(declare-fun lam3n0 () Int)
+(declare-fun lam3n1 () Int)
+(declare-fun lam3n2 () Int)
+(declare-fun lam6n0 () Int)
+(declare-fun lam6n1 () Int)
+(declare-fun RFN1_CT () Int)
+(declare-fun RFN1_main_i () Int)
+(declare-fun lam9n0 () Int)
+(declare-fun lam9n1 () Int)
+(declare-fun lam9n2 () Int)
+(declare-fun lam7n0 () Int)
+(declare-fun lam7n1 () Int)
+(declare-fun lam7n2 () Int)
+(declare-fun lam8n0 () Int)
+(declare-fun lam8n1 () Int)
+(declare-fun lam8n2 () Int)
+(declare-fun lam10n0 () Int)
+(declare-fun lam10n1 () Int)
+(declare-fun lam10n2 () Int)
+(assert (and (<= (- 51) Nl2main_i1) (<= Nl2main_i1 51)))
+(assert (and (and (and (>= lam7n0 0) (>= lam7n1 0) (>= lam7n2 0) (> (+ (* 50 lam7n0) (* (- 99) lam7n1) (* Nl2CT1 lam7n2) (- 1 (- RFN1_CT))) 0) (= (+ (* (- 1) lam7n0) (* 1 lam7n1) (* Nl2main_i1 lam7n2) (- (- RFN1_main_i))) 0)) (and (>= lam8n0 0) (>= lam8n1 0) (>= lam8n2 0) (> (+ (* 50 lam8n0) (* (- 99) lam8n1) (* Nl2CT1 lam8n2) (- 1 (+ (- (+ RFN1_CT (* RFN1_main_i 49)) RFN1_CT) 1))) 0) (= (+ (* (- 1) lam8n0) (* 1 lam8n1) (* Nl2main_i1 lam8n2) (- (- RFN1_main_i))) 0))) (and (>= lam10n0 0) (>= lam10n1 0) (>= lam10n2 0) (> (+ (* 50 lam10n0) (* (- 99) lam10n1) (* (+ (- Nl2CT1) 1) lam10n2) (- 1)) 0) (= (+ (* (- 1) lam10n0) (* 1 lam10n1) (* (- Nl2main_i1) lam10n2)) 0))))
+(assert (and (>= lam0n0 0) (>= lam0n1 0) (> (+ (* (- 49) lam0n0) (* Nl2CT1 lam0n1) (- 1)) 0) (= (+ (* 1 lam0n0) (* Nl2main_i1 lam0n1)) 0)))
+(assert (and (>= lam2n0 0) (>= lam2n1 0) (>= lam2n2 0) (> (+ (* 50 lam2n0) (* (- 99) lam2n1) (* Nl2CT1 lam2n2) (- 1)) 0) (= (+ (* (- 1) lam2n0) (* 1 lam2n1) (* Nl2main_i1 lam2n2)) 0)))
+(assert (and (>= lam6n0 0) (>= lam6n1 0) (> (+ (* (- 49) lam6n0) (* Nl2CT1 lam6n1) (- 1 (- (+ RFN1_CT (* RFN1_main_i 51)) RFN1_CT))) 0) (= (+ (* 1 lam6n0) (* Nl2main_i1 lam6n1) (- (- RFN1_main_i))) 0)))
+(assert (and (>= lam2n0 0) (>= lam2n1 0) (>= lam2n2 0) (> (+ (* 50 lam2n0) (* (- 99) lam2n1) (* Nl2CT1 lam2n2) (- 1)) 0) (= (+ (* (- 1) lam2n0) (* 1 lam2n1) (* Nl2main_i1 lam2n2)) 0)))
+(check-sat)
+"#;
+    let mut m = TermManager::new();
+    let commands = nixie_core::smtlib::parse_script(script, &mut m).expect("the script parses");
+    let assertions: Vec<TermId> = commands
+        .into_iter()
+        .filter_map(|c| match c {
+            nixie_core::smtlib::Command::Assert(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(assertions.len(), 6);
+    // The growth reaches the limit of the type by the twenty-fifth node; a
+    // budget of forty crosses it and gives back most of the time the
+    // whole budget spends on the path.
+    let config = NlaConfig {
+        max_nodes: 40,
+        ..NlaConfig::default()
+    };
+    let verdict = check_assertions(&assertions, &m, &config);
+    assert!(
+        matches!(verdict, NlaVerdict::Unsat | NlaVerdict::Unknown),
+        "{verdict:?}"
+    );
+}
